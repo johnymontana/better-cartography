@@ -563,7 +563,8 @@ an older reader cannot safely ignore is a `requires` string. The reserved string
 | New tile codecs | Named in `requires` | Refused cleanly |
 
 The vector plane is decided only by an amendment to ADR 0019, after the foundation track has
-carto-core and Skia drawing on iOS. On 2026-12-31 the engine has not drawn a map on iOS
+carto-core and Skia drawing on iOS. On 2026-12-31 the engine has drawn a map on iOS only in the
+simulator proof of draft pull request #1501, not in a merged build
 ([status](../ios-status.md)). Nothing that draws map content is written in Swift.
 
 **Freeze.** Format 1.0 is frozen once, on measured numbers: after spikes S1, S2, S5 and S10 have
@@ -826,7 +827,8 @@ as a type change.
 
 - **Project schema number.** The design wrote "schema 32". Main is at 31 on 2026-12-31
   (`SCHEMA_VERSION` in `engine/crates/carto-core/src/project.rs`), and the unmerged 3D stack on
-  branch `integration/3d` (milestone 21, [3d-status.md](../3d-status.md)) claims 32 to 36. The
+  branch `integration/3d` (milestone 21, [3d-status.md](../3d-status.md)) claims 32 to 39 at
+  `965f057aa`. The
   slice takes the next number free on main when it lands. The field stays required only when the
   list is non-empty, following print presets at schema 16.
 - **Profile type name.** `integration/3d` already defines

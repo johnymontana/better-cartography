@@ -159,8 +159,8 @@ milestone and gates no milestone. The earlier amendment text above remains histo
 ## Amendment — 2026-12-31 (owner): iOS apps as an independent milestone
 
 Decision 8 keeps iPad among the conditional Post-1.0 candidates governed by #420. By owner
-direction of 2026-12-31 ([ADR 0019](0019-iphone-reader-and-ipad-authoring.md)) a free Reader
-for published maps, for iPhone and iPad, and an iPad authoring app leave that list and become
+direction of 2026-12-31 ([ADR 0019](0019-iphone-reader-and-ipad-authoring.md)) iPad leaves
+that list: an iPad authoring app and a free Reader for published maps, for iPhone and iPad, are
 [milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) (index #1500).
 The milestone runs independently of the feature sequence (the owner revision of 2026-12-28 in
 PLAN.md section 5), whose order is unchanged: no gate in it waits on the milestone, and the

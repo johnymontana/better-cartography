@@ -25,11 +25,11 @@ notes report is labelled as such.
 | | State |
 |---|---|
 | Decisions | The owner answered two rounds of questions on 2026-12-31. The answers are fixed; they are listed below and on #1500. |
-| Records | ADR 0019, the design contracts, the roadmap, the `PLAN.md` and `AGENTS.md` amendments and this file: branch `ios/records`, pull request #1503. It is merged to main before implementation starts. Main was `5434f1fc8` when this was written. |
-| GitHub | Milestone 22, label `area:ios`, index #1500. Slices are filed in the milestone from the roadmap once these documents are reviewed; the owner authorized the filing. |
-| Engine on iOS | A proof, in progress on branch `ios/engine-spike`, draft pull request #1501. Its stage notes report, and nobody has independently re-verified, that the native libraries pass a smoke probe in the simulator, that the engine builds a simulator static library and an XCFramework, that Rust tests run in the simulator, and that a probe with DuckDB spatial linked statically runs there. No engine frame has been drawn on iOS: the engine has not been linked into the host app and run. The work stopped at that point for the handover. Where this row and *The engine on iOS* below differ, this row wins. |
+| Records | ADR 0019, the design contracts, the feasibility record, the roadmap, the `PLAN.md` and `AGENTS.md` amendments and this file: branch `ios/records`, pull request #1503. It is to be merged to main before implementation starts. Its repository pointers were checked at main `5434f1fc8`. |
+| GitHub | Milestone 22, label `area:ios`, index #1500. Slices are filed in the milestone from the roadmap; the owner authorized the filing. The milestone shows which are filed. |
+| Engine on iOS | An unfinished proof on branch `ios/engine-spike`, draft pull request #1501. Its stage notes report, and nobody has independently verified, that static GDAL, PROJ, GEOS and libtiff pass a smoke probe in the simulator; that the engine builds a simulator static library with Skia and bundled DuckDB and packages an XCFramework with Swift bindings; that Rust tests run in the simulator; that a probe with DuckDB spatial linked statically, on one shared copy of GDAL and PROJ, runs in the simulator with transforms bit-identical between DuckDB and the engine; and that a host app draws Metal frames with a stand-in engine. After those notes, the proof's last run linked that library into the host app. Its log and screenshots, read at the handover and not repeated independently, show the engine opening the Tetons sample in the iPhone 17 Pro simulator and drawing it (relief, lakes, rivers, labels), panning and zooming, saving and reopening the document, and the Mac's `carto` opening the package written there. Not done: nothing has run on a device; there is no HTTP transport; the engine's Metal terrain path is not available on iOS in this build, so relief is rendered on the CPU (about 90 s for the first Tetons frame). The proof targets iOS 26.0 and PROJ 9.9.0 and links GEOS statically, each against a decision. Where #1501 and this file differ, #1501 wins. |
 | Product code | None. There is no Reader, no iPad app and no published-map writer yet. |
-| Review | `AGENTS.md`, `PLAN.md` and the handover pointer were read against the owner's decisions before they were committed. ADR 0019, the two design contracts, this file and the feasibility record were written from the final designs the same day; treat a contradiction between them as a defect to fix, not as a decision. |
+| Consistency | ADR 0019, the two design contracts, this file and the feasibility record were written from the final designs on 2026-12-31. Treat a contradiction between them as a defect to fix, not as a decision. |
 | Devices | Nothing has run on a device. No signing identity is installed on the development Mac, and its only simulator runtime on 2026-12-31 was iOS 26.5. |
 
 ## What the owner decided
@@ -63,7 +63,7 @@ that differs. They are fixed: do not reopen them.
 | Scheduling | Independent of the M3.1 to M7 sequence, like Studio UI; the order of the other milestones is unchanged. Design, ADR, roadmap and a proof that the engine builds and renders on iOS come first, then feature slices. |
 | #420 and #86 | The #420 admission gates are waived for the iOS apps (2026-12-31). #86 is superseded by this milestone; its document-safety tasks are carried into slices. |
 | Review and merge | iOS slices follow the standing rule: one correctness review, the orchestrating agent adds `approved`, the merge queue merges. |
-| Handover | Implementation goes to a new coding agent that runs locally on the owner's Mac. The records pull request is merged to main first. |
+| Handover | Implementation goes to a new coding agent that runs locally on the owner's Mac. |
 
 ## Where things are
 
@@ -77,8 +77,8 @@ that differs. They are fixed: do not reopen them.
 | Design contract | [`docs/design/ios.md`](design/ios.md): both apps, with the decision and requirement ids. |
 | Published-map format | [`docs/design/published-map.md`](design/published-map.md): the `.bcmap` and `.bcfield` files. |
 | Roadmap | [`docs/design/ios-roadmap.md`](design/ios-roadmap.md): the three tracks, the slices with their ids, dependencies and gates. Slices are filed from it. |
-| Engine proof | Branch `ios/engine-spike`, draft pull request #1501. Built on main `400cf1343`. It is evidence and a source of changes, not a slice: production slices take its changes piece by piece (see *What is ready next*). |
-| Proof snapshots | Branch `ios/engine-spike-checkpoint`: pushed snapshots of the proof's working tree, taken while it ran. The first is `fd60fd37c` (21:50 MST); later ones sit on top. Not for review. Use it only for something `ios/engine-spike` lacks. |
+| Engine proof | Branch `ios/engine-spike`, draft pull request #1501. Built on main `400cf1343`. Its commits are snapshots of the proof's working tree, not reviewed changes. It is evidence and a source of changes, not a slice: production slices take its changes piece by piece (see *What is ready next*). |
+| Proof snapshots | Branch `ios/engine-spike-checkpoint`: the same pushed snapshots, taken while the proof ran. The first is `fd60fd37c` (21:50 MST); later ones sit on top, and `1e1b89af9` (22:55 MST) is the one this file describes. Not for review. Use it only for something `ios/engine-spike` lacks. |
 | Worktrees on the development Mac | `.claude/worktrees/ios-records` and `.claude/worktrees/ios-engine-spike`. The second holds the proof's git-ignored build products. |
 | Related issues | #86 (iPad discovery, superseded), #420 (admission gates, waived), #72 (the Mac's static native dependencies, which share the native manifest: PL-D4), #1296 (Studio Q06: no file under `app/Sources` moves before it closes, PD-03), #95 (the Skia typeinfo patch), #731 (triage). |
 
@@ -101,18 +101,21 @@ The engine on iOS is on the iPad critical path only. The Reader decodes a baked 
 in Swift and links no Rust (RD-D1, PL-D1), so nothing in this section can delay the Reader.
 
 **Claim level.** Everything in this section is reported by the stage notes written while the
-proof ran on the development Mac. This section summarises them in full; the notes and their
-logs are not in the repository. No second party has repeated any of it. All of it is stopgap
-evidence in the sense of PL-50: minimum iOS 26.0, the iOS 26.5 simulator runtime, PROJ 9.9.0,
-static GEOS and a copy of Homebrew's `proj.db`. It is rerun in the production configuration
-before a slice cites it.
+proof ran on the development Mac, and is not independently verified: no second party has
+repeated any of it. This section summarises the notes; they and their logs are not in the
+repository. All of it is stopgap evidence in the sense of PL-50: minimum iOS 26.0, the iOS 26.5
+simulator runtime, PROJ 9.9.0, static GEOS and a copy of Homebrew's `proj.db`. It is rerun in
+the production configuration before a slice cites it.
 
-The proof ran in stages. Four have notes: the native libraries, the engine source, the host app
-and running in the simulator. A fifth, linking DuckDB spatial statically, was still running when
-this was written and had no note; its files are on the branch, and where it ended is in *State
-on 2026-12-31*.
+The proof ran in five stages, each with a note: the native libraries, the engine source, the
+host app, running in the simulator, and DuckDB spatial linked statically. The DuckDB stage came
+last and changed how the engine library is built. The rows *Engine source*, *Rust tests in the
+simulator* and *Host app* below describe the library as it was before that stage: with the
+bundled DuckDB and without spatial. A last run, after the notes, linked the
+rebuilt library into the host app and drew both samples; *The last run* below records what
+its log and screenshots show.
 
-### Reported by the four stage notes
+### Reported by the stage notes
 
 | Stage | Reported |
 |---|---|
@@ -122,29 +125,53 @@ on 2026-12-31*.
 | Rust tests in the simulator | Test executables link for the simulator and run under `xcrun simctl spawn`. `carto-terrain`: 179 passed, 0 failed. `carto-data` unit suite with the data directories set: 257 passed, 63 failed (40 need spatial, 17 need an HTTP transport, 4 need GDAL's network drivers, 2 PROJ-dependent and not investigated). `carto-session`, filtered to `job_cancel::`, `publication::` and `package_io::`: 36 passed, 16 failed (11 need a live cancel endpoint, 5 need spatial); all 11 `publication::` tests pass, including the `renameatx_np` swap. |
 | Host app | `app/iOS/EngineSpike` builds in two forms. The host-only form uses a stand-in engine and runs on the iPhone 17 Pro and iPad Pro 11-inch (M5) simulators: the sample is copied to Documents and a Metal frame (a flat colour) is presented under the overlay. It proves the shell and nothing about the engine. The engine-linked form builds and links against the XCFramework with no undefined symbol and launches on the iPhone 17 simulator; the engine then refuses `initializeBundledRuntime` and `openPackage` with its own message, because spatial is not linked. |
 | macOS unchanged | The package manifest's macOS linker settings are identical and in the same order, and a macOS executable built through the new manifest links and runs. The Mac app itself was not built. |
+| DuckDB spatial | `deps/ios/build-duckdb.sh` builds DuckDB v1.5.6 as one static library per slice with `core_functions`, `json`, `parquet` and spatial (revision `04270fe7`) linked in. Spatial is compiled against the prefix's GDAL 3.13.1, PROJ 9.9.0 and GEOS 3.14.1, so the process holds one copy of each; it needs three patches, kept under `deps/ios/patches/duckdb-spatial/`. A Rust probe (`engine/crates/carto-data/examples/spatial_probe.rs`) ran to `probe = ok` in the simulator: a database opened the way the engine opens one has spatial loaded with no `INSTALL` and no `LOAD`, `ST_Read` reads GeoJSON, the engine imports a vector layer, and eight transforms of one point are bit-identical between DuckDB's `ST_Transform` and the engine's own transform. Against the Mac, whose extension file carries its own PROJ 9.1.1, seven of the eight are bit-identical and one (EPSG:4326 to EPSG:5070) differs by 7e-10 m and 4.3e-9 m. The `carto-data` unit suite in the simulator went from 257 passed and 63 failed to 295 passed, 25 failed and 3 ignored: 19 need an HTTP transport, 4 need GDAL's network access and 2 are in the engine's own PROJ code. The five DuckDB error-conversion tests named in `vendor/skia-bindings/PATCH.md` pass in the simulator. The whole `carto-session` unit suite ran there for the first time: 1592 passed, 303 failed (237 of them for the missing transport), 11 ignored. On the Mac the workspace type-checks and the `carto-data` unit tests pass (318 passed); the workspace's Clippy and tests were not rerun. `scripts/build-engine-ios.sh` then rebuilt the simulator slice: `libcarto_ffi.a` is 918,367,352 bytes and defines the DuckDB and spatial symbols. For the device, the DuckDB library and the probe build and link; nothing ran. |
 
-### Not shown when those notes were written
+### The last run: the engine draws a sample in the simulator
 
-- **DuckDB spatial is not linked.** The bundled DuckDB carries only `core_functions`, `json` and
-  `parquet`, and an iOS process cannot load an extension file. Every database open fails with
-  "this build expects DuckDB's spatial extension to be linked into the engine and loaded when a
-  database is created, but it is not loaded".
+After the five notes, the engine-linked host app was built against the rebuilt library, the one
+that links spatial, and run on the iPhone 17 Pro simulator (iOS 26.5). **Claim level:** the
+run's log and screenshots were read at the handover; no second party repeated the run, and it
+has the stopgap configuration described above.
+
+| | What the log and screenshots show |
+|---|---|
+| Vector sample | The runtime initialises from the app bundle in 33 ms (PROJ 9.9.0, GDAL 3.13.1). The package opens in 37 ms and eight data probes pass: database open, spatial bind, spatial execution, geometry, layers, view, terrain layers and fonts. The first frame is presented after 0.9 s at 1206×2622 px. |
+| Tetons sample | The package (14.1 MB) opens in 114 ms and the same eight probes pass. The frame shows relief, lakes, rivers, towns and labels. The first frame takes about 94 s, because relief is rendered on the CPU: for terrain the engine reports "Metal unavailable on this platform". Footprint at the first frame: 59 MB. |
+| Pan and zoom | A scripted tour (zoom in, pan, zoom out) presents live frames and settles with fresh relief after about 13 s, 13 s and 89 s. Peak footprint over the whole run: 174 MB. |
+| Save and reopen | The app edits the document, writes a package through the engine (prepare 70 ms, write 162 ms, 18 MB) and reopens it; the log reports it identical to the written document. On the Mac, `carto describe`, `carto layers`, `carto crs` and a spatial `carto sql` open the packages written in the simulator. |
+
+The footprint figures are of a simulator process on the Mac and say nothing about a device.
+
+### Not shown
+
+- **Nothing on a device.** Every run was in the simulator on the development Mac. Timing and
+  memory there do not predict an iPhone or iPad.
+- **No Metal terrain on iOS.** The engine's Metal terrain path is not available on iOS in this
+  build, so relief is rendered on the CPU: about 90 s for the Tetons view. That is not usable
+  for editing and is the first thing to measure on a device.
 - **No HTTP transport.** The iOS SDK has no libcurl. Every request fails with "network transport
   is not available in this build". GDAL's own network paths (`/vsicurl/`, remote PMTiles, XYZ
-  tiles) are a separate gap and fail with GDAL's error, not the engine's.
-- **No map has been drawn by the engine on iOS.** Nothing that needs a database ran: runtime
-  initialisation, opening a package, layer queries, vector drawing, labels and fonts, terrain.
-  The one frame the engine returned is a diagnostic: with `--sample empty --skip-runtime-init`
-  the engine-linked app draws the engine's untitled, empty document, a uniformly white frame.
-  That exercises the link, UniFFI's checks and the Skia-to-Metal path into an iOS drawable. It
-  is not a map and must not be cited as a render proof.
+  tiles) are a separate gap and fail with GDAL's error, not the engine's. `ST_Read` of an
+  `http(s)` path fails too, because the prefix's GDAL has no curl.
+- **Spatial is shown only at the stopgap configuration.** It is the third arrangement of PL-D9,
+  with PROJ 9.9.0. PL-13 to PL-18 have not been run as written, `LOAD excel` in the join code
+  is untested (the excel extension is not linked), and spatial installs a process-wide GDAL
+  error handler whose effect on the engine's own GDAL calls was not examined beyond the suites
+  above.
 - **Nothing at 27.0.** Every artifact targets iOS 26.0, because only the 26.5 runtime was
   installed.
-- **Nothing on a device.** No device engine library was built; the device prefix and the
-  type-check are all there is.
+- **Nothing on a device.** No device engine library was built. The device prefix, the device
+  DuckDB library, the type-check and a linked probe are all there is.
 - **Not run:** the iPad simulator with the real engine; pan and pinch (simctl cannot inject
   touches and no GUI was driven); the Mac app and `make app-test` against the two-slice
-  XCFramework; `make test` and the benchmarks in the proof's worktree; the iOS jobs of any CI.
+  XCFramework; `make test` and the benchmarks in the proof's worktree; `--device` and `--check`
+  of `scripts/build-engine-ios.sh` after the DuckDB stage; the iOS jobs of any CI.
+
+What differs from the Mac once spatial shares the engine's libraries: 12 GDAL vector drivers in
+the prefix against 54 in the official extension; GDAL 3.13.1 readers, which keep an empty
+polygon where the Mac's extension returns NULL (one `carto-session` test pins the NULL and
+fails in the simulator); `ST_Transform` on the engine's PROJ and `proj.db`.
 
 ### Files
 
@@ -163,15 +190,17 @@ On `ios/engine-spike`. "New" marks files the proof adds; the rest are edits to e
 | Native build | `deps/ios/build-native.sh`, `deps/ios/smoke-native.sh`, `deps/ios/smoke/native-smoke.c` (new); `.gitignore` gains `deps/ios/out/` | |
 | Swift package | `app/Packages/CartoEngine/Package.swift` | `platforms: [.macOS("27.0"), .iOS("26.0")]`; the macOS linker settings become macOS-only; iOS links only SDK frameworks and libraries. |
 | Host app | `app/project-ios-spike.yml`, `app/iOS/EngineSpike/` (new): `project-host-only.yml`, `Info.plist`, `Config/EngineSpike.xcconfig`, eleven Swift files under `Sources/`, `scripts/stage-inputs.sh`, `scripts/run-in-simulator.sh` | Bundle ids `com.bettercartography.spike.ios-engine` and `….hostonly`. |
-| DuckDB spatial stage, in progress, no note | `deps/ios/build-duckdb.sh`, `deps/ios/duckdb/extension_config.cmake`, `deps/ios/patches/duckdb-spatial/` (three patches and a README), `deps/ios/smoke/duckdb-smoke.c`, `engine/crates/carto-data/examples/spatial_probe.rs` (new), with further edits to `carto-data`'s `Cargo.toml`, `build.rs` and `runtime.rs` and to `scripts/build-engine-ios.sh` | It builds spatial against the engine's own GDAL, PROJ and GEOS, the third candidate in PL-D9's order. That does not settle PL-D9, which asks for the candidates to be tried in order against six criteria. |
+| DuckDB spatial | `deps/ios/build-duckdb.sh`, `deps/ios/duckdb/extension_config.cmake`, `deps/ios/patches/duckdb-spatial/` (three patches and a README), `deps/ios/smoke/duckdb-smoke.c`, `engine/crates/carto-data/examples/spatial_probe.rs` (new), with further edits to `carto-data`'s `Cargo.toml`, `build.rs` and `runtime.rs` and to `scripts/build-engine-ios.sh` | It builds spatial against the engine's own GDAL, PROJ and GEOS, the third candidate in PL-D9's order. That does not settle PL-D9, which asks for the candidates to be tried in order against six criteria. The README beside the patches says what each patch does and what sharing GDAL and PROJ changes. On iOS the `duckdb` crate no longer uses its bundled build: `build.rs` fails by name when the static library is missing, and `initialize_bundled_runtime` also sets the search path of PROJ's default context, which spatial's transforms need. |
 
 ### Reproduce
 
 From the root of a checkout of `ios/engine-spike`. Needs Xcode with the iOS SDK; `cmake`,
 `ninja`, `pkg-config` and `xcodegen` on `PATH`; a booted simulator for the steps that run. The
-headers of the build scripts are the reference for options and environment. Steps 1 and 2 to
-6 are the stage notes' commands. Step 1b belongs to the DuckDB stage, which has no note: the
-engine build script on the branch now refuses to run without its output.
+headers of the build scripts are the reference for options and environment. These are the stage
+notes' commands. Step 1b is required: the engine build script on the branch refuses to run
+without its output. The stage notes report steps 4 to 6 with the engine-linked app only
+against the library built before step 1b existed; the last run repeated them with the rebuilt
+library, and the branch's scripts are the reference where these commands differ.
 
 ```sh
 # 1. Native prefix: tiff proj geos gdal pc notices check. Output under deps/ios/out (ignored).
@@ -180,8 +209,9 @@ deps/ios/smoke-native.sh iphonesimulator     # links the probe, runs it with xcr
 deps/ios/build-native.sh iphoneos            # device slice
 deps/ios/smoke-native.sh iphoneos            # link only
 
-# 1b. Static DuckDB with spatial linked in, built against that prefix (DuckDB stage).
+# 1b. Static DuckDB with spatial linked in, built against that prefix. About 2 minutes.
 deps/ios/build-duckdb.sh iphonesimulator     # steps: sources build merge check smoke
+deps/ios/build-duckdb.sh iphoneos            # device slice; the smoke probe links only
 
 # 2. Engine library, Swift bindings and XCFramework for the simulator.
 CARTO_CARGO_JOBS=6 nice -n 10 scripts/build-engine-ios.sh
@@ -260,7 +290,7 @@ Notes on the steps:
 
 ### Shortcuts marked `SPIKE(ios)`
 
-`grep -rn 'SPIKE(ios)'` on the branch lists them. In its working tree late on 2026-12-31:
+`grep -rn 'SPIKE(ios)'` on the branch lists them. At snapshot `1e1b89af9`:
 
 | File | Shortcut |
 |---|---|
@@ -280,7 +310,7 @@ recopied on every launch, ad-hoc signing with no team.
 
 | Gap | In the proof | Decided or planned | What closes it |
 |---|---|---|---|
-| DuckDB spatial | Not linked in the four noted stages. | DuckDB v1.5.6 built statically with spatial as a linked extension, under the linked runtime mode (PL-D8, PL-D10). Which GDAL and PROJ spatial uses is decided by evidence (PL-D9). | PL-13 to PL-18 pass in the simulator, including a typed DuckDB error reaching the caller and the `ST_Transform` parity table. |
+| DuckDB spatial | Linked statically by the last stage, sharing the engine's GDAL, PROJ and GEOS: only the third candidate of PL-D9 was tried, with PROJ 9.9.0, and the result is reported for a probe and Rust tests, not for the app. The pins live in the script. | DuckDB v1.5.6 built statically with spatial as a linked extension, under the linked runtime mode (PL-D8, PL-D10). Which GDAL and PROJ spatial uses is decided by evidence, trying the candidates in order (PL-D9, SP-2). | PL-13 to PL-18 pass in the simulator in the production configuration, including a typed DuckDB error reaching the caller and the `ST_Transform` parity table. |
 | HTTP transport | None. | A host transport: a UniFFI callback implemented with `URLSession`; never a static curl (PL-D11). iPad P1 and P2 need no network; P3 does. | PL-19, and the transport slice before P3. |
 | 26.0 against 27.0 | 26.0 in the engine configuration, the native libraries, the package manifest and the proof's specs. | 27.0 for every artifact in one equality group (owner decision, PL-D3, PL-03). | The iOS 27 runtime is installed and everything is rebuilt and rerun at 27.0 (PL-50). |
 | GEOS | Static: `libgeos.a` and `libgeos_c.a` inside `libcarto_ffi.a`. | One embedded, signed dynamic framework that static GDAL and spatial resolve against; no static fallback (owner decision, PL-D7, PL-12). Not yet shown to link (SP-3). | `otool -L` lists the framework and no GEOS object code is in the engine archive or the app binary. |
@@ -289,7 +319,7 @@ recopied on every launch, ad-hoc signing with no team.
 | Terrain pins | A terrain layer opens only with the PROJ version and `proj.db` SHA-256 that prepared it (`engine/crates/carto-data/src/terrain/projection.rs`). The proof ships 9.9.0 so that a sample prepared on the development Mac opens; a sample prepared under 9.8.1 is refused by it, and the reverse. | Fixtures prepared under 9.8.1; a mismatch shown as relief unavailable with the reason (PD-32). Pinning developer Macs is an owner decision. | A sample prepared under 9.8.1 draws relief on a 9.8.1 iOS build. |
 | Codecs | libtiff has Deflate, LZW, PackBits, PixarLog, CCITT and LogLuv. GDAL has no WebP, zstd or LZMA. A GeoTIFF compressed with JPEG, WebP, zstd, LZMA or LERC does not open. | zstd, xz, libwebp, libjpeg-turbo and libpng built into the prefix, and a codec matrix run on the Mac and in the simulator (PL-D6, PL-10). | The matrix passes on both. |
 | PROJ grids | None shipped. The Tetons sample records none. | None in P1, refused by name (PL-11). How grids reach an iPad is an owner decision. | The owner decides before P1 reaches TestFlight. |
-| Memory and terrain | Desktop caps; CPU relief only. | A process resource profile passed once before the first engine starts (PL-D14, PD-D18); Metal terrain kernels before P3 (PL-D16, PD-D29). | PL-22 to PL-25, measured on a device. |
+| Memory and terrain | Desktop caps; CPU relief only. | A process resource profile passed once before the first engine starts (PL-D14, PD-D18). CPU relief in P1 (PL-D16, PD-D29). The designs differ on the Metal terrain kernels: ported before P3 in any case (PL-D16), or only if CPU timing misses its target (PD-D29); ADR 0019 leaves that to the roadmap's slices. | PL-22 to PL-25, measured on a device. |
 | Deployment-target check | The proof's version skips an iOS entry it cannot parse. | One equality group with no skip-if-absent (PL-D3). | PL-03. |
 
 ## What is ready next
@@ -299,7 +329,7 @@ In the order that unblocks the most. Slice ids, dependencies and acceptance are 
 like. Two paths are independent: the published map and the Reader need no engine on iOS; the
 iPad app needs it.
 
-1. **Records.** #1503 is on main. Done when every slice in the roadmap has
+1. **Records.** Merge #1503. Done when it is on main, every slice in the roadmap has
    an issue in milestone 22, #1500 lists them in dependency order, #86 is closed as superseded
    with its document-safety tasks mapped to slices, and #420 carries the dated waiver. File a
    slice that has no issue from the roadmap's text.
@@ -309,8 +339,9 @@ iPad app needs it.
    iPad board exists, so that each UI pull request can name its board (RD-31, PD-37).
 3. **Engine on iOS.** First the CI classification, so that an iOS-only pull request runs Guard
    and takes no Mac slot; it lands before any file exists under `app/iOS/` (PL-D20,
-   PL-D32, PL-33). Then finish the proof: spatial linked and a sample with data drawn in the
-   simulator. Then repeat it in the production configuration: the iOS 27 runtime, a 27.0
+   PL-D32, PL-33). Then re-run the proof's last step, which drew the Tetons sample in the
+   simulator, so that it is verified and not only reported. Then
+   repeat it in the production configuration: the iOS 27 runtime, a 27.0
    minimum, PROJ 9.8.1 with the canonical `proj.db`, GEOS as a framework, the Mac's codecs.
    Then take the proof's changes into slices: toolchain and Apple gates, the native manifest
    and build script shared with #72, static DuckDB with spatial, packaging, the app scaffold,
@@ -411,23 +442,24 @@ The two Rust targets come from `rust-toolchain.toml` on the proof's branch.
 
 **The native prefix is not in git.** `deps/ios/out` is git-ignored. Rebuild it with
 `deps/ios/build-native.sh iphonesimulator` (5 min 37 s from scratch with 8 jobs, while other
-builds ran) and `deps/ios/build-native.sh iphoneos` (8 min 36 s). The script checks each source
-archive's hash, runs compilers under `nice -n 10`, and refuses to start a library when less
-than 25 GiB is free. Deleting `deps/ios/out/build` forces a full rebuild; the prefixes need
-neither `build/` nor `src/`. The engine library takes about 19 minutes cold with 6 jobs and 2
-minutes warm.
+builds ran) and `deps/ios/build-native.sh iphoneos` (8 min 36 s), then the static DuckDB with
+`deps/ios/build-duckdb.sh iphonesimulator` (2 min 3 s from nothing). The native script checks
+each source archive's hash, runs compilers under `nice -n 10`, and refuses to start a library
+when less than 25 GiB is free. Deleting `deps/ios/out/build` forces a full rebuild; the prefixes
+need neither `build/` nor `src/`. The engine library takes about 19 minutes cold with 6 jobs and
+2 minutes warm.
 
 **Sizes.**
 
 | What | Size |
 |---|---|
-| `deps/ios/out` after the native stage | 736 MB (build 402 MB, sources 169 MB, two prefixes 134 MB, downloads 31 MB). The DuckDB stage adds to it. |
+| `deps/ios/out` after the native stage | 736 MB (build 402 MB, sources 169 MB, two prefixes 134 MB, downloads 31 MB). The DuckDB stage adds to it: `src` grows to 832 MB, its build trees take 512 MB and `deps/ios/out/duckdb` 159 MB. |
 | One prefix | 67 MB: libraries 49 MB, PROJ data 10 MB, headers 6.7 MB, GDAL data 1.3 MB. |
-| `libcarto_ffi.a`, simulator, release | 2.67 GB. |
-| `CartoEngineFFI.xcframework` with a simulator and a macOS slice | 3.6 GB. |
-| `engine/target` in the proof's worktree | 34 GB, of which the simulator target is 12 GB. |
+| `libcarto_ffi.a`, simulator, release | 2.67 GB with the bundled DuckDB; 918 MB after the DuckDB stage. |
+| `CartoEngineFFI.xcframework` with a simulator and a macOS slice | 3.6 GB; 2.0 GB after the DuckDB stage. |
+| `engine/target` in the proof's worktree | 34 GB after the engine stage, of which the simulator target was 12 GB; 41 GB after the DuckDB stage (simulator 15 GB, host debug 15 GB, host release 8.5 GB, device 3.0 GB). |
 | A simulator debug test tree | 8.3 GB; deleted after use. |
-| A release tree for the device | About 12 GB; not built, for lack of disk. |
+| A release tree for the device engine library | About 12 GB; not built, for lack of disk. |
 | `app/build/ios-spike` | 2.9 GB, including Xcode's copy of the engine archive. The engine-linked debug app is 248 MB. |
 
 Free space fell from 80 GiB to between 31 and 44 GiB while the proof ran beside other builds.
@@ -471,6 +503,21 @@ missing relief as an iOS fault.
   status.
 - **Do not link the engine archive with `-all_load` or `-force_load`.** PROJ and libtiff
   members are in it twice; a normal archive link takes the first copy.
+- **Cargo does not relink a static library that was rebuilt in place.** rustc copies the
+  library into the rlib of the crate that names it and cargo does not watch the file, so a
+  binary keeps the old one. For DuckDB the build script publishes each library under a
+  directory named from its content; take `DUCKDB_LIB_DIR` from `deps/ios/build-duckdb.sh <sdk>
+  env` or from the engine script, never a fixed path. The native prefix has the same fault and
+  no fix: after rebuilding it in place, run `cargo clean -p gdal-sys -p carto-data --target
+  <triple>`.
+- **A missing static DuckDB can pass unnoticed.** libduckdb-sys falls back to a dynamic
+  `libduckdb` without a word and the static engine library is then written with no DuckDB in
+  it. `carto-data`'s build script refuses by name and `scripts/build-engine-ios.sh` checks the
+  archive's symbols; keep both checks.
+- **Spatial needs PROJ's default context configured.** Linked against the engine's PROJ with
+  no embedded `proj.db`, spatial copies PROJ's default context, which GDAL's search-path call
+  does not reach. `initialize_bundled_runtime` sets it too. Without it the engine's own
+  transforms work and `ST_Transform` fails with "Could not create projection".
 - **Scope the cross environment to the target.** Use `PKG_CONFIG_*_<target>` forms so that
   build scripts compiled for the Mac in the same cargo call are unaffected. Leave `GDAL_VERSION`
   unset: with it set, `gdal-sys` carries on with no link directive when pkg-config fails. Do

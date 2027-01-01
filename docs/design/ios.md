@@ -13,8 +13,9 @@ in phases. Milestone 22 runs independently of the execution sequence in
   decision N") and the names and identifiers in its Context. ADR 0019 records the same decisions
   as owner decisions 1 to 19. Design decisions carry the ids RD-D (Reader and published map),
   PD-D (iPad) and PL-D (platform); the register is at the end.
-- **Evidence.** Nothing described here is built. The only evidence is the engine-on-iOS proof in
-  progress on branch `ios/engine-spike`; *Evidence on 2026-12-31* states exactly what it reports.
+- **Evidence.** Nothing described here is built. The only evidence is the unfinished
+  engine-on-iOS proof on branch `ios/engine-spike` (draft pull request #1501); *Evidence on
+  2026-12-31* states exactly what it reports.
   A figure called a target, an estimate or a placeholder awaits measurement, and the spike that
   measures it is named.
 - **Open.** *Open owner decisions* lists what the design leaves to the owner, each with the
@@ -27,7 +28,7 @@ in phases. Milestone 22 runs independently of the execution sequence in
 | PD-01 to PD-38 | iPad requirements | *Better Cartography for iPad* |
 | PD-E1 to PD-E16, G0 to G5 | Engine and FFI items for the iPad; gates before iPad feature slices | *Engine items and gates* |
 | PL-01 to PL-51 | Platform requirements | *Shared platform* |
-| S1 to S12, S-NAME, SP-n | Spikes of the reader, iPad and platform designs | Named where a claim depends on one |
+| S1 to S12 and S9b, S-NAME, SP-n | Spikes of the reader, iPad and platform designs | *Spikes*; named where a claim depends on one |
 
 Code references were checked at `400cf1343`. Recheck a path or a line before relying on it.
 
@@ -50,10 +51,12 @@ Both ship through TestFlight and the App Store only, as two App Store records wi
 purchase. The foundation track (engine on iOS and shared code) serves the iPad app; the Reader
 does not depend on it.
 
-**Reader, first release (#1500 decision 2), all four required:** (a) offline pan and zoom with no
-network; (b) GPS position on georeferenced maps; (c) legend, layer toggles for the groups the
-author chose, and tap a feature for its name and attributes; (d) notes and tracks that return to
-the authoring app.
+**Reader, first release (#1500 decision 2), all four required:** (a) offline pan and zoom, sharp
+at any zoom, with no network; (b) GPS position on georeferenced maps; (c) legend, layer toggles
+for the groups the author chose, and tap a feature for its name and attributes; (d) notes and
+tracks that return to the authoring app. "Sharp at any zoom" is the owner's wording as ADR 0019
+records it (owner decision 2). The design meets it to a stated depth only; whether that is
+accepted is open owner decision 1.
 
 **iPad, phases (#1500 decision 5):** P1 open, style and labels; P2 page layout and export; P3
 data acquisition and terrain; P4 the local assistant where the system model is available. P0
@@ -253,8 +256,9 @@ size class and use the iPhone layout.
 iOS and iPadOS 27.0, no purchase path, sources under `app/`, proprietary.
 
 **RD-02 · Offline by construction.** The Reader contains no network code. A CI guard fails on any
-networking API in its sources: URLSession, Network, WebKit, CFNetwork, NSURLConnection (PL-40).
-Every function works in airplane mode.
+networking API in its sources: URLSession, Network, WebKit, CFNetwork, NSURLConnection. The guard
+is the extended local-only check of PL-40; for the Reader's directories its pattern also gains
+CFNetwork and NSURLConnection, which PL-40 does not list. Every function works in airplane mode.
 
 **RD-03 · Opening.** A `.bcmap` from AirDrop, Files, Mail, Messages or a Safari download opens in
 the Reader, is verified by digest with progress, and is copied into the library so it no longer
@@ -1096,7 +1100,11 @@ engine/, vendor/            engine changes for iOS stay Apache-2.0
 - Type ownership: one exporter per type per platform; the other app imports (PL-D19).
   `com.bettercartography.bcarto.project` is exported by the Mac app on macOS and by the iPad app
   on iPadOS; the Reader does not declare it. The published-map type is exported by the Reader on
-  iOS at rank Owner and imported by the iPad app at rank Alternate.
+  iOS at rank Owner and imported by the iPad app at rank Alternate; this is the design's
+  recommendation, and the default opener is open owner decision 8. The Reader also exports the
+  field-data type; the Mac app declares both types, opening `.bcmap` for preview and inspection
+  and `.bcfield` for import (PM-24, PM-28), and the iPad app opens `.bcfield` for import in a
+  phase not yet assigned.
   `scripts/check-uti-declarations.py` compares identifier, conformance and extension between the
   two specs.
 
@@ -1115,6 +1123,8 @@ earlier name, this table says what it means.
 | Design package | `design/ios-v1/` | `design/reader-v1/`, `design/ipad-v1/` |
 | Design contract | this file | `docs/design/ipad.md`, `docs/design/ios/` |
 | Process resource profile | `configure_process_resources(profile)` | Device profile |
+| Published-map fixtures | `testdata/published-map/` ([published-map.md](published-map.md), *Validation*) | `testdata/published/conformance/` |
+| iPad capability overlay | `schemas/capabilities.ipad.json`; its path is not settled (see *CI*) | `app/iOS/Authoring/Resources/capabilities.ipad.json` |
 
 ### CI
 
@@ -1191,20 +1201,33 @@ follows `local_ci_plan.py`.
 
 ### Evidence on 2026-12-31
 
-The engine-on-iOS proof is work in progress on branch `ios/engine-spike`, to be carried by a
-draft pull request. The following is reported by the proof's stage notes and is **not yet
-independently verified**:
+The engine-on-iOS proof is on branch `ios/engine-spike`, draft pull request #1501. It stopped
+unfinished for the handover. The following is reported by the proof's stage notes and is **not
+yet independently verified**:
 
 - GDAL 3.13.1, PROJ 9.9.0, GEOS 3.14.1 and libtiff 4.7.1 build as static libraries for the
   simulator and pass a smoke test in the simulator.
 - The engine builds a simulator static library with Skia and bundled DuckDB and packages an
   XCFramework with Swift bindings.
 - Rust test executables run in the simulator.
+- A probe with DuckDB spatial linked statically, sharing one copy of GDAL and PROJ with the
+  engine, runs in the simulator; `ST_Transform` and the engine's own transform return identical
+  values there. This is the third arrangement of PL-D9, at the stopgap configuration. It is
+  evidence for SP-2, not its decision, and PL-13 to PL-18 are not shown.
 - A host app shell draws Metal frames in iPhone and iPad simulators with a stand-in engine.
 
-Not done: DuckDB spatial linked statically; an HTTP transport on iOS (there is no libcurl); no
-engine frame has been drawn on iOS. The proof targets iOS 26.0, because only an iOS 26.5
-simulator runtime is installed, while both apps require 27.0.
+Shown by the proof's last run, whose log and screenshots were read at the handover and which
+was not repeated independently: the engine, linked into the host app with the library that
+links spatial, opens the Tetons sample in the iPhone 17 Pro simulator (iOS 26.5) and draws it
+with relief, lakes, rivers and labels; it pans and zooms, saves and reopens the document, and
+the Mac's command-line tool opens the package written there. Relief is rendered on the CPU in
+that build (about 90 s for the first Tetons frame), because the engine's Metal terrain path is
+not available on iOS.
+
+Not done: nothing has run on a device; there is no HTTP transport on iOS (there is no
+libcurl). The proof targets iOS 26.0, because only an iOS 26.5 simulator runtime is installed,
+while both apps require 27.0. It uses PROJ 9.9.0 where the pin is 9.8.1, and links GEOS
+statically where the decision is an embedded dynamic framework.
 
 Evidence obtained at a 26.0 minimum, on the 26.5 runtime, with PROJ 9.9.0, with static GEOS or
 with a copied Homebrew `proj.db` is stopgap. It is re-run on the iOS 27 runtime with the
@@ -1419,6 +1442,52 @@ A pull request that changes iOS UI carries, in its body (no per-issue evidence f
 
 iOS slices follow the standing process: one correctness review, the `approved` label, the merge
 queue (#1500 decision 16).
+
+## Spikes
+
+A spike replaces an estimate or an *unverified* statement with a measurement. None is complete;
+the proof gives stopgap results for SP-1 and for one arrangement of SP-2 (*Evidence on
+2026-12-31*). The reader-design spikes S1, S2, S4 to S10, S9b and S12 are defined in
+[published-map.md](published-map.md), *Spikes*; S3 and S11 at the end of the Reader's
+*Requirements* above.
+
+| iPad spike | Question |
+| --- | --- |
+| S-SYNC | The large-database sync test of *Document layer and the iCloud Drive rule* (PD-D11, G5) |
+| S-INODE | After iCloud replaces a package, do its inode, birth time or file identifiers change, and does the Mac registry then fork it? |
+| S-UIDOC | Does `UIDocument`'s safe-save hand over a new or empty candidate directory for a package, and how do iCloud Drive and On My iPad treat the replace? |
+| S-AUTOSAVE | Can an autosave override decline or defer publication, so that the save policy owns the cadence? |
+| S-CLONE | Does `clonefile` work between the app container and the item-replacement directory or iCloud Drive's local storage, and what does a carried-forward database cost in space and upload? |
+| S-WORKDIR | Where does `prepare_package_open` place its working copy, and is that root already host-configurable? |
+| S-KEYS | Is an unknown top-level key in `project.json` dropped by a save? |
+| S-SHARED | How many candidate shared files compile for iOS unchanged, through a seam, or not at all? |
+| S-MEM | Per-process memory limit and available memory on an 8 GB M1 iPad and a 16 GB iPad, with and without the increased-memory-limit entitlement |
+| S-MSAA | Supported sample counts on iPad GPUs and the simulator; frame time and memory at drawable scales 2.0, 1.5 and 1.0 |
+| S-TERRAIN | CPU relief time for a full-viewport refresh of the Tetons fixture on the floor device; decides PD-E15 |
+| S-FONT | After a font file is registered for the process with Core Text, does Skia's font manager resolve the family for layout and PDF embedding? |
+| S-PICK | Does `canvasFeatureAt` take a tolerance? If not, size the engine change |
+| S-CAPKEY | What `ipad-minimum-performance-m1` means, which devices it excludes and whether the store accepts it for this app |
+| S-SIM27 | Does the hosted `xcode-27` runner have an iOS 27 simulator runtime? Size and restore time of the cached iOS engine slice |
+| S-PROVIDER | Open and save of a directory package in two third-party file providers |
+| S-EXT | A second scene on the same document (second window or external display) against the single-view scene cache |
+| S-BG | Background time actually available for a save; whether a continued-processing task can carry long P3 jobs and GPU work |
+| S-SYSMODEL | Before P4: the system model's availability states, context size, tool calling and latency on iPadOS 27 |
+
+| Platform spike | Question |
+| --- | --- |
+| SP-1 | The simulator build proof (*Evidence on 2026-12-31*), rerun at 27.0 on the iOS 27 runtime with a PROJ 9.8.1 prefix (PL-50) |
+| SP-2 | Static DuckDB with spatial: try the three arrangements of PL-D9 in order against the evidence of PL-13 to PL-18, with binary size per candidate |
+| SP-3 | GEOS as an embedded dynamic framework that static GDAL and spatial both resolve, for device and simulator (PL-12) |
+| SP-4 | Device run: the engine host app opens Tetons on a physical iPad; peak footprint, CPU relief time, Metal behaviour, 20 open and close cycles. Needs the owner's team id |
+| SP-5 | Rust tests inside the simulator with the GEOS framework, data paths and fixtures provided; the golden subset executes the expected number of comparisons |
+| SP-6 | Hosted runner probe on `xcode-27`: iOS 27 runtime present, SDK version, macOS job concurrency, cold and warm times, cache size |
+| SP-7 | Release binary inventory for the iPad app: cryptographic symbols, reachability of DuckDB's encryption statements, required-reason API uses, checkout paths |
+| SP-8 | The SHA-256 and size of the pinned PROJ 9.8.1 bottle's `proj.db`, and that a source build differs from it only in header bytes 96 to 99 |
+| SP-9 | Thinned download size and `__TEXT` size of a release iPad build, before any grid is bundled |
+| SP-10 | Font parity: the label golden scenes in the iOS 27 simulator against the Mac references |
+| SP-11 | Sandbox behaviour in the engine host app: job cancellation without a socket, working copies under the container, temporary files across suspension |
+| SP-12 | Which spatial functions the engine calls, to size the fallback if static spatial fails |
+| SP-14 | iCloud and File Provider with a large database: upload per save, half-synced visibility, conflict versions, and whether the atomic swap and whole-file database replacement work inside a File Provider location. Overlaps S-SYNC. SP-13 was replaced by the acceptance test of PL-25 |
 
 ## Open owner decisions
 

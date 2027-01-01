@@ -57,8 +57,9 @@ where one rests on an unfinished proof or an open owner decision, it says so.
 
 ### Owner decisions (2026-12-31)
 
-Numbered as the design documents cite them ("owner decision N"). Index #1500 lists the same
-decisions under its own grouping.
+The numbers are this ADR's; the published-map format cites them as "owner decision N". Index
+#1500 groups and numbers the same decisions differently, and the design contract cites its
+numbers as "#1500 decision N".
 
 1. Two separate apps. The Reader opens a self-contained published map, not a `.bcarto`; its
    audience is the cartographer and anyone a map is sent to, and it needs no project data and no
@@ -108,7 +109,8 @@ decisions under its own grouping.
 immutable file the engine writes from one publish profile of one document. It holds rendered
 pixels, the numbers that place a GPS fix on them, which feature lies under a tap, the attributes
 the author allowlisted, legend entries, credits and identity. It holds no source geometry, style,
-font, history or path, and no app can turn it back into a `.bcarto` (PM-01). The Reader is pure
+font, history or path, and no app can turn it back into a `.bcarto` (PM-01). The names `.bcmap`
+and `.bcfield` await the owner's confirmation (open decision 6). The Reader is pure
 Swift and links no Rust, Skia, GDAL, PROJ or DuckDB. So the engine on iOS is on the iPad's
 critical path only, and its risks cannot delay the Reader.
 
@@ -128,7 +130,8 @@ Position works for any CRS with no PROJ on the device: per map frame the engine 
 lattices (WGS 84 to frame CRS and back) and an affine to sheet units, built from one pinned
 operation. Device, registration and datum accuracy are shown as three separate figures. Tap uses
 per-layer feature-id grids and a table of allowlisted attributes. Only allowlisted columns are
-queried, and publishing passes the existing catalog rights classes.
+queried, and publishing passes the existing catalog rights classes (which class gates what is
+open decision 2).
 
 **Publishing is an engine operation (RD-D21, RD-D22).** Publish profiles live in `project.json`
 and change only through Commands. Check, bake, status and inspection are in `carto-session`,
@@ -226,10 +229,11 @@ the native libraries, the terrain metallib, every Swift package and both apps.
 
 **Native dependencies (PL-D4 to PL-D7).** Pinned source tarballs are built with CMake by one
 script from one manifest under `deps/native/`, which the Mac's static path (#72) also uses.
-Codec parity with the Mac is proven by a committed codec matrix, not assumed. The shipped
+Codec parity with the Mac has to be shown by a committed codec matrix, not assumed. The shipped
 `proj.db` is one canonical file, the one in the pinned PROJ 9.8.1 bottle that the Mac release
 ships. It is checked at build and at launch in every bundled mode, because terrain layers are
-pinned to its hash and a generated file is not byte-reproducible (observed for PROJ 9.9.0). GEOS
+pinned to its hash and a generated file is not byte-reproducible (the proof's notes report this
+for PROJ 9.9.0). GEOS
 ships as one embedded, signed dynamic framework. There is no static fallback: if static GDAL or
 spatial cannot resolve GEOS from the framework, the iPad track stops and the owner is told why.
 
@@ -322,7 +326,7 @@ dependency as satisfied (PL-D31). Foundation slices that touch full-gate paths a
   §7.1 gains the iOS identifiers and distribution, and the §8 risk row notes the selection.
 - **PLAN.md §4.2.** The table keeps describing the Mac app; its rows and numbers are not
   edited. This ADR records how the decisions apply on iOS and iPadOS. Decision 4 (data engine):
-  spatial is linked statically under the linked runtime mode. Decision 5 (native dependencies):
+  spatial is linked statically under the linked runtime mode. Decision 5 (raster and formats):
   a source-built static prefix from one manifest, GEOS as a framework. Decision 6 (UI): UIKit
   and SwiftUI hosts beside AppKit on the Mac. Decisions 7 and 8 (agent runtime, model
   distribution): the iPad's P4 uses the system model only and downloads nothing. Decision 10
@@ -352,7 +356,9 @@ until P4, ADR 0009's PROJ pin, and the Mac commercial policy of #407.
 
 ## Evidence
 
-Engine-on-iOS proof: in progress on branch ios/engine-spike; see docs/ios-status.md
+Engine-on-iOS proof: branch `ios/engine-spike`, draft pull request
+[#1501](https://github.com/johnymontana/better-cartography/pull/1501). The work stopped there
+for the handover; [the status document](../ios-status.md) records what it reached.
 
 Reported by the proof's stage notes and not yet independently verified:
 
@@ -361,15 +367,30 @@ Reported by the proof's stage notes and not yet independently verified:
 - The engine builds a simulator static library with Skia and bundled DuckDB, and packages an
   XCFramework with Swift bindings.
 - Rust test executables run in the simulator.
+- A probe with DuckDB spatial linked statically runs in the simulator. Spatial shares the
+  engine's one copy of GDAL and PROJ there, and the probe's transforms are bit-identical between
+  DuckDB and the engine. That is the third arrangement of PL-D9; it is evidence for the gate,
+  not its decision.
 - A host app shell draws Metal frames in iPhone and iPad simulators with a stand-in engine.
+
+Shown by the proof's last run, whose log and screenshots were read at the handover and which
+was not repeated independently:
+
+- The engine, linked into the host app with the library that links spatial, opens the Tetons
+  sample in the iPhone 17 Pro simulator (iOS 26.5) and draws it: relief, lakes, rivers and
+  labels. It pans and zooms, saves the document and reopens it, and the Mac's command-line
+  tool opens the package written there.
+- Relief is rendered on the CPU in that build, because the engine's Metal terrain path is not
+  available on iOS: the first Tetons frame takes about 90 s. The vector sample's first frame
+  takes about 0.9 s.
 
 Not done:
 
-- DuckDB spatial is not linked statically.
+- Nothing has run on a device.
 - There is no HTTP transport on iOS.
-- The engine has not drawn a map on iOS.
 - The proof targets iOS 26.0, because only an iOS 26.5 simulator runtime is installed; the
-  decision is 27.0 for both apps. It also uses PROJ 9.9.0 where the release pin is 9.8.1.
+  decision is 27.0 for both apps. It also uses PROJ 9.9.0 where the release pin is 9.8.1, and
+  it links GEOS statically where the decision is an embedded dynamic framework.
 
 No device has run anything. Nothing is measured for memory, GPU behaviour, GPS, Pencil, iCloud
 sync or download size. The designs' byte sizes, memory budgets, times and effort ranges are
@@ -442,7 +463,7 @@ Platform:
     bundled mode.
 23. iOS and the merge gate. Before P1 exit, does an iPad build failure block Mac pull requests
     that touch shared files? Recommendation: no, advisory. When is the iOS job required for engine
-    changes? Recommendation: only on the roadmap's measured criteria.
+    changes? Recommendation: only on the criteria the design contract states for CI stage 2.
 24. Publish a prebuilt native prefix as a release asset. Recommendation: not now.
 25. The licensor line in `app/LICENSE`. Recommendation: the App Store seller's name, filled in
     when the file is retitled.
@@ -515,7 +536,8 @@ None of it blocks simulator work. All of it blocks device installs, the sync tes
   identity policy, the Publish command, the `proj.db` launch check, the packaging script and the
   deployment-target script. One canonical `proj.db` is shared by the Mac release and iOS.
 - "One behaviour, one place" has one named exception, bounded by an oracle and shared fixtures.
-  The capability registry becomes per host.
+  The capability registry stays one engine-owned registry; bindings and availability are stated
+  per host.
 - CI gains a second platform. iOS-only pull requests take no Mac slot, and until the iOS job is
   required nothing compiles iOS code before such a pull request merges. The run on main and the
   author's local run carry that evidence.

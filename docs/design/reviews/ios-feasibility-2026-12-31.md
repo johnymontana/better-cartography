@@ -19,10 +19,11 @@ Both apps are feasible, with different risk.
   reduced (3.2, 6.8), so a reader built on the engine would carry the whole native stack. A baked
   published map, written by the engine and decoded by a small Swift app, needs engine work only on
   the authoring side; its limits follow from 2.7, 2.9 and 2.10.
-- **iPad app.** It stands on one unproven step: DuckDB spatial linked statically for iOS beside GDAL
-  3.13 and the pinned PROJ (1.6 to 1.11). The rest is known work with a named file: two compile
-  errors, macOS-only gates, a memory probe, the Skia patch, libcurl, desktop-sized memory caps and
-  an AppKit-bound Swift layer.
+- **iPad app.** When the research ended it stood on one unproven step: DuckDB spatial linked
+  statically for iOS beside GDAL 3.13 and the pinned PROJ (1.6 to 1.11). The proof described in the
+  last section later reported a first result for that step, with PROJ 9.9.0 and not the pin. The
+  rest is known work with a named file: two compile errors, macOS-only gates, a memory probe, the
+  Skia patch, libcurl, desktop-sized memory caps and an AppKit-bound Swift layer.
 
 ## Method
 
@@ -241,8 +242,9 @@ Every repository pointer was then re-checked at `5434f1fc8`.
   or wider (thresholds at `app/Sources/Document/MapShellLayout.swift:11-14`). `app/Sources` has no
   localization API and no `CLLocationManager`; "Dynamic Type" appears nowhere in `docs/design` or
   `PLAN.md`.
-- **4.12 (read)** Tests and CI assume macOS: 86 of 151 unit-test files import AppKit, there is no
-  XCUITest, and the App job builds only `platform=macOS` (`.github/workflows/ci.yml:521, 528`).
+- **4.12 (read; counted)** Tests and CI assume macOS: 86 of the 152 Swift files under `app/Tests`
+  import AppKit at `400cf1343` (86 of 157 at `5434f1fc8`), there is no XCUITest, and the App job
+  builds only `platform=macOS` (`.github/workflows/ci.yml:521, 528`).
 
 ## 5. Agent runtime on iPad memory
 
@@ -410,6 +412,9 @@ identity for device builds, and the export-compliance answer for the iPad app (8
 
 ## Not verified
 
+None of the following was verified by the research. The proof described in the last section later
+reported on the third item, with PROJ 9.9.0; its results are its own reports.
+
 - Anything on an iPhone or iPad: frame times, relief cost, memory limits, thermal behaviour.
 - The probe's timings, the 459-symbol count and the 62 private externals (1.1 to 1.5, 1.12) were not
   re-run by the second pass.
@@ -434,18 +439,31 @@ identity for device builds, and the export-compliance answer for the iPad app (8
 
 ## The engine-on-iOS proof
 
-A proof that the engine builds and draws on iOS followed the research. It is work in progress on
-branch `ios/engine-spike`; a draft pull request will carry it, and #1500 and [the status
-document](../../ios-status.md) give its current state. When this record was written:
+A proof that the engine builds and draws on iOS followed the research. It is unfinished, on branch
+`ios/engine-spike` with draft pull request #1501; the work stopped for the handover. #1501 and
+[the status document](../../ios-status.md) give its state and the detail. When this record was
+written:
 
-- **Reported by the proof's own notes, not yet independently verified.** GDAL 3.13.1, PROJ 9.9.0,
+- **Reported by the proof's own notes, not independently verified.** GDAL 3.13.1, PROJ 9.9.0,
   GEOS 3.14.1 and libtiff 4.7.1 build as static libraries for the simulator and pass a smoke test in
   the simulator. The engine builds a simulator static library with Skia and bundled DuckDB and
-  packages an XCFramework with Swift bindings. Rust test executables run in the simulator. A host
-  app shell draws Metal frames in iPhone and iPad simulators with a stand-in engine.
-- **Not done.** DuckDB spatial linked statically. An HTTP transport on iOS (there is no libcurl). No
-  engine frame has been drawn on iOS.
+  packages an XCFramework with Swift bindings. Rust test executables run in the simulator. A probe
+  with DuckDB spatial linked statically, on one shared copy of GDAL and PROJ, runs in the simulator,
+  and its transforms are bit-identical between DuckDB and the engine. A host app shell draws Metal
+  frames in iPhone and iPad simulators with a stand-in engine.
+- **Shown by the proof's last run**, whose log and screenshots were read at the handover and which
+  was not repeated independently. The engine, linked into the host app, opens the Tetons sample in
+  the iPhone 17 Pro simulator and draws it with relief, lakes, rivers and labels; it pans and
+  zooms, saves and reopens the document. Relief is rendered on the CPU there, about 90 s for the
+  first frame.
+- **Not done.** Nothing has run on a device. There is no HTTP transport on iOS (there is no
+  libcurl).
 - **Differs from the decisions.** The proof targets iOS 26.0 because only an iOS 26.5 simulator
   runtime is installed; the owner's decision is 27.0 for both apps. It builds PROJ 9.9.0 where the
   release pin is 9.8.1 (1.11), and GEOS as a static library where the decision is an embedded
   dynamic framework (1.16).
+- **Bearing on the research (reported by the same notes, not independently verified).** The probe's
+  result bears on 1.8 to 1.10 and on the third item of *Not verified*: spatial compiled at
+  `04270fe7` against GDAL 3.13.1 and PROJ 9.9.0 with three patches, and a database opens with
+  spatial loaded and no `LOAD`. With one shared PROJ, one of eight transforms of a point differed
+  from the Mac's, by less than 1e-8 m. PROJ 9.8.1, the pin, was not tried.

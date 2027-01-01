@@ -173,8 +173,9 @@ parity in phases P1 to P4. Start with [`docs/ios-status.md`](docs/ios-status.md)
 the [published-map format](docs/design/published-map.md) and the
 [roadmap](docs/design/ios-roadmap.md), from which the slices are filed. Sources live under `app/`
 and are proprietary. The engine-on-iOS build scripts and the iOS host app are on branch
-`ios/engine-spike` until its pull request merges; `docs/ios-status.md` says what that proof
-reached, and its results are reported, not yet independently verified. The #420 admission gates
+`ios/engine-spike` (draft pull request #1501), which is not merged as it stands: the foundation
+slices take its changes piece by piece. `docs/ios-status.md` says what that proof reached; its
+results are reported, not yet independently verified. The #420 admission gates
 are waived for this milestone (owner, 2026-12-31). Signing, device runs, pricing and App Store
 release are the owner's; issues labelled `needs-human` stay open for the owner. For iOS user-facing
 work, put a simulator click path and a screenshot in the pull request, and say "simulator only"
