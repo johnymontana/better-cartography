@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use uuid::Uuid;
 
 use crate::art::text_style::{TextStyle, validate_text_style_links, validate_text_styles};
@@ -55,7 +56,7 @@ pub(crate) const TERRAIN_REQUIREMENTS_SCHEMA_VERSION: u32 = 39;
 pub const SCHEMA_VERSION: u32 = TERRAIN_REQUIREMENTS_SCHEMA_VERSION;
 pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–39";
 
-pub(crate) fn supported_schema_version(version: u64) -> bool {
+pub fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
         || version == u64::from(PRINT_PRESET_SCHEMA_VERSION)
@@ -91,7 +92,7 @@ pub const MAX_PROJECT_JSON_DEPTH: usize = 320;
 
 /// How deep `json`'s arrays and objects nest, brackets inside strings not
 /// counted. Malformed text is the parser's to refuse.
-fn json_depth(json: &str) -> usize {
+pub(crate) fn json_depth(json: &str) -> usize {
     let (mut depth, mut deepest) = (0usize, 0usize);
     let (mut in_string, mut escaped) = (false, false);
     for byte in json.bytes() {
@@ -597,6 +598,20 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     schema.insert("oneOf".into(), readers);
 }
 
+/// Opaque additive fields. Only the wire reader can populate the map, so
+/// document edits cannot inject a second copy of a known property.
+#[derive(Debug, Clone, Default)]
+pub struct UnknownProjectFields(BTreeMap<String, Box<RawValue>>);
+
+impl PartialEq for UnknownProjectFields {
+    fn eq(&self, other: &Self) -> bool {
+        self.0
+            .iter()
+            .map(|(k, v)| (k, v.get()))
+            .eq(other.0.iter().map(|(k, v)| (k, v.get())))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
@@ -659,11 +674,13 @@ pub struct Project {
     /// Named, reusable delivery contracts saved by the document author.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
+    #[schemars(skip)]
+    pub unknown_fields: UnknownProjectFields,
 }
 
 // A single version gate covers package loading, native document JSON, session
-// replacement, raw serde and command payloads. project.json is authoritative;
-// manifest.json contains advisory package metadata, not an independent format.
+// replacement, raw serde and command payloads. The package reader also
+// checks the manifest's version and optional consistency stamp before open.
 #[derive(Deserialize)]
 struct ProjectWire {
     schema_version: u32,
@@ -701,6 +718,8 @@ struct ProjectWire {
     measurement_policy: Option<crate::measurement::MeasurementPolicy>,
     #[serde(default)]
     export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
+    #[serde(flatten)]
+    unknown_fields: BTreeMap<String, serde_json::Value>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -917,6 +936,15 @@ impl<'de> Deserialize<'de> for Project {
             visibility: wire.visibility,
             measurement_policy: wire.measurement_policy,
             export_presets: wire.export_presets,
+            unknown_fields: UnknownProjectFields(
+                wire.unknown_fields
+                    .into_iter()
+                    .map(|(key, value)| {
+                        serde_json::value::to_raw_value(&value).map(|raw| (key, raw))
+                    })
+                    .collect::<Result<_, _>>()
+                    .map_err(serde::de::Error::custom)?,
+            ),
         };
         project
             .validate_terrain_storage()
@@ -961,6 +989,8 @@ impl Serialize for Project {
             measurement_policy: Option<&'a crate::measurement::MeasurementPolicy>,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             export_presets: &'a BTreeMap<String, crate::print_preset::ExportPreset>,
+            #[serde(flatten)]
+            unknown_fields: &'a BTreeMap<String, Box<RawValue>>,
         }
         Wire {
             schema_version: self.schema_version,
@@ -983,6 +1013,7 @@ impl Serialize for Project {
             visibility: self.visibility.as_ref(),
             measurement_policy: self.measurement_policy.as_ref(),
             export_presets: &self.export_presets,
+            unknown_fields: &self.unknown_fields.0,
         }
         .serialize(serializer)
     }
@@ -1215,6 +1246,7 @@ impl Project {
             visibility: None,
             measurement_policy: None,
             export_presets: BTreeMap::new(),
+            unknown_fields: UnknownProjectFields::default(),
         }
     }
 
@@ -1239,9 +1271,24 @@ impl Project {
         }
         let mut deserializer = serde_json::Deserializer::from_str(json);
         deserializer.disable_recursion_limit();
-        let project = Project::deserialize(&mut deserializer)?;
+        let mut project = Project::deserialize(&mut deserializer)?;
         deserializer.end()?;
+        // A serde Value can round an unfamiliar number. Retain its original
+        // wire spelling, including nested objects, only for unknown fields.
+        if !project.unknown_fields.0.is_empty() {
+            let raw: BTreeMap<String, &RawValue> = serde_json::from_str(json)?;
+            for (name, value) in &mut project.unknown_fields.0 {
+                *value = (*raw
+                    .get(name)
+                    .ok_or_else(|| serde::de::Error::custom("missing extension value"))?)
+                .to_owned();
+            }
+        }
         Ok(project)
+    }
+
+    pub fn unknown_keys(&self) -> impl Iterator<Item = &String> {
+        self.unknown_fields.0.keys()
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
@@ -1659,7 +1706,7 @@ impl Layer {
         {
             return Err("a managed spatial table requires a derived descriptor".into());
         }
-        if let Some(crate::LayerSource::RasterPreparationV1 { recipe }) = &self.source {
+        if let Some(crate::LayerSource::RasterPreparationV1 { recipe, .. }) = &self.source {
             recipe.validate_for(self)?;
         }
         if let Some(crate::LayerSource::TerrainSurfaceV1 { recipe }) = &self.source {

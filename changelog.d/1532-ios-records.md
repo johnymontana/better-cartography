@@ -1,0 +1,1 @@
+- Clarified the scope and licensing of the planned Reader and iPad authoring apps and the limits of the simulator proof (#1532).

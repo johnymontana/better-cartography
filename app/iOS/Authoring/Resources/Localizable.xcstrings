@@ -1,0 +1,61 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Authoring unavailable": {
+      "comment": "Shown if the host denies access to authoring.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authoring unavailable"
+          }
+        }
+      }
+    },
+    "Library": {
+      "comment": "Heading above the project library.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Library"
+          }
+        }
+      }
+    },
+    "No recent projects": {
+      "comment": "Empty project library title.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recent projects"
+          }
+        }
+      }
+    },
+    "Recent": {
+      "comment": "Recently opened projects section heading.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent"
+          }
+        }
+      }
+    },
+    "This version of Better Cartography can’t open .bcarto projects yet.": {
+      "comment": "Keep the project extension .bcarto unchanged.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version of Better Cartography can’t open .bcarto projects yet."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

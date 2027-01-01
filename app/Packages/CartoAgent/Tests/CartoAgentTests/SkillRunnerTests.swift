@@ -40,7 +40,7 @@ struct SkillRunnerTests {
             if case .text(let text) = segment { return text.content }; return nil
         }.joined(separator: "\n")
         let expected = "tool: read_skill\noperation_key: \(receipt.key.description)\nresult_delivery: complete\n" +
-            Untrusted(try #require(receipt.delivery.presentedJSON), origin: "skill projection-selection@1").text
+            Untrusted(try #require(receipt.delivery.presentedJSON), origin: "skill projection-selection@\(receipt.identity.version)").text
         #expect(actual == expected, "Exact actual SDK ToolOutput, not metadata alone, establishes delivery")
         #expect(emitted.contains { if case .skillRead(let r) = $0.value { r == receipt } else { false } })
         let skillEvents = store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult && $0.capabilityID == nil }

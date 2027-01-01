@@ -15,6 +15,8 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let accept: Vec<String> = a.opt("accept")?.unwrap_or_default();
     let search = s.catalog_query_elevation_products(ElevationProductQuery {
         dataset_id,
+        project_id: a.opt("project_id")?,
+        utm_zone: a.opt("utm_zone")?,
         area,
         accept,
     })?;
@@ -38,6 +40,13 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         search.excluded.len(),
         if search.stored {
             "the selection is the dataset's release now; preview the plan".to_string()
+        } else if search.dataset_id == carto_catalog::SEAMLESS_1M {
+            carto_catalog::S1M_ALTERNATIVES.into()
+        } else if search.coarser_alternative.is_some() {
+            format!(
+                "{} survey choices. Ask for a project and UTM zone, then preview. Coarser coverage requires a separate search for usgs.3dep-13as.",
+                search.surveys.len()
+            )
         } else if !blocking.is_empty() {
             format!("nothing stored until {} is accepted", blocking.join(", "))
         } else {
@@ -71,6 +80,8 @@ mod tests {
         let mut direct_session = session_over(&server);
         let direct = direct_session
             .catalog_query_elevation_products(ElevationProductQuery {
+                project_id: None,
+                utm_zone: None,
                 dataset_id: "usgs.3dep-1as".into(),
                 area: AreaKind::MapExtent,
                 accept: vec!["metadata_missing".into()],
@@ -94,7 +105,7 @@ mod tests {
             &mut s,
             QUERY,
             json!({"dataset_id": "usgs.3dep-1as", "area": "current_view",
-                   "view_extent": extent, "accept": []}),
+                   "view_extent": extent, "accept": [], "project_id": "Survey", "utm_zone": 13}),
         );
     }
 
@@ -131,5 +142,89 @@ mod tests {
             refused.to_json()
         );
         assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn boulder_choices_require_approval_and_hide_query_credentials() {
+        use crate::tnm::tests::{route, session_at};
+        use carto_testkit::catalog::{
+            server::{FaultServer, Resource},
+            usgs_project as fx,
+        };
+        let server = FaultServer::start();
+        let path = route(&server, "3dep-1m", fx::NEAR, 0);
+        fx::serve(&server, &path, false, false);
+        let mut page = fx::products(&server);
+        for item in page["items"].as_array_mut().unwrap() {
+            for key in ["downloadURL", "metaUrl"] {
+                item[key] =
+                    format!("{}?token=never-in-history", item[key].as_str().unwrap()).into();
+            }
+        }
+        server.set_resource(
+            &path,
+            Resource::new(
+                serde_json::to_vec(&page).unwrap(),
+                r#""tnm""#,
+                "application/json",
+            ),
+        );
+        let mut s = session_at(&server, fx::NEAR);
+        let request =
+            InvokeRequest::new(QUERY, json!({"dataset_id":fx::DATASET,"area":"map_extent"}));
+        assert!(matches!(
+            s.invoke(request.clone()),
+            Outcome::NeedsApproval { .. }
+        ));
+        assert!(server.requests().is_empty());
+        let outcome = crate::capabilities::conformance::invoke_approved(&mut s, request);
+        let text = outcome.to_json();
+        assert!(!text.contains("never-in-history"));
+        assert!(
+            text.contains(fx::PROJECT) && text.contains(fx::OTHER) && text.contains("NAVD88"),
+            "{text}"
+        );
+        assert!(s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn s1m_footprints_require_approval_and_strip_urls() {
+        use crate::tnm::tests::{route, session_at};
+        use carto_testkit::catalog::{
+            server::{FaultServer, Resource},
+            usgs_seamless as fx,
+        };
+        let server = FaultServer::start();
+        let path = route(&server, "3dep-s1m", fx::AREA, 0);
+        fx::serve(&server, &path, true);
+        let page =
+            fx::json(&server, "products.json").replace(".tif", ".tif?token=never-in-history");
+        server.set_resource(
+            &path,
+            Resource::new(page.into_bytes(), r#""tnm""#, "application/json"),
+        );
+        let mut s = session_at(&server, fx::AREA);
+        let request =
+            InvokeRequest::new(QUERY, json!({"dataset_id":fx::DATASET,"area":"map_extent"}));
+        assert!(matches!(
+            s.invoke(request.clone()),
+            Outcome::NeedsApproval { .. }
+        ));
+        assert!(server.requests().is_empty());
+        let outcome = crate::capabilities::conformance::invoke_approved(&mut s, request);
+        let text = outcome.to_json();
+        assert!(!text.contains("never-in-history"));
+        for label in [
+            "seamless_evidence",
+            "survey (lidar)",
+            "blend",
+            "coarser backfill",
+            "interpolated fill",
+            "unknown",
+            "EPSG:6350",
+        ] {
+            assert!(text.contains(label), "{text}");
+        }
+        assert!(s.list_layers().is_empty());
     }
 }

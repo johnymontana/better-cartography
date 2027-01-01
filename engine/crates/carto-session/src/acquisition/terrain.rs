@@ -55,6 +55,8 @@ pub(crate) trait TerrainRunner: Send + Sync {
 /// One verified tile in staging.
 pub(crate) struct StagedTerrainTile {
     pub path: PathBuf,
+    /// The range reader already wrote the native area and processing margin.
+    pub cropped: bool,
     /// The source cell the tile covers (a 1° cell for Copernicus).
     pub cell_bounds: GeographicBounds,
     /// Where it was read from, without a query.
@@ -150,6 +152,9 @@ pub(crate) fn prepare_terrain_working_copy(
     if delivered.mosaic.is_some() && delivered.tiles.len() != 1 {
         return Err(verify("a mosaic is delivered as one staged file"));
     }
+    // GEBCO has already selected complete native cells. A second,
+    // single-band crop would discard its aligned Type Identifier band.
+    let crop_tiles = plan.clip && descriptor.provider_id != "gebco";
     let crop_dir = cx.staging().join("cropped");
     std::fs::create_dir_all(&crop_dir).map_err(|error| SessionError::Write {
         path: crop_dir.clone(),
@@ -177,7 +182,7 @@ pub(crate) fn prepare_terrain_working_copy(
                 tile.path.clone(),
                 carto_core::Bbox::new(l.west, l.south, l.east, l.north),
             )
-        } else if plan.clip {
+        } else if crop_tiles && !tile.cropped {
             let a = &plan.area.bounds;
             let c = &tile.cell_bounds;
             let bounds = carto_core::Bbox::new(
@@ -203,7 +208,14 @@ pub(crate) fn prepare_terrain_working_copy(
                 .ok_or_else(|| verify(format!("{} has no north-up grid", tile.location)))?;
             (tile.path.clone(), extent)
         };
-        let extent = GeographicBounds::from_bbox(extent);
+        let mut extent = GeographicBounds::from_bbox(extent);
+        if descriptor.provider_id == carto_catalog::COPERNICUS_PROVIDER_ID {
+            // RasterPixelIsPoint extends the outer pixel edges half a post
+            // west and north of the first sample. Preserve the transform,
+            // but keep snapshot longitude/latitude within the legal domain.
+            extent.west = extent.west.max(-180.);
+            extent.north = extent.north.min(90.);
+        }
         delivered_area = Some(match delivered_area {
             None => extent,
             Some(u) => GeographicBounds {
@@ -220,6 +232,11 @@ pub(crate) fn prepare_terrain_working_copy(
         let mut source = TerrainSourceRequest::linked(path);
         if metres {
             source.vertical_unit = Some(VerticalUnit::Metres);
+        }
+        if descriptor.provider_id == "gebco" {
+            // Bind the verified source CRS before terrain preparation
+            // resolves its canonical horizontal WKT2 definition.
+            source.horizontal_crs = Some(carto_core::Crs::WGS84);
         }
         if let Some(mosaic) = &delivered.mosaic {
             source.horizontal_crs = Some(mosaic.horizontal_crs.clone());
@@ -266,7 +283,7 @@ pub(crate) fn prepare_terrain_working_copy(
     }
     let mut transformations = Vec::new();
     // A mosaic's runner records its own crop.
-    if plan.clip && delivered.mosaic.is_none() {
+    if crop_tiles && delivered.mosaic.is_none() {
         transformations.push(CROPPED_TO_AREA.to_string());
     }
     if !delivered.no_tile.is_empty() {
@@ -284,7 +301,11 @@ pub(crate) fn prepare_terrain_working_copy(
         transformations.extend(crate::catalog_area::raster_envelope_note(&plan.area));
     }
     let snapshot = SourceSnapshot {
+        firms: None,
+        class_legend: None,
+        overture: None,
         lookout: None,
+        survey: plan.service_options.as_ref().and_then(|o| o.survey.clone()),
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
         release: plan.release.clone(),
