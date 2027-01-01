@@ -1,11 +1,26 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import SwiftUI
+
+/// A parked comparison and a hidden receipt retain their own action even
+/// when the same document also has a Catalog suggestion.
+struct AgentProposalResumeButton: View {
+    let model: AgentProposalModel
+
+    var body: some View {
+        Button(model.hasProposal ? "Resume proposal" : model.badge, systemImage: "rectangle.on.rectangle") {
+            model.showCard()
+        }
+        .buttonStyle(.bordered).accessibilityHint(model.badge)
+    }
+}
 
 /// Current comparison pixels intercept the canvas; stale/applied cards leave
 /// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
+    @State private var compareSizes = false
     var bottomInset: CGFloat = 0
     @State private var confirming: ProposalRefreshReview?
     var body: some View {
@@ -22,10 +37,7 @@ struct AgentProposalOverlay: View {
                 }
                 VStack(alignment: .trailing, spacing: 8) {
                     if !model.isCardVisible {
-                        Button(model.hasProposal ? "Resume proposal" : model.badge, systemImage: "rectangle.on.rectangle") {
-                            model.showCard()
-                        }
-                        .buttonStyle(.bordered).accessibilityHint(model.badge)
+                        AgentProposalResumeButton(model: model)
                     }
                     if model.isCardVisible, let record = model.record {
                         CartoFloatingCard(title: record.title, subtitle: model.badge) {
@@ -44,9 +56,20 @@ struct AgentProposalOverlay: View {
                                     .labelStyle(.titleOnly).controlSize(.small).disabled(model.applying)
                                     .help("Return to the map without discarding this review")
                             }
+                            if model.hasComparison, !record.isLayout, !model.comparesVariants,
+                               let before = model.beforeImage, let after = model.afterImage {
+                                Button("Compare at two sizes…") { compareSizes = true }
+                                    .sheet(isPresented: $compareSizes) {
+                                        AgentMapScaleComparison(before: before, after: after, targets: record.targets.sorted())
+                                    }
+                            }
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(record.rationale).font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    if let goal = model.requestContext?.humanRequest, StyleRequest(goal).quietContext {
+                                        Text("Styles are shared across views and page frames. Check crossings, town names and boundaries at print size. Review frame visibility in Layout.")
+                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    }
                                     if model.hasComparison, model.comparesVariants,
                                        let a = model.afterImage, let b = model.alternativeImage {
                                         HStack(spacing: 10) {
@@ -56,6 +79,10 @@ struct AgentProposalOverlay: View {
                                     }
                                     if model.hasAppliedCard {
                                         if let status = model.status {
+                                            if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
+                                                Button("Check relief") { Task { await model.checkRelief() } }
+                                                    .disabled(model.isBusy)
+                                            }
                                             AppliedProposalHistory(model: model, status: status)
                                         } else {
                                             Text("Change details are unavailable. Refresh status to check the original receipt.")

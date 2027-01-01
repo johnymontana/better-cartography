@@ -1,0 +1,1 @@
+- Review a symbol key for open and seasonal trails, road classes and point categories. Proposals preserve classification filters, geometry and manually edited legend labels (#1113).

@@ -82,7 +82,7 @@ struct StudioProductCoverage: View {
 }
 
 /// Review the grouped publication in the same order the engine will run
-/// it. This is the only Add action for the suggested recipe.
+/// it. The customized and suggested flows share the same review gate.
 struct StudioBasemapPlan: View {
     @Bindable var model: CatalogRecipeModel
     @Environment(\.dismiss) private var dismiss
@@ -109,7 +109,7 @@ struct StudioBasemapPlan: View {
                         Text("\(plan.roles.count) planned roles · \(plan.missingRoles.count) unavailable")
                             .fontWeight(.medium)
                         Text(plan.roles.map(\.title).joined(separator: "  ·  "))
-                        Text("Adds working copies to this map. Sources only update when you request a refresh. Provider fees are unknown.")
+                        Text("Moves reused layers into the group and adds working copies of new sources. Sources only update when you request a refresh. Provider fees are unknown.")
                             .font(.callout).foregroundStyle(.secondary)
                         ForEach(plan.roles, id: \.role) { role in
                             Divider()
@@ -138,6 +138,13 @@ struct StudioBasemapPlan: View {
                                         LabeledContent(row.title, value: row.value)
                                     }
                                 }
+                                if let local = role.local {
+                                    let line = CatalogRecipeModel.line(role)
+                                    Text("\(line.dataset) · \(line.licence) · \(line.download)")
+                                    if let credit = local.credit { Text("Credit · \(credit)") }
+                                } else if role.choice?.kind == "omit" {
+                                    Text(CatalogRecipeModel.line(role).download)
+                                }
                                 if let missing = role.missing {
                                     Label(missing, systemImage: "exclamationmark.triangle")
                                 }
@@ -155,14 +162,26 @@ struct StudioBasemapPlan: View {
                 else if let message = model.addError ?? model.addDisabledReason {
                     Text(message).font(.callout).foregroundStyle(.secondary)
                 }
+                if let plan = model.plan, model.reviewedID == plan.recipePlanId,
+                   plan.acquirable, model.downloadsRegionalOSM {
+                    Toggle("Download the whole Liechtenstein file when I choose Add Basemap", isOn: Binding(
+                        get: { model.confirmedOSMPlan == plan.recipePlanId },
+                        set: { model.confirmedOSMPlan = $0 ? plan.recipePlanId : nil }
+                    ))
+                }
                 HStack {
                     Toggle("Keep completed layers if roles fail or are missing", isOn: $model.keepCompleted)
                         .toggleStyle(.checkbox)
                     Spacer()
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Add Basemap") {
-                        if model.add() != nil { dismiss() }
-                    }.buttonStyle(.borderedProminent).disabled(!model.canAdd)
+                    if let plan = model.plan, model.reviewedID == plan.recipePlanId {
+                        Button("Add Basemap") {
+                            if model.add() != nil { dismiss() }
+                        }.buttonStyle(.borderedProminent).disabled(!model.canAdd)
+                    } else {
+                        Button("Review group") { model.review() }
+                            .disabled(model.isPlanning || model.plan == nil)
+                    }
                 }
             }.padding(16)
         }.frame(width: 704, height: 416)

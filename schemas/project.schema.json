@@ -3173,6 +3173,9 @@
             "recipe": {
               "$ref": "#/$defs/RasterPreparation"
             },
+            "catalog_snapshot": {
+              "description": "Original catalog evidence retained at adoption, independent of the input layer."
+            },
             "kind": {
               "type": "string",
               "const": "raster_preparation_v1"
@@ -3253,6 +3256,16 @@
     "RasterPreparation": {
       "type": "object",
       "properties": {
+        "class_legend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "request": {
           "$ref": "#/$defs/RasterRequest"
         },
@@ -3294,6 +3307,42 @@
         "output_sha256",
         "valid_pixels",
         "rounded_samples"
+      ]
+    },
+    "ClassLegend": {
+      "description": "Class identity travels with the raw first band. Style changes may update\nthe displayed swatches but never change these source values or labels.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 3,
+            "maxItems": 3
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "classes"
       ]
     },
     "RasterRequest": {
@@ -7760,7 +7809,7 @@
           "maxItems": 4
         },
         "cache_key": {
-          "description": "The package cache directory's name (`cache/ogc/<cache_key>`).",
+          "description": "Stable identity of the rendered selection. Does not grant disk caching.",
           "type": "string"
         }
       },

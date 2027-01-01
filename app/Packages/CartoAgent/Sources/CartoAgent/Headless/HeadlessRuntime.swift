@@ -35,6 +35,7 @@ public actor HeadlessRuntime {
     private var toolTurns: [String: Int] = [:]
     private var pendingApproval: AgentToolCompletion?
     private var waitingForQuestion = false
+    private var pageDestination: PageDestination?
     private var finishRequested = false
     private var finalizing = false
     private var done = false
@@ -225,7 +226,18 @@ public actor HeadlessRuntime {
             skillReadPromptOrigins.beginPrompt(index)
             if waitingForQuestion {
                 waitingForQuestion = false
-                try await runner.answer(text)
+                // A scripted picker may only name a file under this run's
+                // output directory. A separate matching approval is mandatory.
+                let request = pageDestination
+                pageDestination = nil
+                if let request, text.hasPrefix("$output:") {
+                    let fields = try HeadlessMockBindings.scriptArguments(.object(["path": .string(text)]),
+                                                                           engine: engine, output: outDirectory)
+                    guard let path = fields["path"]?.stringValue else { throw HeadlessRuntimeError.unexpectedMessage }
+                    try await runner.selectPageDestination(URL(fileURLWithPath: path), for: request)
+                } else {
+                    try await runner.answer(text)
+                }
             } else {
                 var limits = profile.runLimits ?? AgentRunLimits()
                 limits.toolCalls = max(0, Int(budgets.toolCalls) - toolCalls)
@@ -297,7 +309,8 @@ public actor HeadlessRuntime {
                 "run_id": .string(event.runID.uuidString), "document_id": .string(event.documentID),
                 "turn_index": .integer(Int64(index)), "provider_stream": measured,
             ]))
-        case .question:
+        case .question(let question):
+            pageDestination = question.pageDestination
             waitingForQuestion = true
             try acknowledgeTurn()
         case .approval(let completion):

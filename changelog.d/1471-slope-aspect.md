@@ -1,0 +1,1 @@
+Ask Assistant to prepare slope or aspect classes for review in Generate Class Polygons. New default slope fills darken with steepness, and aspect keeps north-facing and flat ground distinct from missing elevation (#1471).

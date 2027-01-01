@@ -62,6 +62,10 @@ struct TerrainLineageRunnerTests {
         // runner has authority to write this fixture or synthesize an outcome.
         let original = try fixture.engine.projectJson()
         try original.write(to: fixture.package.appending(path: "project.json"), atomically: true, encoding: .utf8)
+        // This hand-authored input needs an unstamped manifest. The original
+        // stamp describes the project before the boundary text was inserted.
+        try fixture.engine.manifestJson().write(to: fixture.package.appending(path: "manifest.json"),
+                                                atomically: true, encoding: .utf8)
         try await Self.paired(directory: fixture.directory.url, package: fixture.package,
             original: original, ids: [id], descriptors: [descriptor],
             deliveryStatus: bytes == 8192 ? .complete : .refused)

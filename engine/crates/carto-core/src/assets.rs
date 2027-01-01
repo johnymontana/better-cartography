@@ -107,6 +107,59 @@ impl fmt::Debug for Assets {
     }
 }
 
+impl crate::Project {
+    /// Files needed by the document's artwork and symbols, including grouped
+    /// items and symbol definitions. External image links are host resources.
+    pub fn art_asset_names(&self) -> BTreeSet<&str> {
+        let mut names = BTreeSet::new();
+        for node in self.resource_nodes() {
+            if let ArtKind::Image {
+                asset, link: None, ..
+            } = &node.kind
+            {
+                names.insert(asset.as_str());
+            }
+        }
+        for appearance in self
+            .resource_nodes()
+            .map(|n| &n.appearance)
+            .chain(self.graphic_styles.iter().map(|s| &s.appearance))
+        {
+            for slot in appearance.slots() {
+                if let Some(pattern) = slot.paint.pattern() {
+                    names.insert(pattern.asset.as_str());
+                }
+            }
+        }
+        fn symbols<'a>(layers: &'a [crate::Layer], names: &mut BTreeSet<&'a str>) {
+            use crate::{LayerKind, style::SymbolLayer};
+            for layer in layers {
+                match &layer.kind {
+                    LayerKind::Group { children } => symbols(children, names),
+                    LayerKind::Vector { style, .. } => {
+                        for rule in &style.rules {
+                            for symbol in &rule.symbol.layers {
+                                match symbol {
+                                    SymbolLayer::Pattern(p) => {
+                                        names.insert(&p.asset);
+                                    }
+                                    SymbolLayer::SvgMarker(m) => {
+                                        names.insert(&m.asset);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        symbols(&self.layers, &mut names);
+        names
+    }
+}
+
 impl Assets {
     pub fn new() -> Self {
         Self::default()
@@ -223,51 +276,9 @@ impl Assets {
         };
         if !self.promoted.is_empty() {
             let mut retired = (*self.promoted).clone();
-            for node in project.resource_nodes() {
-                if let ArtKind::Image {
-                    asset, link: None, ..
-                } = &node.kind
-                {
-                    retired.remove(asset);
-                }
+            for name in project.art_asset_names() {
+                retired.remove(name);
             }
-            for appearance in project
-                .resource_nodes()
-                .map(|n| &n.appearance)
-                .chain(project.graphic_styles.iter().map(|s| &s.appearance))
-            {
-                for slot in appearance.slots() {
-                    if let Some(pattern) = slot.paint.pattern() {
-                        retired.remove(&pattern.asset);
-                    }
-                }
-            }
-            fn retain_symbol_users(layers: &[crate::Layer], retired: &mut BTreeSet<String>) {
-                for layer in layers {
-                    match &layer.kind {
-                        crate::LayerKind::Group { children } => {
-                            retain_symbol_users(children, retired)
-                        }
-                        crate::LayerKind::Vector { style, .. } => {
-                            for rule in &style.rules {
-                                for symbol in &rule.symbol.layers {
-                                    match symbol {
-                                        crate::style::SymbolLayer::Pattern(p) => {
-                                            retired.remove(&p.asset);
-                                        }
-                                        crate::style::SymbolLayer::SvgMarker(m) => {
-                                            retired.remove(&m.asset);
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            retain_symbol_users(&project.layers, &mut retired);
             if !retired.is_empty() {
                 Arc::make_mut(&mut result.map).retain(|name, _| !retired.contains(name));
             }

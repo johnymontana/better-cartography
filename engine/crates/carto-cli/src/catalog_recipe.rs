@@ -43,6 +43,10 @@ pub(crate) enum RecipeAction {
     Preview {
         package: PathBuf,
         recipe_id: String,
+        /// JSON keyed by role. For example '{"water":{"kind":"omit"}}'.
+        /// Omitted keys prefer compatible saved layers, then default downloads.
+        #[arg(long)]
+        choices: Option<String>,
         /// Publish the roles that complete when another fails or is
         /// missing (into "<group> (partial)").
         #[arg(long)]
@@ -63,8 +67,16 @@ pub(crate) enum RecipeAction {
     Add {
         package: PathBuf,
         recipe_id: String,
+        /// JSON keyed by role. For example '{"water":{"kind":"omit"}}'.
+        /// Omitted keys prefer compatible saved layers, then default downloads.
+        #[arg(long)]
+        choices: Option<String>,
         #[arg(long)]
         keep_completed: bool,
+        /// Reviewed recipe preview JSON file. Required to download a whole
+        /// regional OSM file. Reuses its source choices and failure policy.
+        #[arg(long, conflicts_with_all = ["choices", "keep_completed"])]
+        plan: Option<PathBuf>,
         /// Print `{"job": <JobRecord>, "outcome": <RecipeOutcome>}` instead
         /// of the lines.
         #[arg(long)]
@@ -133,13 +145,14 @@ pub(crate) fn run(
         RecipeAction::Preview {
             package,
             recipe_id,
+            choices,
             keep_completed,
             json,
             fixture_base_url,
         } => {
             let mut session = open(&package)?;
             fixture(&mut session, fixture_base_url.as_deref())?;
-            let plan = plan(&session, recipe_id, keep_completed)?;
+            let plan = plan(&session, recipe_id, choices, keep_completed)?;
             if json {
                 sink(serde_json::to_string(&plan)?);
             } else {
@@ -150,6 +163,8 @@ pub(crate) fn run(
         RecipeAction::Add {
             package,
             recipe_id,
+            plan: reviewed,
+            choices,
             keep_completed,
             json,
             fixture_base_url,
@@ -174,14 +189,42 @@ pub(crate) fn run(
                     .set_catalog_overture_base_url(Some(url))
                     .context("rebasing Overture")?;
             }
-            crate::catalog::load_credentials(&mut session)?;
-            let plan = plan(&session, recipe_id, keep_completed)?;
+            let plan = add_plan(
+                &session,
+                recipe_id,
+                choices,
+                keep_completed,
+                reviewed.as_deref(),
+            )?;
             if !plan.acquirable {
                 let lines = preview_lines(&plan);
                 bail!(
                     "the recipe cannot be added: {}",
                     lines.last().map(String::as_str).unwrap_or("")
                 );
+            }
+            // Bundled recipes cannot approve per-read charges. Local reuse
+            // and ordinary public inputs do not need a credential store.
+            let mut needs_credentials = false;
+            for role in &plan.roles {
+                let Some(input) = &role.plan else { continue };
+                if role.missing.is_some() {
+                    continue;
+                }
+                if input.connection_scope.as_ref().is_some_and(|scope| {
+                    scope.cost == carto_catalog::ConnectionCost::AwsRequesterPays
+                }) {
+                    bail!(
+                        "Review and approve each Requester Pays source separately before using it in a basemap."
+                    );
+                }
+                needs_credentials |= matches!(
+                    input.credential,
+                    carto_session::CredentialRef::Profile { .. }
+                );
+            }
+            if needs_credentials {
+                crate::catalog::load_credentials(&mut session)?;
             }
             let stages = Arc::new(StageLines {
                 sink: sink.clone(),
@@ -195,21 +238,35 @@ pub(crate) fn run(
                 session.run_recipe(plan, JobRequest::default(), AcquisitionOptions::default());
             session.set_job_observer(None);
             let outcome = result.context("adding the basemap")?.into_new()?;
+            // Stream progress, but hold all role and group receipts until
+            // the package containing the basemap has been saved.
+            let mut receipts = Vec::new();
             if json {
                 let record = session
                     .job_record(outcome.job_id.as_str())
                     .context("the job's record")?;
-                sink(serde_json::to_string(
+                receipts.push(serde_json::to_string(
                     &serde_json::json!({"job": record, "outcome": outcome}),
                 )?);
             } else {
                 for role in &outcome.roles {
-                    sink(match role.status {
-                        RoleStatus::Added => format!(
-                            "added {} {}",
-                            role.role,
-                            role.layer_id.as_deref().unwrap_or("")
-                        ),
+                    receipts.push(match role.status {
+                        RoleStatus::Added => {
+                            let id = role.layer_id.as_deref().unwrap_or("");
+                            let mut line = format!("added {} {id}", role.role);
+                            if let Some(snapshot) = &role.snapshot {
+                                match &snapshot.completeness {
+                                    carto_session::Completeness::Complete => {}
+                                    carto_session::Completeness::Partial { missing } => {
+                                        line.push_str(&format!(" (partial coverage: {missing})"))
+                                    }
+                                    carto_session::Completeness::Unknown { reason } => {
+                                        line.push_str(&format!(" (unknown coverage: {reason})"))
+                                    }
+                                }
+                            }
+                            line
+                        }
                         RoleStatus::Failed => format!(
                             "failed {} {}: {}",
                             role.role,
@@ -221,15 +278,19 @@ pub(crate) fn run(
                             role.role,
                             role.reason.as_deref().unwrap_or("")
                         ),
+                        RoleStatus::Omitted => format!("omitted {}", role.role),
                         RoleStatus::NotRun => format!("not run {}", role.role),
                     });
                 }
-                sink(format!(
+                receipts.push(format!(
                     "group {} “{}”",
                     outcome.group_id, outcome.group_name
                 ));
             }
             crate::save_cli_session(&mut session, &package, events)?;
+            for line in receipts {
+                sink(line);
+            }
             Ok(())
         }
     }
@@ -245,14 +306,68 @@ fn fixture(session: &mut Session, url: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn plan(session: &Session, recipe_id: String, keep_completed: bool) -> Result<RecipePlan> {
+fn plan(
+    session: &Session,
+    recipe_id: String,
+    choices: Option<String>,
+    keep_completed: bool,
+) -> Result<RecipePlan> {
     session
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: choices
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "--choices expects a role map of download, existing or omit choices"
+                    )
+                })?
+                .unwrap_or_default(),
             recipe_id,
             area: AreaKind::MapExtent,
             keep_completed,
         })
         .context("planning the recipe")
+}
+
+fn add_plan(
+    session: &Session,
+    recipe_id: String,
+    choices: Option<String>,
+    keep_completed: bool,
+    reviewed: Option<&Path>,
+) -> Result<RecipePlan> {
+    if let Some(file) = reviewed {
+        let saved: RecipePlan = serde_json::from_reader(std::fs::File::open(file)?)
+            .map_err(|_| anyhow::anyhow!("expected a catalog recipe preview --json file"))?;
+        // The file supplies choices, never the source or cost to trust.
+        let current = session.catalog_recipe_plan(RecipePlanRequest {
+            recipe_id,
+            area: AreaKind::MapExtent,
+            keep_completed: saved.keep_completed,
+            choices: saved
+                .roles
+                .iter()
+                .filter_map(|r| Some((r.role.clone(), r.choice.clone()?)))
+                .collect(),
+        })?;
+        if saved != current {
+            bail!("The reviewed group changed. Preview the recipe again before Add.");
+        }
+        return Ok(current);
+    }
+    let current = plan(session, recipe_id, choices, keep_completed)?;
+    if current
+        .roles
+        .iter()
+        .any(|r| r.missing.is_none() && r.plan.as_ref().is_some_and(|p| p.provider_id == "osm"))
+    {
+        bail!(
+            "Review the whole regional PBF with catalog recipe preview --json and pass the saved recipe with --plan."
+        );
+    }
+    Ok(current)
 }
 
 fn list_line(r: &RecipeSummary) -> String {
@@ -269,12 +384,54 @@ fn list_line(r: &RecipeSummary) -> String {
 
 fn preview_lines(p: &RecipePlan) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(scale) = p.scale_denominator {
+        out.push(format!("scale 1:{scale}"));
+    }
     for role in &p.roles {
         let state = match &role.missing {
-            None => "ok".to_string(),
+            None if role.omitted() => "omitted".to_string(),
+            None => role
+                .local
+                .as_ref()
+                .map(|local| format!("reuse {} offline", local.layer_id))
+                .unwrap_or_else(|| "ok".into()),
             Some(reason) => format!("blocked: {reason}"),
         };
         out.push(format!("role {} {} {state}", role.role, role.dataset_id));
+        if p.scale_denominator.is_none() {
+            continue;
+        }
+        let kind = if role.required {
+            "required"
+        } else {
+            "optional"
+        };
+        if let Some(plan) = &role.plan {
+            if plan.provider_id == "osm"
+                && let Some(bytes) = plan.estimates.download_bytes.value
+            {
+                out.push(format!(
+                    "whole regional PBF {bytes} bytes · {}",
+                    plan.estimates
+                        .download_bytes
+                        .reason
+                        .as_deref()
+                        .unwrap_or("review regional coverage")
+                ));
+            }
+            out.push(format!(
+                "{kind} {} {} stages · {}",
+                plan.plan_id,
+                plan.stages.len(),
+                plan.attribution.as_deref().unwrap_or("no credit specified")
+            ));
+        } else if let Some(local) = &role.local {
+            out.push(format!(
+                "{kind} {} · {}",
+                local.plan_id,
+                local.credit.as_deref().unwrap_or("no credit specified")
+            ));
+        }
     }
     for m in &p.missing_roles {
         out.push(format!("missing {}: {}", m.role, m.reason));
@@ -358,6 +515,81 @@ mod tests {
             Arc::new(move |line| into.lock().unwrap().push(line)),
         )?;
         Ok(std::mem::take(&mut *collected.lock().unwrap()))
+    }
+
+    #[test]
+    fn catalog_cli_recipe_presets() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        use carto_testkit::catalog::recipe::{EXTENT, check_presets};
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("recipes.bcarto");
+        let mut s = Session::new("Recipes");
+        s.set_crs("EPSG:4326").unwrap();
+        let [w, so, e, n] = EXTENT;
+        s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
+        s.save_package(&package).unwrap();
+        check_presets(|request| {
+            let out = lines(&[
+                "preview",
+                package.to_str().unwrap(),
+                request["recipe_id"].as_str().unwrap(),
+                "--choices",
+                &request["choices"].to_string(),
+                "--json",
+            ])
+            .unwrap();
+            serde_json::from_str(&out[0]).unwrap()
+        });
+    }
+
+    #[test]
+    fn regional_pbf_recipe_requires_the_unchanged_offline_preview() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("regional.bcarto");
+        let mut session = Session::new("Regional");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(Bbox::new(9.50, 47.12, 9.53, 47.15))
+            .unwrap();
+        session.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        // Neither a paid source nor a live feed can be substituted for a
+        // bundled role by an unreviewed choice.
+        for id in [carto_catalog::naip::IDS[0], carto_catalog::firms::TODAY] {
+            let rejected =
+                serde_json::json!({"paths":{"kind":"download","dataset_id":id}}).to_string();
+            let error = lines(&["add", p, "hiking", "--choices", &rejected]).unwrap_err();
+            assert!(format!("{error:#}").contains("documented alternatives"));
+        }
+        let choices = r#"{"paths":{"kind":"download","dataset_id":"osm.liechtenstein-trails"}}"#;
+        let err = lines(&["add", p, "hiking", "--choices", choices]).unwrap_err();
+        assert!(err.to_string().contains("--plan"));
+        let output = lines(&["preview", p, "hiking", "--choices", choices, "--json"]).unwrap();
+        let file = dir.path().join("review.json");
+        let raw = r#"{"recipe_id":"hiking","https://firms.modaps.eosdis.nasa.gov/api/area/csv/never-echo":true}"#;
+        std::fs::write(&file, raw).unwrap();
+        let error = lines(&["add", p, "hiking", "--plan", file.to_str().unwrap()]).unwrap_err();
+        let diagnostic = format!("{error:#}");
+        assert!(diagnostic.contains("preview --json") && !diagnostic.contains("never-echo"));
+        std::fs::write(&file, &output[0]).unwrap();
+        let reopened = crate::open_cli_session_in(&package, None).unwrap();
+        let mut verified = add_plan(&reopened, "hiking".into(), None, false, Some(&file)).unwrap();
+        assert!(verified.acquirable);
+        assert!(
+            preview_lines(&verified)
+                .iter()
+                .any(|l| l.starts_with("whole regional PBF "))
+        );
+        let paths = verified
+            .roles
+            .iter_mut()
+            .find(|r| r.role == "paths")
+            .unwrap();
+        paths.plan.as_mut().unwrap().estimates.download_bytes.value = Some(1);
+        std::fs::write(&file, serde_json::to_vec(&verified).unwrap()).unwrap();
+        let err = lines(&["add", p, "hiking", "--plan", file.to_str().unwrap()]).unwrap_err();
+        assert!(err.to_string().contains("reviewed group changed"));
     }
 
     #[test]
