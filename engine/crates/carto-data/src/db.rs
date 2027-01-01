@@ -446,7 +446,9 @@ impl Database {
             tables
                 .into_iter()
                 .filter(|t| {
-                    !generalization::is_derived(&t.name) && !t.name.starts_with("__carto_gpx_")
+                    !generalization::is_derived(&t.name)
+                        && !t.name.starts_with("__carto_gpx_")
+                        && !t.name.starts_with("__carto_refresh_")
                 })
                 .collect()
         })
@@ -517,6 +519,18 @@ impl Database {
     /// render makes of the old table while the file is read is dropped
     /// with the others.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
+        self.import_vector_window(path, table, None)
+    }
+
+    /// For a verified single-geometry source, skip rows with disjoint
+    /// envelopes before building its table and R-tree. The caller still
+    /// applies the exact area filter to this superset of candidates.
+    pub fn import_vector_window(
+        &self,
+        path: &Path,
+        table: &str,
+        bounds: Option<Bbox>,
+    ) -> Result<ImportSummary, DataError> {
         crate::vector::guard_kml(path)?;
         check_user_identifier(table)?;
         let t = quote_ident(table);
@@ -537,8 +551,16 @@ impl Database {
         for column in columns {
             check_user_identifier(&column)?;
         }
+        let window = match bounds {
+            Some(b) if b.is_valid() => format!(
+                " WHERE ST_Intersects_Extent(geom, ST_MakeEnvelope({}, {}, {}, {}))",
+                b.min_x, b.min_y, b.max_x, b.max_y
+            ),
+            Some(_) => return Err(DataError::Other("Invalid vector window".into())),
+            None => String::new(),
+        };
         self.execute_batch(&format!(
-            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
+            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p}){window};"
         ))?;
         {
             // After the table is replaced, under the lock copies are made
@@ -719,12 +741,42 @@ impl Database {
         if known.tables.contains(&key) {
             return Ok(name);
         }
-        if !self.has_table(&name)? {
-            let (t, g, n) = (
-                quote_ident(table),
-                quote_ident(geometry_column),
-                quote_ident(&name),
+        let (t, g, n) = (
+            quote_ident(table),
+            quote_ident(geometry_column),
+            quote_ident(&name),
+        );
+        let mut exists = self.has_table(&name)?;
+        if exists {
+            // COPY FROM DATABASE compacts implicit rowids after an area filter.
+            // The cached geometry has *explicit* ids and keeps the old gaps.
+            // Trust a persisted copy only for equal, dense domains. This check
+            // runs once per opened database and bucket, never per frame.
+            let sql = format!(
+                "SELECT a.len = b.len AND (a.len = 0 OR \
+                 (a.lo = 0 AND b.lo = 0 AND a.hi = a.len - 1 AND b.hi = b.len - 1)) \
+                 FROM (SELECT count(*) AS len, min(rowid) AS lo, max(rowid) AS hi FROM {t}) a, \
+                      (SELECT count(*) AS len, min(rowid) AS lo, max(rowid) AS hi FROM {n}) b"
             );
+            let reusable: bool = self.run(|conn| conn.query_row(&sql, [], |row| row.get(0)))?;
+            if !reusable {
+                let columns = self.describe(&name)?;
+                if !columns
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .eq(["rowid", GEN_GEOM])
+                {
+                    return Err(DataError::Other(
+                        "Unexpected generalized geometry columns".into(),
+                    ));
+                }
+                // Remove only the disposable copy. A failed rebuild must
+                // never leave the stale geometry available to the fallback.
+                self.execute_batch(&format!("DROP TABLE {n}"))?;
+                exists = false;
+            }
+        }
+        if !exists {
             let idx = quote_ident(&format!("{name}_rtree"));
             let create = format!(
                 "BEGIN TRANSACTION;\n\
@@ -6077,6 +6129,47 @@ mod tests {
             );
             assert!(worst > tolerance / 10.0, "feature {id}: hardly simplified");
         }
+    }
+
+    #[test]
+    fn copied_geometry_uses_the_compacted_feature_ids() {
+        let Some((db, tmp)) = rings() else {
+            return;
+        };
+        db.execute_batch("DELETE FROM rings WHERE name = 'south'")
+            .unwrap();
+        let name = db.generalized_source("rings", "geom", 10, 0.01).unwrap();
+        let path = tmp.path().join("filtered.duckdb");
+        db.copy_to_file(&path).unwrap();
+        let copy = Database::open(&path).unwrap();
+        let rows = |db: &Database| -> i64 {
+            db.conn()
+                .query_row(
+                    "SELECT count(*) FROM rings JOIN rings__gen10 USING (rowid) \
+                 WHERE ST_Intersects(geom, __carto_geom)",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(rows(&db), 2);
+        assert_eq!(
+            copy.generalized_source("rings", "geom", 10, 0.01).unwrap(),
+            name
+        );
+        assert_eq!(rows(&copy), 2);
+        assert_eq!(rows(&db), 2, "the original still uses its own ids");
+        drop(copy);
+        let reopened = Database::open(&path).unwrap();
+        let (derived, log) = reopened
+            .statements_run_by(|| reopened.generalized_source("rings", "geom", 10, 0.01))
+            .unwrap();
+        assert_eq!(derived.unwrap(), name);
+        assert!(
+            !log.iter()
+                .any(|q| q.contains("DROP TABLE") || q.contains("CREATE TABLE"))
+        );
+        assert_eq!(rows(&reopened), 2);
     }
 
     /// Re-importing a table drops its generalized copies, so the next render

@@ -642,6 +642,56 @@ fn service_exception_in_200_fails_with_its_code() {
 }
 
 #[test]
+fn map_service_rejects_partial_capabilities_and_images_even_when_decodable() {
+    let server = FaultServer::start();
+    let (base, d) = serve_wms(&server, "1.3.0");
+    let (mut s, id) = planned_session("EPSG:2056", lv95(), d, "fx:relief", true);
+    let plan = plan_with(
+        &s,
+        &id,
+        OgcImageryRequest {
+            resolution: Some(8.0),
+            keep_partial: true,
+            ..Default::default()
+        },
+    );
+    let i = plan.ogc_imagery.as_ref().unwrap();
+    let tile = route(&get_map_url(&base, i, i.extent, i.width, i.height));
+    let caps = route(&imagery_capabilities_url(
+        &base,
+        ServiceKind::Wms,
+        Some("1.3.0"),
+    ));
+    let doc = service_document("ogc-imagery/wms-1.3.0-capabilities.xml", &base);
+    server.script(
+        &caps,
+        vec![Fault::Status {
+            code: 206,
+            body: doc.clone(),
+            headers: Vec::new(),
+        }],
+    );
+    fails(&mut s, plan.clone(), "partial response");
+    assert!(server.requests_for(&tile).is_empty());
+    server.set_resource(&caps, xml(doc));
+    let body = solid_png(i.width, i.height, [0, 0, 255, 255]);
+    let range = format!("bytes 0-{}/{}", body.len() - 1, body.len() + 1);
+    server.script(
+        &tile,
+        vec![Fault::Status {
+            code: 200,
+            body,
+            headers: vec![
+                ("Content-Type".into(), "image/png".into()),
+                ("Content-Range".into(), range),
+            ],
+        }],
+    );
+    fails(&mut s, plan, "partial response");
+    assert_eq!(server.requests_for(&tile).len(), 1);
+}
+
+#[test]
 fn image_of_wrong_format_is_refused() {
     let server = FaultServer::start();
     let (base, d) = serve_wms(&server, "1.1.1");
@@ -695,7 +745,7 @@ fn wmts_lv95_plan(s: &Session, id: &str, keep_partial: bool) -> AcquisitionPlan 
         s,
         id,
         OgcImageryRequest {
-            resolution: Some(10.0),
+            tile_matrix: Some("24".into()),
             tile_matrix_set: Some("lv95".into()),
             keep_partial,
             ..Default::default()
@@ -843,7 +893,35 @@ fn keep_partial_publishes_partial_named() {
     );
     let delivery = outcome.snapshot.ogc_imagery.as_ref().unwrap();
     assert_eq!(delivery.missing_tiles.len(), 2);
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = tmp.path().join("partial.bcarto");
+    s.save_package(&saved).unwrap();
+    let reopened = Session::open_package(&saved).unwrap();
+    let report = reopened.offline_readiness(Some(&outcome.layer.id)).unwrap();
+    assert!(report.ready); // The partial image itself is local.
+    assert!(
+        report.layers[0]
+            .map_delivery
+            .as_deref()
+            .unwrap()
+            .contains("Partial display")
+    );
+    assert!(report.layers[0].covered_area.is_none());
     assert_eq!(outcome.layer.kind, "raster");
+    let requests = server.requests().len();
+    let mut reopened = reopened;
+    let outcome = reopened
+        .run_offline_preparation(
+            &outcome.layer.id,
+            JobRequest::default(),
+            AcquisitionOptions::default(),
+        )
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(outcome.verified_image_sha256.unwrap().len(), 64);
+    assert!(outcome.covered_area.is_none());
+    assert_eq!(server.requests().len(), requests);
 }
 
 #[test]
@@ -1461,4 +1539,174 @@ fn wmts_mosaic_pixels_land_at_their_crs_position() {
             c.crs
         );
     }
+}
+
+#[test]
+fn map_service_layer_200_is_display_only_and_preserves_the_reviewed_request() {
+    let server = FaultServer::start();
+    let base = server.url("/routes");
+    let caps = imagery_capabilities_url(&base, ServiceKind::Wms, Some("1.3.0"));
+    let bytes = include_bytes!("../../../../../testdata/map-service-layers.xml").to_vec();
+    server.set_resource(&route(&caps), xml(bytes.clone()));
+    let inspect = |name: Option<&str>| {
+        crate::inspect_service(
+            &caps,
+            name,
+            &AcquisitionLimits::default(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    };
+    let listing = inspect(None).unwrap();
+    assert_eq!(listing.uninspected.len(), 205);
+    assert_eq!(listing.uninspected[199].name, "route-200");
+    assert!(listing.description.datasets.is_empty());
+    assert!(inspect(Some("route-999")).is_err());
+    let selected = inspect(Some("route-200")).unwrap();
+    assert_eq!(selected.description.datasets.len(), 1);
+    let (mut s, id) = planned_session(
+        "EPSG:4326",
+        Bbox::new(10., 50., 10.25, 50.125),
+        selected.description,
+        "route-200",
+        true,
+    );
+    let before = server.requests().len();
+    let options = OgcImageryRequest {
+        style: Some("grey".into()),
+        time: Some("2025-01-01".into()),
+        crs: Some("EPSG:4326".into()),
+        resolution: Some(1. / 1024.),
+        ..Default::default()
+    };
+    let p = plan_with(&s, &id, options.clone());
+    assert!(
+        s.catalog_plan(request(
+            &id,
+            Some(OgcImageryRequest {
+                tile_matrix: Some("24".into()),
+                ..options
+            })
+        ))
+        .is_err()
+    );
+    assert_eq!(server.requests().len(), before);
+    let i = p.ogc_imagery.clone().unwrap();
+    assert_eq!((i.width, i.height), (256, 128));
+    let url = get_map_url(&base, &i, i.extent, i.width, i.height);
+    server.set_resource(
+        &route(&url),
+        png(solid_png(i.width, i.height, [85, 85, 85, 255])),
+    );
+    let changed = String::from_utf8(bytes.clone()).unwrap().replace(
+        "<Fees>none",
+        "<Fees>See https://example.org/billing?token=private",
+    );
+    server.set_resource(&route(&caps), xml(changed.into_bytes()));
+    fails(&mut s, p.clone(), "capabilities changed");
+    let diagnostic = last_job(&s).diagnostic.unwrap();
+    assert!(diagnostic.contains("cannot authorize charges"));
+    assert!(!diagnostic.contains("private"));
+    let paid = inspect(Some("route-200")).unwrap().description;
+    assert!(paid.datasets.is_empty());
+    assert!(
+        paid.unsupported
+            .iter()
+            .any(|u| u.name == "route-200" && u.reason.contains("cannot authorize charges"))
+    );
+    assert!(!serde_json::to_string(&paid).unwrap().contains("private"));
+    let sent = &server.requests()[before..];
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent.iter().all(|r| r.route == route(&caps)),
+        "capabilities only"
+    );
+    assert!(server.requests_for(&route(&url)).is_empty());
+    server.set_resource(&route(&caps), xml(bytes));
+    let outcome = run(&mut s, p).unwrap();
+    let log = server.requests_for(&route(&url));
+    assert_eq!(log.len(), 1);
+    assert!(
+        log[0]
+            .route
+            .contains("LAYERS=route-200&STYLES=grey&CRS=EPSG%3A4326&BBOX=50,10,50.125,10.25")
+    );
+    assert!(log[0].route.contains("TIME=2025-01-01"));
+    let evidence = outcome.snapshot.ogc_imagery.as_ref().unwrap();
+    assert_eq!(evidence.plan, i);
+    assert!(outcome.snapshot.feature_key.is_none());
+}
+
+#[test]
+fn map_service_exception_redacts_credential_echoes_from_partial_receipts() {
+    for body in [
+        r#"<ServiceExceptionReport><ServiceException code="denied">/api/token%3Dprivate/data</ServiceException></ServiceExceptionReport>"#,
+        r#"{"code":"denied","description":"https://service.test/query?key=private"}"#,
+        r#"{"code":"Bearer private","description":"refused"}"#,
+    ] {
+        let (code, text) = crate::catalog_service::service_exception(body.as_bytes()).unwrap();
+        assert_eq!(code, "ServiceException");
+        assert!(!text.contains("private"));
+    }
+}
+
+#[test]
+fn map_service_restart_keeps_empty_denied_and_stale_distinct_without_layers() {
+    let server = FaultServer::start();
+    let (base, d) = serve_wms(&server, "1.3.0");
+    let (mut s, id) = planned_session("EPSG:2056", lv95(), d, "fx:relief", true);
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = tmp.path().join("display.bcarto");
+    let journal = tmp.path().join("jobs");
+    s.save_package(&saved).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let plan = plan_with(
+        &s,
+        &id,
+        OgcImageryRequest {
+            resolution: Some(8.0),
+            keep_partial: true,
+            ..Default::default()
+        },
+    );
+    let image = plan.ogc_imagery.as_ref().unwrap();
+    let tile = route(&get_map_url(
+        &base,
+        image,
+        image.extent,
+        image.width,
+        image.height,
+    ));
+    let mut cases = Vec::new();
+    for (code, reason) in [
+        (404, "the service returned no image"),
+        (403, "sign-in required"),
+    ] {
+        server.script(
+            &tile,
+            vec![Fault::Status {
+                code,
+                body: Vec::new(),
+                headers: Vec::new(),
+            }],
+        );
+        fails(&mut s, plan.clone(), reason);
+        cases.push((last_job(&s).id, reason));
+    }
+    let caps = imagery_capabilities_url(&base, ServiceKind::Wms, Some("1.3.0"));
+    let mut changed = service_document("ogc-imagery/wms-1.3.0-capabilities.xml", &base);
+    changed.push(b'\n');
+    server.set_resource(&route(&caps), xml(changed));
+    fails(&mut s, plan, "capabilities changed");
+    cases.push((last_job(&s).id, "capabilities changed"));
+    let requests = server.requests().len();
+    drop(s);
+    let mut reopened = Session::open_package(&saved).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    assert!(reopened.project.layers.is_empty());
+    for (id, reason) in cases {
+        let record = reopened.job_record(&id.to_string()).unwrap();
+        assert_eq!(record.state, JobState::Failed);
+        assert!(record.diagnostic.unwrap_or_default().contains(reason));
+    }
+    assert_eq!(server.requests().len(), requests);
 }

@@ -32,6 +32,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 sha1 = "0.10"
 geozero = { version = "0.15.1", default-features = false, features = ["with-mvt", "with-wkb", "with-geo"] }
+prost = "0.14"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2"] }
 ruzstd = "0.9"

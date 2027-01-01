@@ -365,6 +365,64 @@ fn revoking_or_rotating_after_prepare_refuses_publication_without_a_new_request(
 }
 
 #[test]
+fn refresh_rechecks_the_connection_at_staging_and_apply() {
+    for after_stage in [false, true] {
+        let server = FaultServer::start();
+        require_key(&server, Fault::Ok(places()));
+        let profiles = store(true);
+        let (mut s, _dir) = session(&server, profiles.clone());
+        let plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+        let layer = run(&mut s, plan).unwrap().layer.id;
+        let before = s.project_json().unwrap();
+        require_key(&server, Fault::Ok(places()));
+        let prepared = s
+            .begin_refresh_preview(&layer, JobRequest::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let sent = server.requests().len();
+        if after_stage {
+            let preview = s.stage_refresh(prepared).unwrap();
+            assert!(profiles.remove("fixture"));
+            profiles
+                .set(
+                    ConnectionProfile {
+                        profile_id: "fixture".into(),
+                        provider_profile: "fixture".into(),
+                    },
+                    Secret::new("rotated-test-credential".into()).unwrap(),
+                )
+                .unwrap();
+            let result = s.apply_refresh(RefreshApplyRequest {
+                refresh_id: preview.refresh_id,
+                edits: EditPolicy::KeepMine,
+                mapping: None,
+                review: Some(RefreshApproval {
+                    review_id: preview.analysis.review_id,
+                    decisions: vec![],
+                }),
+            });
+            assert!(
+                matches!(result, Err(SessionError::Validation(problems)) if problems.iter().any(|p| p.path == "/credential" && p.code == "stale"))
+            );
+        } else {
+            assert!(profiles.remove("fixture"));
+            assert!(matches!(
+                s.stage_refresh(prepared),
+                Err(SessionError::Acquisition(
+                    AcquisitionFailure::AuthRequired { .. }
+                ))
+            ));
+        }
+        assert!(s.staged_refresh_preview().is_none());
+        assert_eq!(s.project_json().unwrap(), before);
+        assert_eq!(server.requests().len(), sent);
+    }
+}
+
+#[test]
 fn unconnected_profile_is_refused_before_any_request() {
     let server = FaultServer::start();
     require_key(&server, Fault::Ok(places()));
