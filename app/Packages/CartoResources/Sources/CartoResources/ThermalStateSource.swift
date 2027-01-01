@@ -39,7 +39,7 @@ public final class SystemThermalStateSource: ThermalStateSource, @unchecked Send
     }
 
     /// Inject a private center and reader to test notification delivery without
-    /// manipulating the Mac's actual thermal state.
+    /// manipulating the device's actual thermal state.
     init(center: NotificationCenter, read: @escaping @Sendable () -> ThermalStateLevel) {
         self.center = center
         self.read = read

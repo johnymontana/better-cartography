@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
+import CartoResources
 import Foundation
 import FoundationModels
 import Synchronization
@@ -202,7 +203,8 @@ public actor ResourceCoordinator {
     }
     /// Testable adapter construction without installing a process-global policy.
     nonisolated func nativeResourceAdmission() -> NativeResourceBridge {
-        NativeResourceBridge(owner: self, ledger: reservationLedger)
+        NativeResourceBridge(owner: self, ledger: reservationLedger,
+                             budgetMessage: "Shared resources are in use; unload a local model or retry when running work finishes")
     }
     /// Latest capacity recovery only: a slow canvas cannot retain per-allocation
     /// events or obsolete wakes. Ordinary model/KV events keep their own stream.
@@ -399,9 +401,28 @@ public actor ResourceCoordinator {
     /// kind's own budget (weights, KV cache) would be exceeded.
     public func reserve(_ request: ReservationRequest) async throws(ResourceRefusal) -> Reservation {
         refreshAdmission()
-        let reservation = try reservationLedger.reserve(request, at: clock.now)
-        refreshAdmission()
-        return reservation
+        do {
+            let reservation = try reservationLedger.reserve(request, at: clock.now)
+            refreshAdmission()
+            return reservation
+        } catch {
+            // A refusal does not mutate the ledger. Attach the current local
+            // recovery choices here, without exposing them to the native host.
+            let refusal = refusal(for: error)
+            emit(.reservationRefused(request, refusal))
+            throw refusal
+        }
+    }
+
+    private func refusal(for problem: ReservationProblem) -> ResourceRefusal {
+        switch problem {
+        case .thermal(let level): ResourceRefusal(reason: .thermal(level), choices: pressureChoices())
+        case .pressure(let level): ResourceRefusal(reason: .pressure(level), choices: pressureChoices())
+        case .reservationLimit(let limit): ResourceRefusal(reason: .reservationLimit(limit: limit), choices: budgetChoices())
+        case .budgetExceeded(let declared, let requested, let budget):
+            ResourceRefusal(reason: .budgetExceeded(declared: declared, requested: requested, budget: budget),
+                            choices: budgetChoices())
+        }
     }
 
     /// A reservation already released (or never granted here) is ignored.
@@ -940,7 +961,7 @@ public actor ResourceCoordinator {
     /// The coordinator's part of the admission snapshot; the job counts are the bridges'
     /// (`AdmissionBox.set` keeps them).
     private func refreshAdmission() {
-        reservationLedger.update(profile: profile, pressureChoices: pressureChoices(), budgetChoices: budgetChoices())
+        reservationLedger.update(profile: profile)
         admission.set(AdmissionSnapshot(pressure: pressureLevel, declaredBytes: declaredBytes,
                                         budgetBytes: profile.declaredBudgetBytes, runningExportOrImportCount: 0,
                                         thermal: thermalLevel))
