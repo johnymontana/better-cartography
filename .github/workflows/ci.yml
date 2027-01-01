@@ -83,6 +83,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       app: ${{ steps.changes.outputs.app }}
+      ios_only: ${{ steps.changes.outputs.ios_only }}
       deferred: ${{ steps.window.outputs.deferred }}
     steps:
       - uses: actions/checkout@v6
@@ -106,20 +107,28 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             echo "app=yes" >> "$GITHUB_OUTPUT"
+            echo "ios_only=no" >> "$GITHUB_OUTPUT"
             echo "manual run: every job"
             exit 0
           fi
           base=${CARTO_LOCAL_CI_BASE_SHA:-$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')}
           git fetch --no-tags --depth=1 origin "$base"
           app=$(git diff --no-renames --name-only -z "$base" HEAD | python3 scripts/local_ci_plan.py app-needed --null)
+          ios_only=$(git diff --no-renames --name-only -z "$base" HEAD | python3 scripts/local_ci_plan.py ios-only --null)
           echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "ios_only=$ios_only" >> "$GITHUB_OUTPUT"
           echo "app job: $app (changes against $base)"
+
+      # The queue requires this successful step on the reviewed head.
+      - name: iOS-only changes
+        if: runner.environment == 'github-hosted' && steps.changes.outputs.ios_only == 'yes'
+        run: echo "iOS-only changes require Guard alone." >> "$GITHUB_STEP_SUMMARY"
 
       # The queue reruns this same PR gate when a slot opens. Re-evaluate
       # current approvals on every attempt, including those reruns.
       - name: Check Mac queue
         id: window
-        if: runner.environment == 'github-hosted' && github.event_name == 'pull_request'
+        if: runner.environment == 'github-hosted' && github.event_name == 'pull_request' && steps.changes.outputs.ios_only != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.number }}
@@ -136,7 +145,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     needs: guard
-    if: needs.guard.outputs.deferred != 'yes'
+    if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.ios_only != 'yes'
     steps:
       - uses: actions/checkout@v6
       - name: Script tests on macOS
@@ -454,7 +463,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     needs: guard
-    if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.app == 'yes'
+    if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.ios_only != 'yes' && needs.guard.outputs.app == 'yes'
     steps:
       - uses: actions/checkout@v6
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).

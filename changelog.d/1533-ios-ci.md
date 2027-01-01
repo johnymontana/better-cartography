@@ -1,0 +1,1 @@
+- Let iOS-only pull requests pass the Linux guard without occupying a Mac CI slot or delaying Mac changes (#1533).
