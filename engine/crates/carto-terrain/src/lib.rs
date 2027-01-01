@@ -25,6 +25,8 @@ pub use provider::{
     TerrainReadControl, TerrainReadError, physical_memory_bytes, process_terrain_budget,
 };
 
+mod process;
+pub use process::{ProcessResourceProfile, configure_process_resources, process_resources};
 mod resources;
 pub use resources::{
     NativeResourceAdmission, NativeResourceCapacityListener, NativeResourceCapacityNotifier,

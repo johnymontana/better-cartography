@@ -4,7 +4,7 @@
 //! The pixels are the package asset the node names
 //! ([`SceneOptions::assets`](crate::SceneOptions::assets)), decoded once per
 //! content (`carto_data::placed_image`) and kept in a process-wide cache
-//! keyed by the asset's hash and length, bounded by [`CACHE_BYTES`], as
+//! keyed by the asset's hash and length, bounded by the host profile, as
 //! `crate::pattern` keeps pattern tiles. The whole source is one
 //! [`ImageItem`] whose destination puts the crop on the node's `(0, 0)–(w,
 //! h)` box ([`carto_core::art::image::source_box`]), inside a group clipped
@@ -19,10 +19,6 @@ use carto_core::art::ArtNode;
 use carto_core::art::image::{background_items, border_items, source_box};
 use carto_core::assets::{Asset, Assets};
 use carto_core::display_list::{Group, ImageItem, ImagePixels, Item, Path};
-
-/// The decoded pixels kept between compiles, at most: 512 MB, a few large
-/// photos, so a page redraw does not decode them again.
-pub const CACHE_BYTES: usize = 512 << 20;
 
 /// One decoded asset: its size and RGBA pixels, or why it does not decode.
 type Decoded = Result<(u32, u32, ImagePixels), String>;
@@ -52,11 +48,12 @@ fn decoded(asset: &Asset) -> Decoded {
         .map_err(|e| e.to_string());
     let size = result.as_ref().map_or(0, |(_, _, px)| px.len());
     let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if size > CACHE_BYTES {
+    let limit = carto_terrain::process_resources().placed_image_cache_bytes as usize;
+    if size > limit {
         return result;
     }
     // Bound what is kept: obsolete revisions go together when it is full.
-    if cache.bytes + size > CACHE_BYTES {
+    if cache.bytes + size > limit {
         cache.entries.clear();
         cache.bytes = 0;
     }
