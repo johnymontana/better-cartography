@@ -46,11 +46,11 @@ struct CanvasResourceStatusTests {
 
     @Test func newerLocalRecoveryTextReplacesThePreviousFrameReason() {
         let status = CanvasResourceStatusView()
-        status.update(NativeResourceRefusalReceipt(reason: "The Mac is hot; allow it to cool and retry",
+        status.update(NativeResourceRefusalReceipt(reason: "The device is hot. Allow it to cool and retry.",
                      frameRequest: 1, scopeId: 2, capacityEpoch: 3))
         status.update(NativeResourceRefusalReceipt(reason: "Memory pressure is elevated; close other work or retry when it eases",
                      frameRequest: 2, scopeId: 3, capacityEpoch: 4))
         #expect(status.message.contains("Memory pressure"))
-        #expect(!status.message.contains("Mac is hot"))
+        #expect(!status.message.contains("device is hot"))
     }
 }

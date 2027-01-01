@@ -53,9 +53,7 @@ impl Session {
         offline: bool,
     ) -> Result<PreparedDataPublication, SessionError> {
         let directory = Arc::new(
-            tempfile::Builder::new()
-                .prefix("carto-data-stage-")
-                .tempdir()
+            crate::native_resources::retained_directory("carto-data-stage-")
                 .map_err(|e| SessionError::Other(format!("Preparing private data: {e}")))?,
         );
         let directory_path = directory.path().to_path_buf();

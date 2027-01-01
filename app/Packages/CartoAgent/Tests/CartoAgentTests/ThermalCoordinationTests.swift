@@ -4,6 +4,8 @@ import Foundation
 import Synchronization
 import Testing
 @testable import CartoAgent
+@testable import class CartoResources.SystemThermalStateSource
+@testable import enum CartoResources.ThermalStateLevel
 
 struct ThermalCoordinationTests {
     @Test(.timeLimit(.minutes(1))) func concurrentSystemCallbacksCannotPublishAStaleNominalLevel() async throws {
