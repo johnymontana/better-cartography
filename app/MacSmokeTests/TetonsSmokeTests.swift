@@ -439,7 +439,6 @@ struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         controller.showCatalog()
         XCTAssertTrue(controller.isCatalogVisible)
-        window.setContentSize(NSSize(width: 1440, height: 960))
         sample.showWindows()
         window.makeKeyAndOrderFront(nil)
         let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
@@ -447,19 +446,28 @@ struct Journey {
             // Inspect a real bundled product with no live provider contact.
             let beforeRegistry = sample.engine.revision()
             let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
+            // AppKit constrains the first presentation to the display. Size
+            // the mounted window so Catalog can show Results and Details
+            // together. Below 840 pt its compact Results tab clips Details.
+            try await wait("Mount the Catalog workspace") { window.isVisible && details.window === window }
+            let panels = controller.shellPreferences
+            let width = max(1440, panels.sidebarWidth + panels.inspectorWidth + 900)
+            window.setContentSize(NSSize(width: width, height: 960))
+            await catalog.settle()
             let product = "overture.buildings"
             catalog.select(product)
-            try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+            try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan?.datasetId == product }
             let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
             XCTAssertEqual(health.active.identity.product, product)
             XCTAssertEqual(sample.engine.revision(), beforeRegistry)
-            let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
             do {
                 try await wait("Source Health did not expose Check for Updates", timeout: .seconds(30)) {
-                    details.layoutSubtreeIfNeeded()
-                    return hasHealthButton(in: details, window: window)
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    return details.bounds.width >= 840 && hasHealthButton(in: details, window: window)
                 }
             } catch {
+                try log("Catalog center width \(details.bounds.width) pt, window width \(window.frame.width) pt.")
                 try capture(window, "catalog-health-failure")
                 throw error
             }
