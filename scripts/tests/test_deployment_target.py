@@ -16,6 +16,7 @@ class DeploymentTargetTest(unittest.TestCase):
         self.root = Path(directory.name)
         for name in (
             "scripts/check-deployment-target.sh",
+            "deps/native/manifest.json",
             "engine/.cargo/config.toml",
             "app/project.yml",
             "app/iOS/project.yml",
@@ -35,6 +36,18 @@ class DeploymentTargetTest(unittest.TestCase):
             capture_output=True,
             check=False,
         )
+
+    def test_native_manifest_is_required_once_and_equal(self):
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"deps/native/manifest.json +27\.0")
+        manifest = self.root / "deps/native/manifest.json"
+        original = manifest.read_text()
+        setting = '"deployment_target": "27.0",'
+        for value in ("", setting + "\n" + setting, setting.replace("27.0", "26.0")):
+            with self.subTest(value=value):
+                manifest.write_text(original.replace(setting, value))
+                self.assertNotEqual(self.check().returncode, 0)
 
     def test_ios_engine_is_required_once_and_equal(self):
         result = self.check()
