@@ -54,6 +54,13 @@ class AgentLocalOnlyGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ok", result.stdout)
 
+    def test_model_free_admission_has_neither_models_nor_network(self):
+        path = Path("app/Packages/CartoResources/Sources/CartoResources/Host.swift")
+        for text in ("import MLX", "import CartoAgent", "import FoundationModels", "import Network"):
+            with self.subTest(text=text):
+                self.write(path, text + "\n")
+                self.assert_fails(str(path))
+
     def test_private_cloud_compute_in_a_provider_fails(self):
         self.write(SOURCES / "Providers/Cloud.swift", "let model = PrivateCloudComputeLanguageModel()\n")
         self.assert_fails("Providers/Cloud.swift")
