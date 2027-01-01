@@ -392,7 +392,7 @@ struct StudioHelp: View {
                     Spacer()
                     Button("Show Welcome", action: welcome)
                 }
-                Text("A map is a document on your Mac. The three views share its layers, selection and editing history.")
+                Text("New and existing maps open in Workbench. Use the toolbar or the View menu to switch rooms in the same document. Your layers, selection and Undo history travel with you.")
                 ForEach([mode] + StudioMode.allCases.filter { $0 != mode }, id: \.rawValue) { item in
                     Divider()
                     HStack {
@@ -403,8 +403,11 @@ struct StudioHelp: View {
                     Text(description(item)).fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()
+                StudioHeading("Save and reopen a map")
+                Text("Choose Open Sample in Welcome, then File → Save. To work on two maps side by side, use File → Open or File → New Map. Each window has its own tools and selection. Use View → Inspector or Toggle Layers Sidebar to bring back a hidden panel.")
+                    .fixedSize(horizontal: false, vertical: true)
                 StudioHeading("Your first export")
-                Text("Start with Open Sample in Welcome. Select Rivers in Layers, open Inspector and choose Style. Change the stroke width in points and press Return. Use File → Save to choose a location, then File → Export for PNG, TIFF or SVG.")
+                Text("Select Rivers in Layers and choose View → Style. Change the stroke width in points and press Return. Choose File → Export for PNG, TIFF or SVG. To compose a page instead, choose View → Layout (⇧⌘L) when available.")
                     .fixedSize(horizontal: false, vertical: true)
                 StudioHeading("Working offline")
                 Text("New Map, Open Map, styling and export work without a model. Models… manages optional on-device assistance. Press ⌘K in the map editor to ask a question. Escape dismisses a focused draft without sending it.")
@@ -419,9 +422,9 @@ struct StudioHelp: View {
 
     private func description(_ item: StudioMode) -> String {
         switch item {
-        case .workbench: "Use Layers and Inspector to edit one layer. To browse its features, choose View → Attribute Table (⌥⌘T)."
-        case .drawing: "Give the map more room. Use the toolbar to pan or adjust labels. Return to Workbench to restore your panels."
-        case .proof: "Review the current map or layout. Return to Workbench to make edits. Switching views keeps the same document open."
+        case .workbench: "Choose a layer, then View → Attribute Table (⌥⌘T) to inspect its features. Open Catalog or Geoprocessing from View. Press ⌘1 to return to the editor."
+        case .drawing: "On a map, choose View → Labels Tool and drag a name to place it. Press Escape during the drag to cancel. Return to Workbench to restore your panels."
+        case .proof: "Review the selected page or the current map. Checking a map here creates no page. Return to Workbench to make edits."
         }
     }
 }
