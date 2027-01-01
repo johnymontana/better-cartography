@@ -86,6 +86,10 @@
       "sha256": "17a1c2f7b3efeeff92a040479e0b5d9a76b6a5abcaaa24dc5dc627f04a8788e9"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-form.md",
+      "sha256": "8e10b98e7116ada25c5f089281205b5f5be1efc315e11b29fcc8de204ea290f6"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-furniture.md",
       "sha256": "f6f2f237263c7f6f14ba85a20269b7e5c9dd5fa46e6c3df2d0d5918c23cf20f5"
     },

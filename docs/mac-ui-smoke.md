@@ -186,6 +186,10 @@ Run this separately from other Xcode builds in the same worktree.
 - Inspect the bundled Overture Buildings source in Catalog. Confirm that
   **Check for Updates…** is visible and enabled in Source Health, capture
   `catalog-health.png` and leave the map revision unchanged.
+- Select the district layer and ask which map form would help renters.
+  Confirm vacant units as a share of all housing units and review the
+  thematic fill recommendation in `map-form.png`. Close the brief and
+  verify that the selection, styles and Undo action remain unchanged.
 - Compare the map typography before and after the proposed changes in color
   and grayscale. Inspect the printed symbols and linked key together in
   `symbols-key-grayscale.png`. Check individual labels and symbols at print size.

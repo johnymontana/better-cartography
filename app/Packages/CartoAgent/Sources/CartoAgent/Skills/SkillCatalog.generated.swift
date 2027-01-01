@@ -422,5 +422,15 @@ extension SkillCatalog {
             outputRoles: ["alternative-text", "detailed-description"],
             inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "page.legend.get", "style.thematic.get", "data.layer.describe", "table.page.query"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "map-form", version: "1",
+                sha256: "8e10b98e7116ada25c5f089281205b5f5be1efc315e11b29fcc8de204ea290f6"),
+            purpose: "Help a reader choose a map form after confirming geometry, fields, units and the comparison to make.",
+            positiveRequests: ["I have neighborhood boundaries, total housing units and vacant units. What kind of map should I make for renters?", "Which representation fits point totals?", "What map type works for regional shares?"],
+            contrastingRequests: ["Shade districts by vacant units divided by all housing units", "Size the town circles by the number of visitors", "Hide the layer named Map Type"],
+            inputRoles: ["vector-layer", "confirmed-measure"],
+            outputRoles: ["map-form-review"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "style.thematic.list"],
+            scope: .full),
     ]
 }

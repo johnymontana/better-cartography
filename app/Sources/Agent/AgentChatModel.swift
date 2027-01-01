@@ -1248,6 +1248,28 @@ extension AgentChatModel {
         updateBrief(request)
     }
 
+    func confirmMapForm(_ choice: MapForm.Choice, for source: MapForm.Source, document: MapDocument) {
+        guard var brief = mapBrief, brief.request.asksAboutForm, includesSelection,
+              bindingIsCurrent, backend.capabilityScope == brief.evidence.scope,
+              brief.evidence.mapForm == .ready(source),
+              brief.context.documentId == document.engine.documentId(),
+              brief.context.revision == source.revision,
+              document.state.selectedLayerIDs == [source.layerID],
+              UInt64(clamping: document.state.revision) == source.revision,
+              case .success(let recommendation) = source.review(choice, request: brief.request.original) else {
+            unavailable = "Check the selected layer and measure again."
+            return
+        }
+        brief.form = recommendation
+        brief.manualSteps = []
+        saveBrief(brief, correction: "Confirmed \(choice.measure?.rawValue ?? "measure") · \(recommendation.skillID) · layer \(source.layerID)")
+    }
+
+    func clearMapForm() {
+        guard mapBrief?.form != nil else { return }
+        mapBrief?.form = nil
+    }
+
     func chooseBriefMeasure(_ measure: MapBriefRequest.Measure) {
         guard var request = mapBrief?.request, request.concernsPopulation else { return }
         request.measure = measure
@@ -1272,6 +1294,7 @@ extension AgentChatModel {
         }
         guard !changes.isEmpty else { return }
         brief.request = request
+        brief.form = nil
         brief.suggestedFormat = nil
         saveBrief(brief, correction: changes.joined(separator: "\n"))
     }

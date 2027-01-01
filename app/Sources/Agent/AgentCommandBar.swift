@@ -336,7 +336,8 @@ struct AgentCanvasOverlay: View {
             if model.hasInFlightEffect { return "Results pending · Check History" }
             if model.pausedWorkflow != nil { return "Saved workflow · Inspect before continuing" }
             return review.checkpoint(at: document.state.revision)
-        } ?? model.mapBrief?.nextStep(at: document.state.revision)
+        } ?? model.mapBrief?.nextStep(at: document.state.revision,
+                                      selection: model.includesSelection ? document.state.selectedLayerIDs : [])
         let reply = presentation.isPresented && planDetail == nil && model.composer.isEmpty && !conflict && !stale
             ? model.latestAskReply : nil
         let review = model.approval != nil || model.nativeInput != nil

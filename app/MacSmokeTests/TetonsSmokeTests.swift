@@ -2650,6 +2650,7 @@ struct Journey {
             .appending(path: "../../evals/skills/data/district-rates.geojson").standardized
         let layer = try importThematicLayer(url, in: document)
         document.state.selectedLayerIDs = [layer]
+        try await reviewMapForm(document, layer: layer)
         let (chat, model) = try await classification(document, layer: layer,
             prompt: "Shade these districts by vacancy rate", skill: "thematic-fill", key: "District rates")
         defer { chat.invalidate(closing: true) }
