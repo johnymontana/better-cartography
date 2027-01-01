@@ -82,6 +82,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogTransfer = false
+        var catalogACS = false
         var catalogDirectory = false
         var catalogCensus = false
         var censusGoal: String?
@@ -124,6 +125,7 @@ public final class TurnContext: Sendable {
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogACS: Bool { state.withLock { $0.catalogACS } }
     var catalogCensus: Bool { state.withLock { $0.catalogCensus } }
     var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
@@ -148,9 +150,10 @@ public final class TurnContext: Sendable {
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
-                if PhaseRouter.asksForCensus(words) {
-                    $0.catalogCensus = true
-                    if $0.censusGoal == nil { $0.censusGoal = request.text }
+                $0.catalogACS = $0.catalogACS || PhaseRouter.asksForACS(words)
+                $0.catalogCensus = $0.catalogCensus || PhaseRouter.asksForCensus(words)
+                if ($0.catalogACS || $0.catalogCensus) && $0.censusGoal == nil {
+                    $0.censusGoal = request.text
                 }
                 $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
@@ -389,7 +392,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, places: catalogPlaces, directory: catalogDirectory).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String

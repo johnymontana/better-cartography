@@ -122,9 +122,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 30
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 31
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 30 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 31 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
              "overture-district", "overture-subset",
@@ -150,6 +150,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
+             "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",
              "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
              "catalog-intake", "catalog-intake-cancel", "catalog-directory",

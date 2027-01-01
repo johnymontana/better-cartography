@@ -138,8 +138,10 @@ impl CensusIntent {
 
 /// Match PhaseRouter.catalogRequestText: quoted names do not select a
 /// provider or require a polygon. Keep the original text in the proposal.
-fn unquoted_goal(text: &str) -> String {
+/// Flag other quoted text so ACS never drops an estimate qualifier.
+fn unquoted_goal(text: &str) -> (String, bool) {
     let mut goal = String::with_capacity(text.len());
+    let mut quoted_qualifier = false;
     let mut rest = text.chars();
     'scan: while let Some(open) = rest.next() {
         let close = match open {
@@ -155,6 +157,10 @@ fn unquoted_goal(text: &str) -> String {
         while let Some(c) = quoted.next() {
             if c == close {
                 rest = quoted;
+                quoted_qualifier |= !goal
+                    .split_whitespace()
+                    .next_back()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("named"));
                 goal.push(' ');
                 continue 'scan;
             }
@@ -164,11 +170,11 @@ fn unquoted_goal(text: &str) -> String {
         }
         goal.push(open);
     }
-    goal.to_lowercase()
+    (goal.to_lowercase(), quoted_qualifier)
 }
 
 pub(crate) fn district_outlines(text: &str) -> bool {
-    district_goal(&unquoted_goal(text))
+    district_goal(&unquoted_goal(text).0)
 }
 
 fn district_goal(goal: &str) -> bool {
@@ -216,7 +222,7 @@ impl Session {
                 ),
             ));
         }
-        let goal = unquoted_goal(&request.text);
+        let (goal, quoted_qualifier) = unquoted_goal(&request.text);
         let district_outlines = district_goal(&goal);
         if district_outlines {
             if !matches!(
@@ -258,14 +264,125 @@ impl Session {
         // statistics table. The search tokenizer drops numeric years, so
         // choose the named vintage explicitly before ranking generic hits.
         let census = CensusIntent::parse(&goal)?;
-        if let Some(intent) = &census {
-            if names_other_provider || names_natural_earth {
+        if census.is_some() && (names_other_provider || names_natural_earth) {
+            return Err(invalid(
+                "/text",
+                "conflict",
+                "Review Census boundaries separately from other providers.",
+            ));
+        }
+        let terms: BTreeSet<_> = goal
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let has = |choices: &[&str]| choices.iter().any(|t| terms.contains(t));
+        let uncertainty = terms.contains("population")
+            && (has(&["acs", "uncertainty", "moe"])
+                || (terms.contains("margin") && terms.contains("error")));
+        let mut statistics = None;
+        if uncertainty {
+            let Some(intent) = &census else {
                 return Err(invalid(
                     "/text",
                     "conflict",
-                    "Review Census boundaries separately from other providers.",
+                    "Choose exactly one ACS geography, county or state.",
+                ));
+            };
+            let level = intent.level;
+            let scale = intent.product;
+            if request.dataset_ids.len() > 1
+                || !(intent.years.is_empty()
+                    || intent.years == BTreeSet::from([2024])
+                    || intent.years == BTreeSet::from([2020, 2024]))
+                || scale == Some("tiger")
+            {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Use the 2020–2024 ACS period and one matching 2024 cartographic boundary. Other vintages require a reviewed crosswalk.",
                 ));
             }
+            // The local metadata cache covers just three estimates and two
+            // derived shares. Unknown subgroups must never become totals.
+            let male = has(&["male", "men", "males"]);
+            let female = has(&["female", "women", "females"]);
+            let share =
+                has(&["share", "percent", "percentage", "proportion"]) || goal.contains('%');
+            const SUPPORTED: &str = "a an the this these my map maps draw show create please make with for and of by to in on get find fetch display at using use from per all each area named current extent view population census acs american community survey 5 year five county counties state states united us u s estimate estimates uncertainty margin margins error moe 90 confidence intervals interval 2020 2024 generalized generalised cartographic boundary boundaries scale 1 500k 5m 20m 20 500 000 500000 5000000 20000000 female women females male men males share percent percentage proportion count counts total";
+            if quoted_qualifier
+                || male && female
+                || share && !(male || female)
+                || terms
+                    .iter()
+                    .any(|t| !SUPPORTED.split_whitespace().any(|x| x == *t))
+            {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Choose one ACS total, female or male population estimate, or one female or male share of the total.",
+                ));
+            }
+            let estimate = if male {
+                "B01001_002E"
+            } else if female {
+                "B01001_026E"
+            } else {
+                carto_catalog::acs::TOTAL
+            };
+            if request.dataset_ids.is_empty() {
+                request
+                    .dataset_ids
+                    .push(format!("census.{level}-2024-{}", scale.unwrap_or("20m")));
+            }
+            let boundary_id = request.dataset_ids[0].clone();
+            if carto_catalog::census::archive(&boundary_id)
+                .is_none_or(|a| a.level != level || scale.is_some_and(|s| a.product != s))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "The selected ACS geography or scale does not match the request.",
+                ));
+            }
+            let status = self.catalog_acs_describe(crate::acs::AcsRequest {
+                boundary_id,
+                estimate: estimate.into(),
+                denominator: share.then(|| carto_catalog::acs::DENOMINATOR.into()),
+                comparison_end_year: None,
+            })?;
+            let counts = status.join.map(|c| {
+                format!(
+                    "{} matched, {} duplicate map keys, {} duplicate table keys, {} unmatched map keys and {} unmatched table keys.",
+                    c.matched, c.duplicate_boundaries, c.duplicate_estimates,
+                    c.unmatched_boundaries, c.unmatched_estimates
+                )
+            }).unwrap_or_else(|| "Join counts unavailable until preview.".into());
+            let key = if status.connected {
+                ""
+            } else {
+                " A connected Census API key is required."
+            };
+            let fields = std::iter::once(&status.plan.variable)
+                .chain(&status.plan.denominator)
+                .map(|v| {
+                    format!(
+                        "{}: estimate {}, 90% margin {}, annotations {} and {}.",
+                        v.label, v.estimate, v.margin, v.estimate_annotation, v.margin_annotation
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" Denominator ");
+            statistics = Some(format!(
+                "{} · {}. {fields} {} {} {}{} {}",
+                status.plan.credit,
+                status.plan.key,
+                status.plan.uncertainty,
+                counts,
+                status.next,
+                key,
+                status.plan.notice
+            ));
+        } else if let Some(intent) = &census {
             if intent.years.len() > 1 {
                 return Err(invalid(
                     "/text",
@@ -499,6 +616,9 @@ impl Session {
                     "Outlines for the selected polygon. Keep id and geometry. Split local batches. Up to {} MiB including metadata. The total is unknown until Add checks the footers. Ask before changing any limit.",
                     carto_catalog::DEFAULT_TRANSFER_CAP / (1024 * 1024)
                 );
+            } else if let Some(note) = &statistics {
+                candidate.summary.push(' ');
+                candidate.summary.push_str(note);
             }
             let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
             if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
@@ -564,6 +684,91 @@ mod tests {
         s.set_acquisition_catalog(Arc::new(catalog));
         s.take_change_events();
         s
+    }
+
+    #[test]
+    fn acs_county_population_proposes_matching_year_and_stops_for_key() {
+        let mut s = Session::new("ACS");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-86.7, 32.47, -86.65, 32.51))
+            .unwrap();
+        let text = "Map county population with uncertainty";
+        let proposal = s.catalog_propose(request(text)).unwrap();
+        let c = &proposal.candidates[0];
+        assert_eq!(c.dataset_id, "census.county-2024-20m");
+        for field in [
+            "B01003_001E",
+            "B01003_001M",
+            "B01003_001EA",
+            "B01003_001MA",
+            "GEOID",
+            "API key",
+            "Join counts unavailable",
+        ] {
+            assert!(c.summary.contains(field));
+        }
+        let named = s
+            .catalog_propose(request(
+                "Map county population with uncertainty in this area named “Natural Earth 2025”",
+            ))
+            .unwrap();
+        assert_eq!(named.candidates[0].dataset_id, c.dataset_id);
+        assert_eq!(named.candidates[0].summary, c.summary);
+        assert!(named.natural_earth.is_none());
+        for (text, field, denominator) in [
+            (
+                "Map female county population with uncertainty",
+                "B01001_026E",
+                false,
+            ),
+            (
+                "Map male share of county population with uncertainty",
+                "B01001_002E",
+                true,
+            ),
+        ] {
+            let proposal = s
+                .catalog_propose(request(&format!("{text} at 1:5,000,000")))
+                .unwrap();
+            let candidate = &proposal.candidates[0];
+            assert_eq!(candidate.dataset_id, "census.county-2024-5m");
+            assert!(candidate.summary.contains(field));
+            assert_eq!(candidate.summary.contains("B01001_001E"), denominator);
+            assert!(!candidate.summary.contains("B01003_001E"));
+        }
+        for text in [
+            "Map county population of children with uncertainty",
+            "Map county population of “children” with uncertainty",
+            "Map “female” county population with uncertainty",
+            "Map county population with uncertainty for “2025”",
+            "Map county population with uncertainty and HydroRIVERS",
+            "Map county population with uncertainty and Overture places",
+            "Map county and state population with uncertainty",
+            "Map Natural Earth county population with uncertainty at 1:5,000,000",
+            "Map female and male county population with uncertainty",
+            "Map county population share with uncertainty",
+            "Map county population with uncertainty at 1:100,000",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
+        let mut lookup = request("Find county population with uncertainty");
+        lookup.filters.role = Some(carto_catalog::SearchRole::Acs);
+        let candidate = s.catalog_propose(lookup).unwrap();
+        assert_eq!(candidate.candidates[0].dataset_id, "census.county-2024-20m");
+        let mut limited = request(text);
+        limited.filters.role = Some(carto_catalog::SearchRole::NaturalEarth);
+        assert!(s.catalog_propose(limited).is_err());
+        let mut filtered = request(text);
+        filtered.filters.dataset_ids = vec!["census.state-2024-20m".into()];
+        assert!(s.catalog_propose(filtered).is_err());
+        let mut incompatible = request(text);
+        incompatible.dataset_ids = vec!["census.state-2024-20m".into()];
+        assert!(s.catalog_propose(incompatible).is_err());
+        assert!(
+            s.catalog_propose(request("Map 2025 county population with uncertainty"))
+                .is_err()
+        );
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
     }
 
     #[test]

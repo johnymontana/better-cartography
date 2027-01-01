@@ -91,6 +91,31 @@ pub(crate) enum CatalogAction {
     },
     /// Inspect a plan's local transfer limits, progress and delivery as JSON.
     Transfer { package: PathBuf, plan_id: String },
+    /// Inspect ACS 2020–2024 variables offline. With --layer, preview a join.
+    Acs {
+        #[arg(long, default_value = "census.county-2024-20m")]
+        boundary: String,
+        #[arg(long, default_value = "B01003_001E")]
+        estimate: String,
+        /// B01001_001E for a share of the total, with B01001_002E or B01001_026E.
+        #[arg(long)]
+        denominator: Option<String>,
+        #[arg(long)]
+        comparison_end_year: Option<u16>,
+        #[arg(long)]
+        package: Option<PathBuf>,
+        #[arg(long, requires = "package")]
+        layer: Option<String>,
+        /// Send one national Census API request using a connected census-acs profile.
+        #[arg(long, requires = "layer", conflicts_with = "example")]
+        authorize: bool,
+        /// Simulated rows only. Never request real data.
+        #[arg(long, requires = "layer")]
+        example: bool,
+        /// Repeat the same options with the exact preview id. Live data will be requested again and must match.
+        #[arg(long, requires = "layer")]
+        apply: Option<String>,
+    },
     /// Compare national Census editions offline. Optionally preflight table metadata as JSON.
     Census {
         /// Geography level, county or state.
@@ -1694,6 +1719,52 @@ pub(crate) fn lines(
             let status = open(&package)?.catalog_transfer_status(&plan_id)?;
             Ok(vec![serde_json::to_string(&status)?])
         }
+        CatalogAction::Acs {
+            boundary,
+            estimate,
+            denominator,
+            comparison_end_year,
+            package,
+            layer,
+            authorize,
+            example,
+            apply,
+        } => {
+            let mut session = match package.as_ref() {
+                Some(path) => open(path)?,
+                None => Session::new("ACS"),
+            };
+            if !example {
+                load_credentials(&mut session)?;
+            }
+            let request = carto_session::acs::AcsRequest {
+                boundary_id: boundary,
+                estimate,
+                denominator,
+                comparison_end_year,
+            };
+            let Some(id) = layer else {
+                return Ok(vec![serde_json::to_string(
+                    &session.catalog_acs_describe(request)?,
+                )?]);
+            };
+            let source = if example {
+                carto_session::acs::Source::Example
+            } else {
+                carto_session::acs::Source::Api
+            };
+            let fetch = session.prepare_acs_fetch(request, &id, source, authorize)?;
+            let preview = session.preview_acs(fetch.run()?)?;
+            if let Some(review) = apply {
+                session.apply_acs(&review)?;
+                crate::save_cli_session(
+                    &mut session,
+                    &package.context("Select the reviewed package.")?,
+                    false,
+                )?;
+            }
+            Ok(vec![serde_json::to_string(&preview)?])
+        }
         CatalogAction::Census {
             level,
             year,
@@ -3175,6 +3246,67 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn catalog_cli_acs_refuses_mismatch_and_applies_the_same_offline_preview() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let status: serde_json::Value = serde_json::from_str(&run_lines(&["acs"])[0]).unwrap();
+        assert_eq!(status["plan"]["variable"]["margin"], "B01003_001M");
+        assert!(
+            lines(
+                action(&["acs", "--boundary", "census.county-2025-20m"]),
+                |_| unreachable!()
+            )
+            .is_err()
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/census/cb_2024_us_county_20m.zip");
+        if !path.exists() {
+            eprintln!("run testdata/fetch.sh --census for ACS integration");
+            return;
+        }
+        let server = FaultServer::start();
+        server.set_resource(
+            "/cb_2024_us_county_20m.zip",
+            Resource::new(std::fs::read(path).unwrap(), r#""2024""#, "application/zip"),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("ACS.bcarto");
+        let mut s = Session::new("ACS");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-88.6, 30., -84.7, 35.2))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        drop(s);
+        let file = package.to_str().unwrap();
+        run_lines(&[
+            "add",
+            file,
+            "census.county-2024-20m",
+            "--census-base-url",
+            &server.base_url(),
+        ]);
+        drop(server);
+        let id = crate::open_cli_session_in(&package, None)
+            .unwrap()
+            .list_layers()[0]
+            .id
+            .clone();
+        let mut args = vec!["acs", "--package", file, "--layer", &id, "--example"];
+        let preview: serde_json::Value = serde_json::from_str(&run_lines(&args)[0]).unwrap();
+        assert_eq!(preview["counts"]["matched"], 9);
+        assert_eq!(preview["counts"]["suppressed"], 1);
+        args.extend(["--apply", preview["id"].as_str().unwrap()]);
+        let done: serde_json::Value = serde_json::from_str(&run_lines(&args)[0]).unwrap();
+        assert_eq!(done, preview);
+        assert!(
+            crate::open_cli_session_in(&package, None)
+                .unwrap()
+                .thematic_inspect(&id)
+                .is_ok()
+        );
     }
 
     #[test]

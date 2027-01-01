@@ -62,7 +62,9 @@ struct CatalogWorkspaceView: View {
                         // In particular recipe controls and list scroll survive.
                         HStack(spacing: 0) {
                             Group {
-                                if model.comparingCensus {
+                                if model.choosingACS {
+                                    CatalogACSSection(model: model)
+                                } else if model.comparingCensus {
                                     CatalogCensusSection(model: model)
                                 } else {
                                     results
@@ -73,7 +75,14 @@ struct CatalogWorkspaceView: View {
                                 .clipped().accessibilityHidden(details)
                                 .allowsHitTesting(!details).disabled(details)
                             if !compact { Divider() }
-                            CatalogDetailView(model: model, preview: preview, inventory: recipes.inventory, onEdit: { showsDetails = true })
+                            Group {
+                                if model.choosingACS, let review = model.acs.preview {
+                                    CatalogACSReviewView(model: model, preview: review)
+                                } else {
+                                    CatalogDetailView(model: model, preview: preview, inventory: recipes.inventory,
+                                                      onEdit: { showsDetails = true })
+                                }
+                            }
                                 .frame(width: compact ? proxy.size.width : nil)
                                 .frame(width: compact && !details ? 0 : nil, alignment: .leading)
                                 .clipped().accessibilityHidden(compact && !details)
@@ -102,12 +111,18 @@ struct CatalogWorkspaceView: View {
             recipes.refresh(area: model.areaKind)
         }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .onChange(of: model.acs.preview != nil) {
+            if model.choosingACS && model.acs.preview != nil { showsDetails = true }
+        }
         .onChange(of: model.reviewRequest) { showsDetails = true }
         .sheet(item: $model.reviewingTransfer, onDismiss: model.endReview) { offer in
             StudioTransferSheet(model: model, offer: offer)
         }
         .sheet(isPresented: $recipes.reviewing) { StudioBasemapPlan(model: recipes) }
-        .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
+        .sheet(isPresented: $showingConnections, onDismiss: {
+            if model.choosingACS { model.chooseACS(model.acs.request) }
+            model.replan()
+        }) {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
         }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
@@ -352,6 +367,7 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.acs.title).tag(CatalogCollection.acs)
                 Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.hydrosheds.title).tag(CatalogCollection.hydrosheds)
@@ -551,6 +567,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.acs.title, systemImage: "chart.bar").tag(CatalogCollection.acs)
                     Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     Label(CatalogCollection.hydrosheds.title, systemImage: "water.waves").tag(CatalogCollection.hydrosheds)

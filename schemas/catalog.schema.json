@@ -46,6 +46,12 @@
     "lookout_inventory": {
       "$ref": "#/$defs/LookoutInventory"
     },
+    "acs_request": {
+      "$ref": "#/$defs/AcsRequest"
+    },
+    "acs_status": {
+      "$ref": "#/$defs/AcsStatus"
+    },
     "census_request": {
       "$ref": "#/$defs/CensusRequest"
     },
@@ -188,6 +194,8 @@
     "gebco_evidence",
     "snapshot",
     "lookout_inventory",
+    "acs_request",
+    "acs_status",
     "census_request",
     "census_review",
     "search_request",
@@ -5179,6 +5187,259 @@
         "source_keys"
       ]
     },
+    "AcsRequest": {
+      "type": "object",
+      "properties": {
+        "boundary_id": {
+          "type": "string"
+        },
+        "estimate": {
+          "type": "string"
+        },
+        "denominator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "comparison_end_year": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "boundary_id",
+        "estimate"
+      ]
+    },
+    "AcsStatus": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/AcsPlan"
+        },
+        "boundaries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AcsTarget"
+          }
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "join": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcsCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan",
+        "boundaries",
+        "connected",
+        "next"
+      ]
+    },
+    "AcsPlan": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/AcsRequest"
+        },
+        "level": {
+          "type": "string"
+        },
+        "vintage": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "key": {
+          "type": "string"
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AcsVariable"
+          }
+        },
+        "variable": {
+          "$ref": "#/$defs/AcsVariable"
+        },
+        "denominator": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AcsVariable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "overlaps": {
+          "type": "boolean"
+        },
+        "period": {
+          "type": "string"
+        },
+        "credit": {
+          "type": "string"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "uncertainty": {
+          "type": "string"
+        },
+        "disclosure": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request",
+        "level",
+        "vintage",
+        "key",
+        "alternatives",
+        "variable",
+        "overlaps",
+        "period",
+        "credit",
+        "notice",
+        "uncertainty",
+        "disclosure"
+      ]
+    },
+    "AcsVariable": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "estimate": {
+          "type": "string"
+        },
+        "margin": {
+          "type": "string"
+        },
+        "estimate_annotation": {
+          "type": "string"
+        },
+        "margin_annotation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "estimate",
+        "margin",
+        "estimate_annotation",
+        "margin_annotation"
+      ]
+    },
+    "AcsTarget": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "name"
+      ]
+    },
+    "AcsCounts": {
+      "type": "object",
+      "properties": {
+        "matched": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "duplicate_boundaries": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "duplicate_estimates": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unmatched_boundaries": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unmatched_estimates": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "suppressed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "zero": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "zero_denominator": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "usable": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unavailable_margin": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "matched",
+        "duplicate_boundaries",
+        "duplicate_estimates",
+        "unmatched_boundaries",
+        "unmatched_estimates",
+        "suppressed",
+        "missing",
+        "zero",
+        "zero_denominator",
+        "usable",
+        "unavailable_margin"
+      ]
+    },
     "CensusRequest": {
       "type": "object",
       "properties": {
@@ -5473,6 +5734,7 @@
             "imagery",
             "services",
             "natural_earth",
+            "acs",
             "vector"
           ]
         },

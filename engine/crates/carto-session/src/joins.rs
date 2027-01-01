@@ -215,7 +215,7 @@ impl Session {
     /// Shared checks for file joins and detached workbook snapshots. The
     /// caller validates the destination's identity and edit permissions.
     #[allow(clippy::too_many_arguments)]
-    fn build_join(
+    pub(crate) fn build_join(
         census: Option<CensusJoin>,
         db: &Database,
         link: crate::data_commands::DataLink,

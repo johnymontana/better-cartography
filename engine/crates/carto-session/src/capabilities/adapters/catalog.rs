@@ -132,6 +132,27 @@ fn transfer(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&status)?, summary.to_owned()))
 }
 
+fn acs(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = a
+        .json("request")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| {
+            a.refuse(
+                "request",
+                "format",
+                "Choose an ACS estimate and Census boundary without a key or data rows.".into(),
+            )
+        })?;
+    let status = s.catalog_acs_describe(request).map_err(|_| {
+        a.refuse(
+            "request",
+            "incompatible",
+            "Use a listed ACS estimate and compatible 2024 Census cartographic boundaries.".into(),
+        )
+    })?;
+    Ok(Reply::value(result_json(&status)?, status.next))
+}
+
 fn census(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let request = a
         .json("request")
@@ -452,6 +473,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
+    ("catalog.acs.describe", acs),
     ("catalog.census.describe", census),
     ("catalog.lookout.describe", lookouts),
     ("catalog.terrain.get", terrain),
@@ -778,6 +800,41 @@ mod tests {
         );
         assert!(!matches!(refused, Outcome::Success { .. }));
         assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_acs_inspection_refuses_secret_fields_and_never_fetches() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("ACS");
+        let id = "catalog.acs.describe";
+        let args =
+            json!({"request":{"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}});
+        let status = s
+            .catalog_acs_describe(serde_json::from_value(args["request"].clone()).unwrap())
+            .unwrap();
+        assert!(!status.connected && status.join.is_none());
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&status).unwrap());
+        assert_reads_every_argument(&mut s, id, args.clone());
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        for field in ["key", "secretfield", "private/token~name"] {
+            let mut invalid = args.clone();
+            invalid["request"][field] = json!("secret-token");
+            let refused = s.invoke(InvokeRequest::new(id, invalid));
+            let text = refused.to_json();
+            assert!(!text.contains("secret-token"));
+            assert!(!text.contains("secretfield") && !text.contains("private"));
+            assert_eq!(
+                problem(refused),
+                ("/request".into(), "unknown_field".into())
+            );
+        }
+        for action in ["catalog.acs.preview", "catalog.acs.apply"] {
+            assert!(matches!(
+                s.invoke(InvokeRequest::new(action, json!({}))),
+                Outcome::Unavailable { ref state, .. } if state == "host-only"
+            ));
+        }
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
     }
 
     #[test]

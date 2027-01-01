@@ -278,7 +278,7 @@ struct CatalogShellTests {
         let chat = document.chatModel
         let rows = chat.rows
         for draft in ["Find my saved station collection", "Find my paused download",
-                      "Find county population map",
+                      "Find county population map", "Find county population with uncertainty",
                       "Find public saved stations", "Find public download status",
                       "Get public saved stations", "Get public paused transfers",
                       "Get public building outlines in this district",

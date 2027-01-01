@@ -272,6 +272,14 @@ pub fn fetch(request: &HttpRequest<'_>, cancel: &AtomicBool) -> Result<HttpRespo
     perform(request, cancel, false, true, true)
 }
 
+/// One request with no redirects. Use for API keys bound to an exact endpoint.
+pub fn fetch_once(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    perform(request, cancel, false, false, true)
+}
+
 /// [`fetch`] without `Cache-Control: no-cache`: a map tile (#272) may come
 /// from a CDN's cache, as public tile hosts' usage policies expect.
 pub fn fetch_cacheable(

@@ -20,6 +20,7 @@ pub enum SearchRole {
     Imagery,
     Services,
     NaturalEarth,
+    Acs,
     Vector,
     /// The small built-in index used for the sidebar, never connected services.
     Bundled,
@@ -129,6 +130,9 @@ impl SearchFilters {
                 "wms" | "wmts" | "wfs" | "ogc-features"
             ),
             Some(SearchRole::NaturalEarth) => d.provider_id == crate::NATURAL_EARTH_PROVIDER_ID,
+            Some(SearchRole::Acs) => {
+                crate::census::archive(&d.id).is_some_and(crate::acs::compatible_boundary)
+            }
             Some(SearchRole::Vector) => !matches!(d.geometry, Geometry::Raster { .. }),
             Some(SearchRole::Bundled) => Catalog::bundled()
                 .describe(&d.id)

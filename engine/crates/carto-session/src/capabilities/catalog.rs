@@ -22,6 +22,10 @@ use super::prelude::*;
 
 const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
+const ACS_PREVIEW: ValueType = ValueType::Object {
+    doc: "ACS join review with id, layer_id, plan, source, counts, classes, examples, unmatched keys and any reason application is blocked.",
+};
+
 /// The areas a plan takes (#778): the map extent, a view snapshot, typed
 /// bounds, a route corridor and a selected polygon. Search, recipes, STAC
 /// and elevation keep [`AREA_VALUES`].
@@ -86,7 +90,7 @@ pub(crate) const SEARCH_FILTERS: Parameter = opt(
         schema: "catalog.schema.json#/$defs/SearchFilters",
     },
     Unit::None,
-    "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add.",
+    "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add.",
 );
 
 pub(super) const ROWS: &[Capability] = &[
@@ -415,6 +419,128 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             cli: &["catalog add"],
             native: &["CatalogActionBar"],
+        },
+    },
+    Capability {
+        id: "catalog.acs.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Inspect ACS five-year estimates offline. Report variable IDs, uncertainty, compatible boundaries, key requirements and actual reviewed join counts if available. No request, join or style.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/AcsRequest",
+            },
+            Unit::None,
+            "Use boundary_id census.county-2024-20m or census.state-2024-20m and estimate B01003_001E for population. Optional comparison_end_year. Never supply an API key.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/AcsStatus",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#1161",
+        tests: &[
+            "catalog_acs_inspection_refuses_secret_fields_and_never_fetches",
+            "acs_key_scope_and_offline_inspection",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_acs_describe"],
+            ffi: &["Engine.catalog_acs_describe"],
+            cli: &["catalog acs"],
+            native: &["CatalogACSSection"],
+        },
+    },
+    Capability {
+        id: "catalog.acs.preview",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Preview matched, duplicate and unmatched GEOIDs, uncertainty and map classes. The user authorizes the Census request with a connected profile or chooses a simulated offline example. No changes to the map.",
+        arguments: &[
+            arg(
+                "request",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/AcsRequest",
+                },
+                Unit::None,
+                "The estimate and boundary choices reviewed in catalog.acs.describe.",
+            ),
+            LAYER,
+            arg(
+                "example",
+                ValueType::Boolean,
+                Unit::None,
+                "Use simulated county population data offline.",
+            ),
+        ],
+        result: ACS_PREVIEW,
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::VectorLayer,
+            Prerequisite::Unlocked,
+            Prerequisite::Network,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: false,
+        undoable: false,
+        owner: "#1161",
+        tests: &[
+            "catalog_acs_inspection_refuses_secret_fields_and_never_fetches",
+            "acs_duplicate_and_unmatched_review_cannot_be_applied",
+            "catalog_ffi_acs_refuses_mismatch_and_applies_the_same_offline_preview",
+        ],
+        bindings: Bindings {
+            session: &["Session.prepare_acs_fetch", "Session.preview_acs"],
+            ffi: &["Engine.catalog_acs_preview"],
+            cli: &["catalog acs"],
+            native: &["CatalogACSModel.previewJoin"],
+        },
+    },
+    Capability {
+        id: "catalog.acs.apply",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Apply the user's reviewed ACS join and choropleth in one undo step. Reject a changed layer, survey response or document.",
+        arguments: &[arg(
+            "review_id",
+            ValueType::String,
+            Unit::None,
+            "The id of the user's current, unblocked join preview.",
+        )],
+        result: ACS_PREVIEW,
+        availability: Availability::HostOnly,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Database,
+            Prerequisite::VectorLayer,
+            Prerequisite::Unlocked,
+            Prerequisite::TerrainWritable,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#1161",
+        tests: &[
+            "catalog_acs_inspection_refuses_secret_fields_and_never_fetches",
+            "acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline",
+            "catalog_cli_acs_refuses_mismatch_and_applies_the_same_offline_preview",
+            "catalog_ffi_acs_refuses_mismatch_and_applies_the_same_offline_preview",
+        ],
+        bindings: Bindings {
+            session: &["Session.apply_acs"],
+            ffi: &["Engine.catalog_acs_apply"],
+            cli: &["catalog acs"],
+            native: &["CatalogACSModel.apply"],
         },
     },
     Capability {

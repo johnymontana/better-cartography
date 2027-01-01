@@ -344,6 +344,7 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.asksForPlaces(.init(text: "Rename layer 'Locate Springfield offline'")))
         #expect(!PhaseRouter.asksForPlaces(.init(text: "Find roads offline")))
         #expect(!PhaseRouter.asksForPlaces(.init(text: "Find Census place boundaries offline")))
+        #expect(!PhaseRouter.asksForPlaces(.init(text: "Find ACS place estimates offline")))
         for (goal, inspection) in [("Find my saved place collection offline", "catalog_library_query"),
                                    ("Find my paused Places download offline", "catalog_transfer_get")] {
             let other = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -612,6 +613,24 @@ struct ProposalRoutingTests {
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
         _ = switcher.switchPhase(to: "output", reason: "resume download")
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+    }
+
+    @Test func acsPopulationInspectCannotApplyOrFetch() throws {
+        for text in ["Map county population with uncertainty", "Find county population with uncertainty",
+                     "Describe ACS population estimates", "State population margin of error"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: text)).map(\.name)
+            #expect(names.contains("catalog_acs_describe"))
+            #expect(names.count <= PhaseRouter.maximumTools)
+            #expect(bridge.turn.catalogACS && bridge.turn.requiresCatalogPlan)
+            let proposal = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.proposal.get"))
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"county population map"}"#) != nil)
+            for name in ["data.join.apply", "catalog.acquisition.run"] {
+                let action = try #require(bridge.router.ranking.catalog.manifest.row(id: name))
+                #expect(bridge.turn.collaborationRefusal(row: action, argumentsJSON: "{}") != nil)
+            }
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export county population map with uncertainty to PNG")))
     }
 
     @Test func countyPopulationMapOnlyProposesCompatibleGeography() throws {

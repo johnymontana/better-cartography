@@ -9306,6 +9306,178 @@
       }
     },
     {
+      "id": "catalog.acs.apply",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Apply the user's reviewed ACS join and choropleth in one undo step. Reject a changed layer, survey response or document.",
+      "arguments": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The id of the user's current, unblocked join preview."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "ACS join review with id, layer_id, plan, source, counts, classes, examples, unmatched keys and any reason application is blocked."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked",
+        "terrain_writable",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1161",
+      "tests": [
+        "catalog_acs_inspection_refuses_secret_fields_and_never_fetches",
+        "acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline",
+        "catalog_cli_acs_refuses_mismatch_and_applies_the_same_offline_preview",
+        "catalog_ffi_acs_refuses_mismatch_and_applies_the_same_offline_preview"
+      ],
+      "bindings": {
+        "session": [
+          "Session.apply_acs"
+        ],
+        "ffi": [
+          "Engine.catalog_acs_apply"
+        ],
+        "cli": [
+          "catalog acs"
+        ],
+        "native": [
+          "CatalogACSModel.apply"
+        ]
+      }
+    },
+    {
+      "id": "catalog.acs.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Inspect ACS five-year estimates offline. Report variable IDs, uncertainty, compatible boundaries, key requirements and actual reviewed join counts if available. No request, join or style.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/AcsRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Use boundary_id census.county-2024-20m or census.state-2024-20m and estimate B01003_001E for population. Optional comparison_end_year. Never supply an API key."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/AcsStatus"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1161",
+      "tests": [
+        "catalog_acs_inspection_refuses_secret_fields_and_never_fetches",
+        "acs_key_scope_and_offline_inspection"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_acs_describe"
+        ],
+        "ffi": [
+          "Engine.catalog_acs_describe"
+        ],
+        "cli": [
+          "catalog acs"
+        ],
+        "native": [
+          "CatalogACSSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.acs.preview",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Preview matched, duplicate and unmatched GEOIDs, uncertainty and map classes. The user authorizes the Census request with a connected profile or chooses a simulated offline example. No changes to the map.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/AcsRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "The estimate and boundary choices reviewed in catalog.acs.describe."
+        },
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "example",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Use simulated county population data offline."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "ACS join review with id, layer_id, plan, source, counts, classes, examples, unmatched keys and any reason application is blocked."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "database",
+        "vector_layer",
+        "unlocked",
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1161",
+      "tests": [
+        "catalog_acs_inspection_refuses_secret_fields_and_never_fetches",
+        "acs_duplicate_and_unmatched_review_cannot_be_applied",
+        "catalog_ffi_acs_refuses_mismatch_and_applies_the_same_offline_preview"
+      ],
+      "bindings": {
+        "session": [
+          "Session.prepare_acs_fetch",
+          "Session.preview_acs"
+        ],
+        "ffi": [
+          "Engine.catalog_acs_preview"
+        ],
+        "cli": [
+          "catalog acs"
+        ],
+        "native": [
+          "CatalogACSModel.previewJoin"
+        ]
+      }
+    },
+    {
       "id": "catalog.census.describe",
       "version": 1,
       "domain": "catalog",
@@ -9783,7 +9955,7 @@
           "schema": "catalog.schema.json#/$defs/SearchFilters",
           "unit": "none",
           "required": false,
-          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
+          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
         },
         {
           "name": "cursor",
@@ -10792,7 +10964,7 @@
           "schema": "catalog.schema.json#/$defs/SearchFilters",
           "unit": "none",
           "required": false,
-          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
+          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
         },
         {
           "name": "bounds",

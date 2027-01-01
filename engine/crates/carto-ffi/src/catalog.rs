@@ -106,6 +106,52 @@ impl Engine {
         encoded(serde_json::to_string(&report))
     }
 
+    pub fn catalog_acs_describe(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Choose ACS fields without credentials.".into()))?;
+        let status = self.with(|s| s.catalog_acs_describe(request))?;
+        encoded(serde_json::to_string(&status))
+    }
+
+    /// Explicit user action only. The network call runs outside the session lock.
+    pub fn catalog_acs_preview(
+        &self,
+        request_json: String,
+        layer_id: String,
+        example: bool,
+        authorize: bool,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Choose ACS fields without credentials.".into()))?;
+        let source = if example {
+            carto_session::acs::Source::Example
+        } else {
+            carto_session::acs::Source::Api
+        };
+        let fetch = self.with(|s| s.prepare_acs_fetch(request, &layer_id, source, authorize))?;
+        let response = fetch
+            .run_cancellable(&control.cancelled)
+            .map_err(EngineError::from)?;
+        let review = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.preview_acs(response)
+        })?;
+        encoded(serde_json::to_string(&review))
+    }
+
+    /// The review identifier can only apply the retained in-memory preview.
+    pub fn catalog_acs_apply(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        review_id: String,
+    ) -> Result<String, EngineError> {
+        let result = self.with_native_edit(&admission, |s| s.apply_acs(&review_id))?;
+        encoded(serde_json::to_string(&result))
+    }
+
     /// Offline product and statistics key review. Never contacts the provider.
     pub fn catalog_census_review(&self, request_json: String) -> Result<String, EngineError> {
         let request = serde_json::from_str(&request_json).map_err(|_| {
@@ -895,6 +941,78 @@ mod tests {
                 .catalog_acquisition_restart("{}".into(), "other".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn catalog_ffi_acs_refuses_mismatch_and_applies_the_same_offline_preview() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let engine = Engine::new();
+        let input =
+            json!({"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}).to_string();
+        let status: serde_json::Value =
+            serde_json::from_str(&engine.catalog_acs_describe(input.clone()).unwrap()).unwrap();
+        assert_eq!(status["plan"]["variable"]["margin"], "B01003_001M");
+        assert!(
+            engine
+                .catalog_acs_describe(input.replace("2024", "2025"))
+                .is_err()
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/census/cb_2024_us_county_20m.zip");
+        if !path.exists() {
+            eprintln!("run testdata/fetch.sh --census for ACS integration");
+            return;
+        }
+        let server = FaultServer::start();
+        server.set_resource(
+            "/cb_2024_us_county_20m.zip",
+            Resource::new(std::fs::read(path).unwrap(), r#""2024""#, "application/zip"),
+        );
+
+        engine
+            .set_catalog_census_base_url(Some(server.base_url()))
+            .unwrap();
+        let plan=engine.catalog_plan(json!({"dataset_id":"census.county-2024-20m","area":{"kind":"typed_bounds","bounds":{"west":-88.6,"south":30.0,"east":-84.7,"north":35.2}}}).to_string()).unwrap();
+        let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        let done = wait_for(&engine, &job);
+        assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
+        drop(server);
+        let id = engine.with(|s| Ok(s.list_layers()[0].id.clone())).unwrap();
+        assert!(
+            engine
+                .catalog_acs_preview(
+                    input.clone(),
+                    id.clone(),
+                    false,
+                    false,
+                    super::ServiceDescribeControl::new()
+                )
+                .is_err()
+        );
+        let cancelled = super::ServiceDescribeControl::new();
+        cancelled.cancel();
+        assert!(
+            engine
+                .catalog_acs_preview(input.clone(), id.clone(), true, false, cancelled)
+                .is_err()
+        );
+        let reply = engine
+            .catalog_acs_preview(input, id, true, false, super::ServiceDescribeControl::new())
+            .unwrap();
+        let admission = engine
+            .document_lifecycle_control()
+            .begin_native_edit()
+            .unwrap();
+        let preview: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(preview["counts"]["matched"], 9);
+        assert_eq!(preview["counts"]["suppressed"], 1);
+        assert_eq!(
+            engine
+                .catalog_acs_apply(admission.clone(), preview["id"].as_str().unwrap().into())
+                .unwrap(),
+            reply
+        );
+        admission.finish();
     }
 
     #[test]

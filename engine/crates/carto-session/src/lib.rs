@@ -42,6 +42,7 @@ pub mod local {
 }
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
 
+pub mod acs;
 pub mod capabilities;
 mod constraint_edits;
 use constraint_edits::EditIntent;
@@ -1779,6 +1780,7 @@ pub struct Session {
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
+    acs_pending: Option<acs::Pending>,
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
     /// The latest scene search of each STAC dataset (#347), session memory
     /// only: a plan naming its scenes pins their identity from it.
@@ -1864,6 +1866,7 @@ impl Session {
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
             acquisition_catalog: None,
+            acs_pending: None,
             credential_store: None,
             scene_searches: Default::default(),
             staged_refresh: None,

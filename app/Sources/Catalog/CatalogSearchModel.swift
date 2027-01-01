@@ -8,6 +8,7 @@ enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
     case census
+    case acs
     case naturalEarth
     case hydrosheds
     case elevation
@@ -25,6 +26,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
         case .census: "US Census"
+        case .acs: "ACS five-year"
         case .naturalEarth: "Natural Earth"
         case .hydrosheds: "HydroSHEDS"
         case .elevation: "Elevation"
@@ -42,6 +44,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested, .mySources, .projectFolder, .placeNames: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .census: result.provider = "census"
+        case .acs: result.role = "acs"
         case .naturalEarth: result.role = "natural_earth"
         case .hydrosheds: result.provider = result.provider ?? "hydrosheds"
         case .elevation: result.role = "elevation"
@@ -57,6 +60,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .acs: hit.datasetId.hasPrefix("census.") && hit.datasetId.contains("-2024-") && !hit.datasetId.hasSuffix("-tiger")
         case .census: hit.datasetId.hasPrefix("census.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         case .hydrosheds: hit.datasetId.hasPrefix("hydrosheds.")
@@ -165,10 +169,13 @@ final class CatalogSearchModel {
     var categoryWords = ""
     var collection: CatalogCollection = .suggested {
         didSet {
+            if oldValue == .acs && collection != .acs { acs.cancel() }
             if collection == .hydrosheds, oldValue != collection,
                !(oldValue == .projectFolder && beforeProjectFolder == collection) { select(nil) }
         }
     }
+    let acs = CatalogACSModel()
+    var choosingACS: Bool { collection == .acs && query.isEmpty && categoryWords.isEmpty }
     var hydroRegion: CatalogHydroRegion?
     var hydroLevel = "06"
     var manualCollection = false
@@ -341,7 +348,7 @@ final class CatalogSearchModel {
 
     /// The page's hits in the chosen collection, in the engine's order.
     var visibleHits: [CatalogSearchHit] {
-        guard !showingLocalCollection, !comparingCensus else { return [] }
+        guard !showingLocalCollection, !comparingCensus, !choosingACS else { return [] }
         let hits = page?.hits ?? []
         guard collection == .hydrosheds else { return hits }
         guard loadedRequest == searchRequest else { return [] }
@@ -351,7 +358,10 @@ final class CatalogSearchModel {
     private var showingLocalCollection: Bool { collection == .mySources || collection == .projectFolder || collection == .placeNames }
 
     func chooseCollection(_ value: CatalogCollection) {
-        if value == .mySources || value == .projectFolder || value == .placeNames || value == .census { browse(value); return }
+        if value == .mySources || value == .projectFolder || value == .placeNames || value == .census || value == .acs {
+            browse(value)
+            return
+        }
         interpretationState.userEdited = true
         collection = value
         manualCollection = value != .suggested
@@ -473,7 +483,8 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .census, .naturalEarth, .hydrosheds, .elevation, .imagery, .mySources, .placeNames, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .census, .acs, .naturalEarth, .hydrosheds, .elevation, .imagery,
+                                            .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -541,6 +552,7 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
+        if choosingACS, selectedDatasetId != acs.request.boundaryId || acs.loading || acs.preview != nil { return false }
         if comparingCensus, censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
             return false
         }
@@ -607,6 +619,12 @@ final class CatalogSearchModel {
         filters.datasetIds = []; filters.role = nil
         query = ""; categoryWords = ""
         resetInterpretation()
+        if collection == .acs {
+            searchSequence &+= 1
+            isSearching = false
+            chooseACS(acs.request)
+            return
+        }
         if collection == .census {
             searchSequence &+= 1
             isSearching = false
@@ -625,6 +643,16 @@ final class CatalogSearchModel {
                   self.selectSequence == selection, self.searchError == nil,
                   let first = self.visibleHits.first else { return }
             self.select(first.datasetId)
+        }
+    }
+
+    func chooseACS(_ request: CatalogACSRequest) {
+        guard choosingACS else { return }
+        acs.choose(request)
+        select(request.boundaryId)
+        track { [weak self] in
+            guard let self, self.choosingACS, self.acs.request == request else { return }
+            await self.acs.inspect(self.document)
         }
     }
 
@@ -697,6 +725,7 @@ final class CatalogSearchModel {
     }
 
     func search() {
+        if choosingACS, selectedDatasetId != acs.request.boundaryId { chooseACS(acs.request) }
         if comparingCensus, censusError == nil,
            censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
             reviewCensus(level: censusRequest.level, year: censusRequest.vintage)
@@ -713,8 +742,8 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !showingLocalCollection && !comparingCensus && collection != .hydrosheds && !isSearching && page?.nextCursor != nil
-            && loadedRequest == searchRequest
+        !showingLocalCollection && !comparingCensus && !choosingACS && collection != .hydrosheds
+            && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -957,6 +986,7 @@ final class CatalogSearchModel {
         // Hidden behind the map, the catalog does no work; `activate()`
         // catches up when it is shown again.
         guard isActive else { return }
+        if choosingACS { chooseACS(acs.request) }
         let revision = UInt64(clamping: document.state.revision)
         let contextChanged = lastCRS != document.state.crs
             || (areaKind == .mapExtent && lastExtent != document.state.extent)
@@ -1098,7 +1128,8 @@ final class CatalogSearchModel {
                filters: filters, manualCollection: manualCollection,
                terrain: terrainPreferences, earth: earth,
                overture: overture, census: censusRequest,
-               hydroRegion: hydroRegion, hydroLevel: hydroLevel)
+               acs: acs.request, hydroRegion: hydroRegion,
+               hydroLevel: hydroLevel)
     }
 
     struct Review {
@@ -1119,6 +1150,7 @@ final class CatalogSearchModel {
         let earth: CatalogNaturalEarthIntent
         let overture: CatalogOvertureOptions?
         let census: CatalogCensusRequest
+        let acs: CatalogACSRequest
         let hydroRegion: CatalogHydroRegion?
         let hydroLevel: String
     }
@@ -1205,7 +1237,8 @@ final class CatalogSearchModel {
         }
         clip = inputs.clip
         areaRule = inputs.rule
-        select(inputs.dataset)
+        if choosingACS { chooseACS(inputs.acs) }
+        else { select(inputs.dataset) }
         reviewingJobID = inputs.jobID
         layerName = inputs.name
         invalidateScenes()

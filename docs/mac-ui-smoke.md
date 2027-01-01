@@ -90,6 +90,10 @@ Run this separately from other Xcode builds in the same worktree.
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
   offline and reopen the saved copy.
+- Compare Census county boundary editions in `catalog-census.png` and add the selected
+  counties. Preview a simulated population join against the 2024 boundaries in
+  `catalog-acs-join.png`. Check the joined estimate, margin, annotations and source,
+  then capture the applied choropleth from the map canvas in `catalog-acs-applied.png`.
 - Open **Window → Welcome** through the responder chain and press Return for the default
   **Open Sample** action. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
