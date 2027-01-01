@@ -6,3 +6,12 @@
 # built for 27 launch (#148).
 [env]
 MACOSX_DEPLOYMENT_TARGET = "27.0"
+# Minimum iOS for the engine and its C/C++ dependencies when it is built for
+# aarch64-apple-ios or aarch64-apple-ios-sim (scripts/build-engine-ios.sh).
+# 26.0 is what the iOS engine spike builds and runs against: the only
+# simulator runtime installed is iOS 26.5, and the native prefix under
+# deps/ios is built for 26.0. The product minimum for the iOS apps is an open
+# owner decision (the Mac app is 27.0, ADR 0006); when it is made, change this,
+# the native prefix and the iOS app targets together. It has no effect on a
+# macOS build.
+IPHONEOS_DEPLOYMENT_TARGET = "26.0"

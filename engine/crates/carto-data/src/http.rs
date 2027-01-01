@@ -129,6 +129,21 @@ impl Drop for NetworkDenied {
     }
 }
 
+/// What every request through this module and the terrain range reader
+/// reports in a build that has no HTTP transport (see
+/// [`transport_available`]).
+pub const TRANSPORT_UNAVAILABLE: &str = "network transport is not available in this build";
+
+/// Whether this build links the engine's HTTP transport, the libcurl shim in
+/// `terrain/http_shim.c`. `build.rs` leaves it out for iOS, whose SDK has no
+/// libcurl (and, to test that mode on another target, when
+/// `CARTO_NO_HTTP_TRANSPORT` is set), and sets `carto_no_http_transport`.
+/// Without it nothing is sent: a request with a valid URL fails with
+/// [`TRANSPORT_UNAVAILABLE`].
+pub const fn transport_available() -> bool {
+    cfg!(not(carto_no_http_transport))
+}
+
 /// Sent with every request; the same value GDAL's requests send.
 pub const USER_AGENT: &str = concat!("BetterCartography/", env!("CARGO_PKG_VERSION"));
 
@@ -149,6 +164,7 @@ struct HttpResult {
     mime_parts: *mut c_void,
 }
 
+#[cfg(not(carto_no_http_transport))]
 unsafe extern "C" {
     fn carto_http_fetch(
         url: *const c_char,
@@ -164,7 +180,34 @@ unsafe extern "C" {
         received: *mut std::ffi::c_long,
         require_partial: c_int,
     ) -> *mut HttpResult;
+}
+unsafe extern "C" {
     fn CPLHTTPDestroyResult(result: *mut HttpResult);
+}
+
+/// SPIKE(ios): stands in for the libcurl shim's `carto_http_fetch` in a build
+/// without it (`carto_no_http_transport`). It sends nothing and returns the
+/// shim's own "no transport" result, NULL. [`perform_inner`] refuses with
+/// [`TRANSPORT_UNAVAILABLE`] before it gets here. Production needs a real
+/// transport behind this signature: a callback into a host `URLSession`
+/// client, or a static libcurl with a TLS backend in the iOS prefix.
+#[cfg(carto_no_http_transport)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn carto_http_fetch(
+    _url: *const c_char,
+    _headers: *const c_char,
+    _progress: Option<unsafe extern "C" fn(f64, *const c_char, *mut c_void) -> c_int>,
+    _progress_arg: *mut c_void,
+    _write: Option<unsafe extern "C" fn(*mut c_void, usize, usize, *mut c_void) -> usize>,
+    _write_arg: *mut c_void,
+    _http_status: *mut std::ffi::c_long,
+    _head: c_int,
+    _follow: c_int,
+    _sent: *mut std::ffi::c_long,
+    _received: *mut std::ffi::c_long,
+    _require_partial: c_int,
+) -> *mut HttpResult {
+    std::ptr::null_mut()
 }
 
 struct Response(*mut HttpResult);
@@ -427,6 +470,9 @@ fn perform_inner(
     if network_denied() {
         return Err(HttpError::Transport(NETWORK_DENIED.into()));
     }
+    if !transport_available() {
+        return Err(HttpError::Transport(TRANSPORT_UNAVAILABLE.into()));
+    }
     check_url(request.url)?;
     let mut headers = format!("Accept-Encoding: identity\r\nUser-Agent: {USER_AGENT}\r\n");
     if no_cache {
@@ -618,6 +664,34 @@ mod tests {
         assert!(!network_denied());
         assert_eq!(fetch(&get(&url), &never).unwrap().bytes, BODY);
         assert_eq!(server.requests_for("/a.bin").len(), 1);
+    }
+
+    /// A build without the libcurl shim (every iOS build; any other target
+    /// with `CARTO_NO_HTTP_TRANSPORT=1`) sends nothing, and each entry point
+    /// says so. Denied networking is still reported as denied.
+    #[cfg(carto_no_http_transport)]
+    #[test]
+    fn a_build_without_a_transport_refuses_every_request() {
+        assert!(!transport_available());
+        let (server, url) = served();
+        let never = AtomicBool::new(false);
+        for result in [
+            fetch(&get(&url), &never),
+            fetch_cacheable(&get(&url), &never),
+            fetch_same_origin(&get(&url), &never),
+            head(&get(&url), &never),
+        ] {
+            assert_eq!(
+                result,
+                Err(HttpError::Transport(TRANSPORT_UNAVAILABLE.into()))
+            );
+        }
+        let _denied = NetworkDenied::enter();
+        assert_eq!(
+            fetch(&get(&url), &never),
+            Err(HttpError::Transport(NETWORK_DENIED.into()))
+        );
+        assert!(server.requests_for("/a.bin").is_empty(), "nothing was sent");
     }
 
     /// `deny_network` denies every thread of the process (#835, `carto …

@@ -589,7 +589,7 @@ fn journal_address_cannot_redirect_the_current_document_to_another_document() {
 fn symlink_and_rebound_directory_are_not_followed_or_recursively_removed() {
     let root = tempfile::Builder::new()
         .prefix("carto-job-")
-        .tempdir_in("/tmp")
+        .tempdir_in(endpoint_root())
         .unwrap();
     let path = root.path().join("cancel.sock");
     let listener = UnixListener::bind(&path).unwrap();
@@ -616,6 +616,38 @@ fn symlink_and_rebound_directory_are_not_followed_or_recursively_removed() {
     assert!(connect(&link, Instant::now() + DEADLINE).is_err());
     drop(listener);
     std::fs::remove_dir_all(displaced).unwrap();
+}
+
+#[test]
+fn endpoint_root_is_the_shared_tmp_except_inside_an_ios_container() {
+    // macOS and Linux: the CLI host and the app must agree on one short root.
+    #[cfg(not(all(target_vendor = "apple", not(target_os = "macos"))))]
+    {
+        assert_eq!(endpoint_root(), Path::new("/tmp"));
+        assert!(endpoint_path_fits(&endpoint_root()));
+    }
+    // iOS: only the process temporary directory is writable.
+    #[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
+    assert_eq!(endpoint_root(), std::env::temp_dir());
+}
+
+#[test]
+fn a_root_too_long_for_a_socket_address_is_refused_before_anything_is_created() {
+    // SAFETY: sockaddr_un is a plain C record; all-zero is a valid value.
+    let capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }
+        .sun_path
+        .len();
+    // "/carto-job-XXXXXX/cancel.sock" after the root.
+    let suffix = 1 + ENDPOINT_DIRECTORY_PREFIX.len() + 6 + 1 + ENDPOINT_SOCKET.len();
+    let longest = format!("/{}", "r".repeat(capacity - suffix - 2));
+    assert_eq!(longest.len() + suffix, capacity - 1);
+    assert!(endpoint_path_fits(Path::new(&longest)));
+    assert!(!endpoint_path_fits(Path::new(&format!("{longest}r"))));
+    // The shape of an iOS application container's temporary directory.
+    assert!(!endpoint_path_fits(Path::new(
+        "/private/var/mobile/Containers/Data/Application/\
+         01234567-89AB-CDEF-0123-456789ABCDEF/tmp"
+    )));
 }
 
 mod process;

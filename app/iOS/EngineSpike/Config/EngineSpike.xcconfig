@@ -1,0 +1,30 @@
+// Better Cartography — proprietary, see app/LICENSE.
+//
+// How the iOS spike links the engine's third-party native libraries (GDAL,
+// PROJ, libtiff, GEOS, DuckDB with spatial). The CartoEngine package links
+// the engine archive and the SDK's frameworks and libraries; it does not name
+// these, because two layouts are possible:
+//
+//   1. Merged (the default here): the XCFramework's iOS libcarto_ffi.a already
+//      contains them. CARTO_IOS_NATIVE_LDFLAGS stays empty.
+//   2. Prefix: they are separate static archives under
+//      deps/ios/out/prefix/<sdk>-arm64/lib. scripts/stage-inputs.sh detects
+//      this (the engine archive does not define GDALAllRegister and the
+//      prefix has libgdal.a) and writes BuildInputs/NativeLink.xcconfig, which
+//      sets CARTO_IOS_NATIVE_LDFLAGS per SDK to those archives.
+//
+// Either way nothing else changes: this file is the app target's base
+// configuration (app/project-ios-spike.yml).
+//
+// In both layouts stage-inputs.sh also appends the SDK libraries and frameworks
+// rustc named for the engine archive (libcarto_ffi.native-static-libs.txt from
+// scripts/build-engine-ios.sh), when that list exists for the archive in the
+// XCFramework. The package manifest already links the known ones; the list
+// covers any the engine has since come to need, and the script reports those.
+
+CARTO_IOS_NATIVE_LDFLAGS =
+
+// Optional: written by scripts/stage-inputs.sh, gitignored.
+#include? "../BuildInputs/NativeLink.xcconfig"
+
+OTHER_LDFLAGS = $(inherited) $(CARTO_IOS_NATIVE_LDFLAGS)

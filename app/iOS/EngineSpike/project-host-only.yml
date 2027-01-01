@@ -1,0 +1,79 @@
+# XcodeGen spec of the spike's host code WITHOUT the engine: the same sources as
+# app/project-ios-spike.yml, compiled with SPIKE_HOST_ONLY so Sources/HostOnly
+# stands in for the CartoEngine module. It exists because the real project cannot
+# even resolve its package while there is no iOS engine library; with this one the
+# launch arguments, the sample copy, the Metal view, the gestures' plumbing and
+# the overlay can be built and run in a simulator.
+#
+# It is not a render proof: the stand-in draws a flat colour, the app says
+# "host-only-stub" on screen and never prints `SPIKE first-frame ok`.
+#
+#   app/iOS/EngineSpike/scripts/stage-inputs.sh
+#   cd app/iOS/EngineSpike && xcodegen generate --spec project-host-only.yml
+#   xcodebuild -project EngineSpikeHostOnly.xcodeproj -scheme EngineSpikeHostOnly \
+#     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+#     -derivedDataPath ../../build/ios-spike-hostonly build
+#   scripts/run-in-simulator.sh --host-only -- --sample vector --skip-runtime-init
+#
+# SPIKE(ios): the settings below repeat app/project-ios-spike.yml, because a spec
+# that includes that file would also take its package. A production iOS target
+# needs no stand-in: drop this file and Sources/HostOnly once the engine library
+# is a routine build product. scripts/check-deployment-target.sh keeps the two
+# deployment targets equal until then.
+name: EngineSpikeHostOnly
+options:
+  bundleIdPrefix: com.bettercartography
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  xcodeVersion: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    DEAD_CODE_STRIPPING: YES
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    GENERATE_INFOPLIST_FILE: NO
+    INFOPLIST_FILE: Info.plist
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  EngineSpikeHostOnly:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: BuildInputs/Samples
+        type: folder
+        buildPhase: resources
+      - path: BuildInputs/EngineRuntime
+        type: folder
+        buildPhase: resources
+    preBuildScripts:
+      - name: Check staged build inputs
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          inputs="${SRCROOT}/BuildInputs"
+          if ! ls "$inputs"/Samples/*.bcarto/manifest.json >/dev/null 2>&1; then
+            echo "error: no sample package under $inputs/Samples. Run app/iOS/EngineSpike/scripts/stage-inputs.sh, then xcodegen again." >&2
+            exit 1
+          fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.spike.ios-engine.hostonly
+        PRODUCT_NAME: EngineSpikeHostOnly
+        PRODUCT_MODULE_NAME: EngineSpikeHostOnly
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SPIKE_HOST_ONLY"
+schemes:
+  EngineSpikeHostOnly:
+    build:
+      targets:
+        EngineSpikeHostOnly: all
+    run:
+      config: Debug

@@ -34,6 +34,7 @@ struct HttpResult {
     mime_count: c_int,
     mime_parts: *mut c_void,
 }
+#[cfg(not(carto_no_http_transport))]
 unsafe extern "C" {
     fn carto_terrain_http_fetch(
         url: *const c_char,
@@ -44,7 +45,27 @@ unsafe extern "C" {
         write_arg: *mut c_void,
         http_status: *mut std::ffi::c_long,
     ) -> *mut HttpResult;
+}
+unsafe extern "C" {
     fn CPLHTTPDestroyResult(result: *mut HttpResult);
+}
+/// SPIKE(ios): stands in for the libcurl shim's `carto_terrain_http_fetch` in
+/// a build without it (`carto_no_http_transport`; see
+/// `crate::http::transport_available`). It sends nothing and returns NULL;
+/// [`fetch_with`] refuses before it gets here. Production needs a real
+/// transport behind this signature (a host `URLSession` callback, or a static
+/// libcurl with a TLS backend).
+#[cfg(carto_no_http_transport)]
+unsafe fn carto_terrain_http_fetch(
+    _url: *const c_char,
+    _headers: *const c_char,
+    _progress: Option<unsafe extern "C" fn(f64, *const c_char, *mut c_void) -> c_int>,
+    _progress_arg: *mut c_void,
+    _write: Option<unsafe extern "C" fn(*mut c_void, usize, usize, *mut c_void) -> usize>,
+    _write_arg: *mut c_void,
+    _http_status: *mut std::ffi::c_long,
+) -> *mut HttpResult {
+    std::ptr::null_mut()
 }
 struct Response(*mut HttpResult);
 impl Drop for Response {
@@ -148,6 +169,11 @@ pub(crate) fn fetch_with(
     control.check_cancelled()?;
     if crate::http::network_denied() {
         return Err(invalid(crate::http::NETWORK_DENIED));
+    }
+    if !crate::http::transport_available() {
+        return Err(TerrainReadError::Io(
+            crate::http::TRANSPORT_UNAVAILABLE.into(),
+        ));
     }
     if limit == 0 || limit > MAX_PAYLOAD {
         return Err(invalid(
@@ -368,6 +394,27 @@ pub(crate) fn probe_with(
 #[cfg(test)]
 mod tests {
     use super::validate_etag;
+
+    /// The terrain range reader of a build without the libcurl shim (see
+    /// `crate::http::transport_available`) reports that, and sends nothing.
+    #[cfg(carto_no_http_transport)]
+    #[test]
+    fn a_build_without_a_transport_refuses_terrain_requests() {
+        let control = carto_terrain::TerrainReadControl::new(1 << 20).unwrap();
+        let error = super::fetch(
+            "https://example.invalid/dem.tif",
+            Some((0, 16)),
+            None,
+            1024,
+            &control,
+        )
+        .err()
+        .expect("nothing can be fetched");
+        assert_eq!(
+            error.to_string(),
+            format!("terrain I/O failed: {}", crate::http::TRANSPORT_UNAVAILABLE)
+        );
+    }
     #[test]
     fn validators_are_one_strong_opaque_tag_not_if_match_lists() {
         for valid in ["\"opaque\"", "\"a,b\"", "\"\""] {

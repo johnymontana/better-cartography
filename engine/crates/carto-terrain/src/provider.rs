@@ -112,8 +112,12 @@ impl std::fmt::Debug for MemoryBudget {
 
 /// Installed physical memory, used for the aggregate scheduler cap. A failure
 /// is explicit; no optimistic RAM assumption is substituted.
+///
+/// Every Apple platform answers `hw.memsize` (iOS and its simulator included,
+/// where `/proc` does not exist). On iOS this is the device's RAM, not the
+/// smaller amount the system lets one app use before terminating it.
 pub fn physical_memory_bytes() -> Result<u64, TerrainReadError> {
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         unsafe extern "C" {
             fn sysctlbyname(
@@ -140,7 +144,7 @@ pub fn physical_memory_bytes() -> Result<u64, TerrainReadError> {
         }
         Err(TerrainReadError::Io("cannot inspect physical RAM".into()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     {
         let info = std::fs::read_to_string("/proc/meminfo")
             .map_err(|e| TerrainReadError::Io(e.to_string()))?;
@@ -163,6 +167,11 @@ pub struct TerrainMemoryBudget(Arc<MemoryBudget>);
 /// One admission ledger for app-owned terrain allocations: preview work and
 /// retained images, export jobs, renderer upload/surface reservations and its
 /// declared cache allowance. It does not measure opaque native/driver RSS.
+///
+/// SPIKE(ios): the 512 MiB request and the RAM/4 cap are desktop values. They
+/// admit 512 MiB on any device with 2 GiB or more, which an iOS process may
+/// not be allowed to hold. Production needs a device-class profile from the
+/// host (for example from `os_proc_available_memory`) instead of constants.
 pub fn process_terrain_budget() -> Result<TerrainMemoryBudget, TerrainReadError> {
     static BUDGET: std::sync::OnceLock<Result<TerrainMemoryBudget, TerrainReadError>> =
         std::sync::OnceLock::new();
@@ -519,6 +528,17 @@ pub trait ElevationProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Also the check that an iOS build (device or simulator) has a memory
+    /// probe: without one every terrain frame fails its admission.
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    #[test]
+    fn physical_memory_and_the_process_budget_are_available_on_this_platform() {
+        let physical = physical_memory_bytes().unwrap();
+        assert!(physical >= 1 << 30, "implausible physical RAM: {physical}");
+        let budget = process_terrain_budget().unwrap();
+        assert_eq!(budget.limit(), (512 << 20).min(physical / 4));
+    }
 
     #[test]
     fn accounting_follows_retained_output_and_is_shared_across_threads() {

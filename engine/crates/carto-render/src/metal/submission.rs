@@ -11,6 +11,12 @@ use std::{
     },
 };
 
+// SPIKE(ios): both allowances, and the process terrain budget they are
+// reserved against (`carto_terrain::process_terrain_budget`: 512 MiB or a
+// quarter of physical RAM), are sized for a Mac. They work on iOS, where the
+// budget is computed from `hw.memsize`, but an iOS process is killed at a
+// much lower footprint than a quarter of RAM. Production needs limits chosen
+// per device class by the host app.
 pub(super) const CACHE_ALLOWANCE: usize = 128 << 20;
 const SUBMISSION_ALLOWANCE: u64 = 512 << 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,6 @@
+# Build inputs staged by scripts/stage-inputs.sh: the sample packages (data,
+# not committed), the engine's GDAL and PROJ data from the native prefix, and
+# the generated native link settings.
+BuildInputs/
+# Generated from project-host-only.yml.
+*.xcodeproj/

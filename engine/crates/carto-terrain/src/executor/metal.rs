@@ -749,6 +749,20 @@ mod native {
 }
 #[cfg(target_os = "macos")]
 pub use native::MetalBackend;
+/// The stand-in where the Metal executor is not built. `TerrainExecutor` in
+/// `Auto` mode then runs every node on the CPU kernels and records this
+/// reason in the node's timing; `RequireMetal` fails.
+///
+/// SPIKE(ios): iOS and its simulator use this stand-in, although they have
+/// Metal. A port needs: the kernels compiled per SDK (`build.rs` runs `metal`
+/// and `metallib` with `--sdk macosx -mmacosx-version-min` only, and the
+/// kernel hash salt names macOS), the `objc2`, `objc2-metal` and `dispatch2`
+/// dependencies and every `target_os = "macos"` gate of this crate widened to
+/// the Apple targets, `scripts/check-terrain-kernel.py` taught about an iOS
+/// slice, and the CPU/Metal parity tests run on a device (the simulator's
+/// Metal is a translation layer with its own limits). Until then terrain on
+/// iOS is CPU only, and a node that falls back is not kept in the executor's
+/// optional node cache unless its step is canonically CPU.
 #[cfg(not(target_os = "macos"))]
 pub struct MetalBackend;
 #[cfg(not(target_os = "macos"))]

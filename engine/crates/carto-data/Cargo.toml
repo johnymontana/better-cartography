@@ -5,6 +5,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The DuckDB library this crate links has the spatial extension compiled in
+# and loads it when a database is created, so the engine installs and loads no
+# extension file (src/runtime.rs, "Where DuckDB's extensions come from").
+# Always on for iOS targets, where build.rs sets the same cfg; the feature is
+# for another target whose DuckDB is built that way. It does not change how
+# DuckDB is built or linked.
+linked-duckdb-extensions = []
+
 [dependencies]
 carto-core = { workspace = true }
 carto-terrain = { workspace = true }

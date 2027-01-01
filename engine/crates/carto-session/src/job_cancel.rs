@@ -27,6 +27,47 @@ const BACKLOG: i32 = 8;
 const DEADLINE: Duration = Duration::from_secs(2);
 const IDLE_POLL: Duration = Duration::from_millis(100);
 static ENDPOINTS: AtomicUsize = AtomicUsize::new(0);
+const ENDPOINT_DIRECTORY_PREFIX: &str = "carto-job-";
+const ENDPOINT_SOCKET: &str = "cancel.sock";
+
+/// Parent of every owned endpoint directory. Owner and client must agree on
+/// it, because the client refuses any other location.
+///
+/// macOS and Linux keep the short shared `/tmp`, which the CLI host and the
+/// app both reach. An iOS process (device or simulator) may only write inside
+/// its own container, so there the root is the process temporary directory.
+fn endpoint_root() -> PathBuf {
+    #[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
+    {
+        // SPIKE(ios): a container temporary directory is usually longer than a
+        // Unix socket address allows (see `endpoint_path_fits`), so on a real
+        // device the endpoint reports itself unavailable and only in-process
+        // cancellation works. An iOS app is one process, so production should
+        // either not start this endpoint on iOS at all or, if an app extension
+        // ever needs it, place it in a short app-group container path.
+        std::env::temp_dir()
+    }
+    #[cfg(not(all(target_vendor = "apple", not(target_os = "macos"))))]
+    {
+        PathBuf::from("/tmp")
+    }
+}
+
+/// Whether `<root>/carto-job-XXXXXX/cancel.sock` fits a `sockaddr_un`, NUL
+/// included. Checked before anything is created so that a root that is too
+/// long leaves no directory behind.
+fn endpoint_path_fits(root: &Path) -> bool {
+    // tempfile appends six random characters to the prefix.
+    let length = root.as_os_str().len()
+        + 1
+        + ENDPOINT_DIRECTORY_PREFIX.len()
+        + 6
+        + 1
+        + ENDPOINT_SOCKET.len();
+    // SAFETY: sockaddr_un is a plain C record; all-zero is a valid value.
+    let address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    length < address.sun_path.len()
+}
 
 /// Addressing facts in a journal header. These are not bearer credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -222,11 +263,17 @@ impl Endpoint {
         let slot = Slot;
         // A short, random, owned directory avoids sockaddr_un length limits.
         // tempfile creates it 0700; never create/unlink a journal-supplied path.
+        let root = endpoint_root();
+        if !endpoint_path_fits(&root) {
+            return Err(io::Error::other(
+                "the temporary directory path is too long for a local cancellation socket",
+            ));
+        }
         let directory = tempfile::Builder::new()
-            .prefix("carto-job-")
-            .tempdir_in("/tmp")?;
+            .prefix(ENDPOINT_DIRECTORY_PREFIX)
+            .tempdir_in(&root)?;
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
-        let path = directory.path().join("cancel.sock");
+        let path = directory.path().join(ENDPOINT_SOCKET);
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         // SAFETY: listener owns this socket descriptor. Re-listening only bounds
@@ -361,7 +408,8 @@ fn uid() -> libc::uid_t {
 }
 
 fn authenticate(stream: &UnixStream) -> io::Result<()> {
-    #[cfg(target_os = "macos")]
+    // getpeereid(3) is available on every Apple platform, iOS included.
+    #[cfg(target_vendor = "apple")]
     let peer = {
         let mut user = 0;
         let mut group = 0;
@@ -394,16 +442,21 @@ fn authenticate(stream: &UnixStream) -> io::Result<()> {
         }
         credentials.uid
     };
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    return Err(io::Error::other("local peer authentication is unavailable"));
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if peer != uid() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "different local account",
-        ));
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+    {
+        let _ = stream;
+        Err(io::Error::other("local peer authentication is unavailable"))
     }
-    Ok(())
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    {
+        if peer != uid() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "different local account",
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn configure_stream(stream: &UnixStream) -> io::Result<()> {
@@ -413,7 +466,8 @@ fn configure_stream(stream: &UnixStream) -> io::Result<()> {
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    #[cfg(target_os = "macos")]
+    // SO_NOSIGPIPE is Darwin's per-socket option on every Apple platform.
+    #[cfg(target_vendor = "apple")]
     {
         let enabled = 1i32;
         // SAFETY: correct int option buffer and live socket. Raw-FD wrapping
@@ -555,11 +609,13 @@ fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing endpoint directory"))?;
-    if path.file_name().is_none_or(|name| name != "cancel.sock")
-        || parent.parent() != Some(Path::new("/tmp"))
-        || parent
-            .file_name()
-            .is_none_or(|name| !name.as_bytes().starts_with(b"carto-job-"))
+    if path.file_name().is_none_or(|name| name != ENDPOINT_SOCKET)
+        || parent.parent() != Some(endpoint_root().as_path())
+        || parent.file_name().is_none_or(|name| {
+            !name
+                .as_bytes()
+                .starts_with(ENDPOINT_DIRECTORY_PREFIX.as_bytes())
+        })
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -590,7 +646,7 @@ fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
     for (to, from) in address.sun_path.iter_mut().zip(path_bytes) {
         *to = *from as libc::c_char;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         address.sun_len = std::mem::size_of_val(&address) as u8;
     }

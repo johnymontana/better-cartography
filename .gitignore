@@ -52,6 +52,7 @@ app/Packages/CartoAgent/Package.resolved
 deps/vcpkg/
 deps/vcpkg_installed/
 deps/downloads/
+deps/ios/out/
 
 # ---------------------------------------------------------------- Release artifacts
 dist/

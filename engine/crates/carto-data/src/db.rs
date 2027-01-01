@@ -149,7 +149,7 @@ fn query_input_class(message: &str) -> bool {
 fn config() -> Result<duckdb::Config, DataError> {
     let config = match crate::runtime::resources() {
         Some(resources) => resources.config()?,
-        None => duckdb::Config::default(),
+        None => crate::runtime::unbundled_config()?,
     };
     Ok(config.with("storage_compatibility_version", STORAGE_VERSION)?)
 }
@@ -234,7 +234,7 @@ pub struct ImportSummary {
 impl Database {
     pub fn open_in_memory() -> Result<Self, DataError> {
         let conn = Connection::open_in_memory_with_flags(config()?)?;
-        if crate::runtime::resources().is_none() {
+        if crate::runtime::installs_extensions() {
             conn.execute_batch("INSTALL spatial;")
                 .map_err(spatial_error)?;
         }
@@ -243,7 +243,7 @@ impl Database {
 
     pub fn open(path: &Path) -> Result<Self, DataError> {
         let conn = Connection::open_with_flags(path, config()?)?;
-        if crate::runtime::resources().is_none() {
+        if crate::runtime::installs_extensions() {
             conn.execute_batch("INSTALL spatial;")
                 .map_err(spatial_error)?;
         }
@@ -309,9 +309,13 @@ impl Database {
     }
     fn initialize_connection(conn: &Connection) -> Result<(), DataError> {
         // Packaged apps load the signed extension by absolute bundle path;
-        // development retains DuckDB's normal per-user installation cache.
+        // development retains DuckDB's normal per-user installation cache. A
+        // build with the extension linked into DuckDB (iOS) loads nothing: it
+        // checks that DuckDB loaded spatial when the database was created.
         if let Some(resources) = crate::runtime::resources() {
             resources.load_spatial(conn)?;
+        } else if crate::runtime::extensions_linked() {
+            crate::runtime::require_linked_extension(conn, "spatial")?;
         } else {
             conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
         }

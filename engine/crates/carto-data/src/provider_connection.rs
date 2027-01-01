@@ -170,7 +170,13 @@ impl ProviderConnection {
         }
         .with("allow_persistent_secrets", "false")?;
         let conn = Connection::open_in_memory_with_flags(config)?;
+        // A build with its extensions linked into DuckDB (iOS) loads nothing:
+        // it only checks that the extension is there. httpfs is optional in
+        // such a build, so a connection that needs it fails here if absent.
         let load = |extension: &str| {
+            if crate::runtime::extensions_linked() {
+                return crate::runtime::require_linked_extension(&conn, extension);
+            }
             conn.execute_batch(&format!("LOAD {extension};"))
                 .map_err(|e| {
                     DataError::Other(format!(

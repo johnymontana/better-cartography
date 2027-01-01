@@ -1,6 +1,53 @@
 //! Explicit native resources for a packaged app. Configure once at startup,
 //! before creating a session or using GDAL/DuckDB; never mutate the process
 //! environment after Cocoa or Rust worker threads have started.
+//!
+//! # Where DuckDB's extensions come from
+//!
+//! Every project connection needs `spatial`; only the isolated test provider
+//! connection asks for `httpfs`. A build gets them in one of three ways:
+//!
+//! 1. **Installed** (development and the CLI; no bundled runtime): `INSTALL
+//!    spatial` into DuckDB's per-user cache when a database is opened, then
+//!    `LOAD spatial` by name on every connection.
+//! 2. **Bundled files** (the packaged Mac app, after
+//!    [`initialize_bundled_runtime`]): the official signed extension files
+//!    under `duckdb/<version>/<platform>/`, loaded by absolute path. Nothing
+//!    is installed or downloaded.
+//! 3. **Linked** ([`extensions_linked`]: every iOS build, or the
+//!    `linked-duckdb-extensions` feature): the extensions are compiled into
+//!    the DuckDB library the engine links. An iOS process cannot load an
+//!    extension file. In this mode the engine issues no `INSTALL`, no `LOAD`
+//!    and looks for no extension file; automatic installation and loading are
+//!    switched off on every connection. [`initialize_bundled_runtime`] still
+//!    requires the GDAL data and `proj/proj.db`, but no `duckdb/` directory.
+//!
+//! ## What the linked mode requires of the DuckDB library
+//!
+//! DuckDB must load `spatial` into every database instance by itself, when
+//! the instance is created (`duckdb_open_ext`). DuckDB does that for the
+//! extensions its build registers as statically linked: `DuckDB::DuckDB`
+//! calls `ExtensionHelper::LoadAllExtensions`, which walks
+//! `duckdb::LinkedExtensions()` and calls
+//! `db.LoadStaticExtension<SpatialExtension>()` through
+//! `ExtensionHelper::LoadExtension(DuckDB &, const std::string &)`. Those
+//! three come from the extension loader DuckDB's CMake build generates
+//! (`generated_extension_loader.cpp`) when it is configured with spatial,
+//! `core_functions`, `json` and `parquet` as linked extensions. The loader of
+//! the `bundled` libduckdb-sys build lists only the last three, so a library
+//! built that way does not satisfy this.
+//!
+//! The engine does not assume that happened, and does not rely on `LOAD` of
+//! an already loaded extension being a no-op: each new connection asks
+//! `duckdb_extensions()` whether `spatial` is loaded
+//! ([`require_linked_extension`]) and fails with a message naming this
+//! contract when it is not. If a DuckDB build cannot load the extension at
+//! creation, the place to register it per database is `Database::init` in
+//! `db.rs`, before that check; duckdb-rs exposes no raw `duckdb_database`
+//! handle from a `Connection`, so such a build would open the database
+//! through `duckdb::ffi::duckdb_open_ext` and `Connection::open_from_raw`.
+//! `httpfs` is optional: a connection that asks for it fails if it is not
+//! linked, and no project, user or agent connection asks.
 
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
@@ -16,11 +63,78 @@ pub(crate) struct Resources {
     root: PathBuf,
     gdal: PathBuf,
     proj: PathBuf,
-    extensions: PathBuf,
-    spatial: PathBuf,
-    /// Loaded only by [`crate::provider_connection`] (#340), never by a
-    /// project, user or agent connection.
-    httpfs: PathBuf,
+    extensions: Extensions,
+}
+
+/// Where a packaged app's DuckDB extensions come from (see the module docs).
+#[derive(Debug)]
+enum Extensions {
+    /// The official signed extension files inside the bundle.
+    Files {
+        directory: PathBuf,
+        spatial: PathBuf,
+        /// Loaded only by [`crate::provider_connection`] (#340), never by a
+        /// project, user or agent connection.
+        httpfs: PathBuf,
+    },
+    /// Compiled into the DuckDB library; the bundle carries no extension file.
+    Linked,
+}
+
+/// Whether this build's DuckDB has its extensions linked in (mode 3 of the
+/// module docs) instead of installing or loading extension files. `build.rs`
+/// sets `carto_duckdb_linked_extensions` for every iOS target and for the
+/// `linked-duckdb-extensions` feature.
+pub const fn extensions_linked() -> bool {
+    cfg!(carto_duckdb_linked_extensions)
+}
+
+/// Whether this process gets `spatial` from DuckDB's per-user installation
+/// cache (mode 1): no bundled runtime, and nothing linked in.
+pub(crate) fn installs_extensions() -> bool {
+    !extensions_linked() && resources().is_none()
+}
+
+/// The configuration of a connection that has no bundled runtime. Linked
+/// extensions never need DuckDB's automatic installation or loading, which
+/// would otherwise try to download a missing extension.
+pub(crate) fn unbundled_config() -> Result<Config, DataError> {
+    if extensions_linked() {
+        offline_config()
+    } else {
+        Ok(Config::default())
+    }
+}
+
+/// Check that `extension` is loaded in `conn`'s database, for a build whose
+/// extensions are linked into DuckDB. Nothing is installed or loaded here:
+/// the linked DuckDB library must have loaded it when the database instance
+/// was created (see the module docs).
+pub(crate) fn require_linked_extension(
+    conn: &Connection,
+    extension: &str,
+) -> Result<(), DataError> {
+    let loaded = conn
+        .query_row(
+            "SELECT coalesce(bool_or(loaded), false) FROM duckdb_extensions() \
+             WHERE extension_name = ?",
+            [extension],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|e| {
+            DataError::Other(format!(
+                "could not check whether DuckDB's {extension} extension is linked into this build: {e}"
+            ))
+        })?;
+    if loaded {
+        Ok(())
+    } else {
+        Err(DataError::Other(format!(
+            "this build expects DuckDB's {extension} extension to be linked into the engine and \
+             loaded when a database is created, but it is not loaded; the engine library was \
+             built without it"
+        )))
+    }
 }
 
 #[derive(Default)]
@@ -136,9 +250,10 @@ pub fn initialize_bundled_runtime(directory: &Path) -> Result<(), DataError> {
     let probe = Connection::open_in_memory_with_flags(offline_config()?)?;
     let version: String = probe.query_row("SELECT version()", [], |r| r.get(0))?;
     let platform: String = probe.query_row("PRAGMA platform", [], |r| r.get(0))?;
-    let resources = Resources::discover(root, &version, &platform)?;
+    let resources = Resources::discover(root, &version, &platform, extensions_linked())?;
     // DuckDB performs its normal signature and version checks. Do not rewrite
-    // or macOS-codesign the official extension's signed byte stream.
+    // or macOS-codesign the official extension's signed byte stream. With
+    // linked extensions this only checks that spatial is already loaded.
     resources.load_spatial(&probe)?;
     resources.configure_gdal()?;
     state.resources = Some(Arc::new(resources));
@@ -152,7 +267,14 @@ pub(crate) fn offline_config() -> Result<Config, DataError> {
 }
 
 impl Resources {
-    fn discover(root: PathBuf, version: &str, platform: &str) -> Result<Self, DataError> {
+    /// `linked` is [`extensions_linked`]: such a bundle needs the GDAL and
+    /// PROJ data but carries no `duckdb/` directory, and none is looked for.
+    fn discover(
+        root: PathBuf,
+        version: &str,
+        platform: &str,
+        linked: bool,
+    ) -> Result<Self, DataError> {
         for value in [version, platform] {
             if value.is_empty()
                 || !value
@@ -168,7 +290,15 @@ impl Resources {
         required(&root, Path::new("gdal/gdalvrt.xsd"), false)?;
         let proj = required(&root, Path::new("proj"), true)?;
         required(&root, Path::new("proj/proj.db"), false)?;
-        let extensions = required(&root, Path::new("duckdb"), true)?;
+        if linked {
+            return Ok(Self {
+                root,
+                gdal,
+                proj,
+                extensions: Extensions::Linked,
+            });
+        }
+        let directory = required(&root, Path::new("duckdb"), true)?;
         let spatial = required(
             &root,
             &Path::new("duckdb")
@@ -189,29 +319,55 @@ impl Resources {
             root,
             gdal,
             proj,
-            extensions,
-            spatial,
-            httpfs,
+            extensions: Extensions::Files {
+                directory,
+                spatial,
+                httpfs,
+            },
         })
     }
 
     pub(crate) fn config(&self) -> Result<Config, DataError> {
-        Ok(offline_config()?.with("extension_directory", path_text(&self.extensions)?)?)
+        match &self.extensions {
+            Extensions::Files { directory, .. } => {
+                Ok(offline_config()?.with("extension_directory", path_text(directory)?)?)
+            }
+            Extensions::Linked => offline_config(),
+        }
     }
 
     pub(crate) fn load_spatial(&self, conn: &Connection) -> Result<(), DataError> {
+        let spatial = match &self.extensions {
+            Extensions::Files { spatial, .. } => spatial,
+            Extensions::Linked => return require_linked_extension(conn, "spatial"),
+        };
         // Absolute LOAD deliberately bypasses ~/.duckdb and any user cache.
-        conn.execute_batch(&format!("LOAD {};", quote_literal(path_text(&self.spatial)?)))
-            .map_err(|e| DataError::Other(format!("could not load bundled DuckDB spatial extension {}: {e}. Reinstall the complete app bundle", self.spatial.display())))?;
+        conn.execute_batch(&format!("LOAD {};", quote_literal(path_text(spatial)?)))
+            .map_err(|e| DataError::Other(format!("could not load bundled DuckDB spatial extension {}: {e}. Reinstall the complete app bundle", spatial.display())))?;
         Ok(())
     }
 
     /// Load the bundled signed `httpfs` into `conn`, by absolute path like
     /// spatial. Only an isolated provider connection calls this (#340).
     pub(crate) fn load_httpfs(&self, conn: &Connection) -> Result<(), DataError> {
-        conn.execute_batch(&format!("LOAD {};", quote_literal(path_text(&self.httpfs)?)))
-            .map_err(|e| DataError::Other(format!("could not load bundled DuckDB httpfs extension {}: {e}. Reinstall the complete app bundle", self.httpfs.display())))?;
+        let httpfs = match &self.extensions {
+            Extensions::Files { httpfs, .. } => httpfs,
+            Extensions::Linked => return require_linked_extension(conn, "httpfs"),
+        };
+        conn.execute_batch(&format!("LOAD {};", quote_literal(path_text(httpfs)?)))
+            .map_err(|e| DataError::Other(format!("could not load bundled DuckDB httpfs extension {}: {e}. Reinstall the complete app bundle", httpfs.display())))?;
         Ok(())
+    }
+
+    /// The bundled spatial and httpfs extension files.
+    #[cfg(test)]
+    fn extension_files(&self) -> (&Path, &Path) {
+        match &self.extensions {
+            Extensions::Files {
+                spatial, httpfs, ..
+            } => (spatial, httpfs),
+            Extensions::Linked => panic!("this bundle has no extension files"),
+        }
     }
 
     fn configure_gdal(&self) -> Result<(), DataError> {
@@ -289,17 +445,17 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         fixture(&root);
-        let resources = Resources::discover(root.clone(), "v1.5.6", "osx_arm64").unwrap();
+        let resources = Resources::discover(root.clone(), "v1.5.6", "osx_arm64", false).unwrap();
         assert_eq!(
-            resources.spatial,
+            resources.extension_files().0,
             root.join("duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension")
         );
         assert_eq!(
-            resources.httpfs,
+            resources.extension_files().1,
             root.join("duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension")
         );
         assert!(
-            Resources::discover(root.clone(), "v1.5.7", "osx_arm64")
+            Resources::discover(root.clone(), "v1.5.7", "osx_arm64", false)
                 .unwrap_err()
                 .to_string()
                 .contains("v1.5.7")
@@ -308,7 +464,7 @@ mod tests {
         let httpfs = root.join("duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension");
         std::fs::remove_file(&httpfs).unwrap();
         assert!(
-            Resources::discover(root.clone(), "v1.5.6", "osx_arm64")
+            Resources::discover(root.clone(), "v1.5.6", "osx_arm64", false)
                 .unwrap_err()
                 .to_string()
                 .contains("httpfs.duckdb_extension")
@@ -316,7 +472,7 @@ mod tests {
         std::fs::write(&httpfs, []).unwrap();
         std::fs::remove_file(root.join("proj/proj.db")).unwrap();
         assert!(
-            Resources::discover(root, "v1.5.6", "osx_arm64")
+            Resources::discover(root, "v1.5.6", "osx_arm64", false)
                 .unwrap_err()
                 .to_string()
                 .contains("proj.db")
@@ -332,10 +488,99 @@ mod tests {
         fixture(&root);
         std::fs::remove_file(root.join("proj/proj.db")).unwrap();
         std::os::unix::fs::symlink(outside.path(), root.join("proj/proj.db")).unwrap();
-        let error = Resources::discover(root, "v1.5.6", "osx_arm64")
+        let error = Resources::discover(root, "v1.5.6", "osx_arm64", false)
             .unwrap_err()
             .to_string();
         assert!(error.contains("inside the app bundle"), "{error}");
+    }
+
+    /// The bundle of a build with linked extensions (iOS): GDAL and PROJ data
+    /// only, no `duckdb/` directory.
+    fn linked_fixture(root: &Path) {
+        for file in ["gdal/gdalvrt.xsd", "proj/proj.db"] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, []).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_bundle_for_linked_extensions_needs_gdal_and_proj_data_but_no_extension_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        linked_fixture(&root);
+        let resources = Resources::discover(root.clone(), "v1.5.6", "osx_arm64", true).unwrap();
+        assert!(matches!(resources.extensions, Extensions::Linked));
+        assert_eq!(resources.gdal, root.join("gdal"));
+        assert_eq!(resources.proj, root.join("proj"));
+        // The same directory is not a bundle for a build that loads files.
+        let error = Resources::discover(root.clone(), "v1.5.6", "osx_arm64", false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("duckdb"), "{error}");
+        // No extension directory is configured, and nothing can be installed
+        // or loaded automatically.
+        let conn = Connection::open_in_memory_with_flags(resources.config().unwrap()).unwrap();
+        let config: (bool, bool, bool) = conn
+            .query_row(
+                "SELECT current_setting('autoinstall_known_extensions'), \
+                 current_setting('autoload_known_extensions'), \
+                 current_setting('allow_unsigned_extensions')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(config, (false, false, false));
+        // The data files are still required.
+        for file in ["gdal/gdalvrt.xsd", "proj/proj.db"] {
+            std::fs::remove_file(root.join(file)).unwrap();
+            let error = Resources::discover(root.clone(), "v1.5.6", "osx_arm64", true)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(file), "{error}");
+            std::fs::write(root.join(file), []).unwrap();
+        }
+    }
+
+    #[test]
+    fn linked_extensions_are_checked_and_never_installed_or_loaded() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        linked_fixture(&root);
+        let resources = Resources::discover(root, "v1.5.6", "osx_arm64", true).unwrap();
+        let extensions = tempfile::tempdir().unwrap();
+        let conn = Connection::open_in_memory_with_flags(
+            resources
+                .config()
+                .unwrap()
+                .with("extension_directory", extensions.path().to_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        // DuckDB loads what is compiled into it when the database is created:
+        // this library links parquet and json, which is what an iOS library
+        // must do for spatial too.
+        require_linked_extension(&conn, "parquet").unwrap();
+        require_linked_extension(&conn, "json").unwrap();
+        // A development DuckDB does not link spatial or httpfs. The linked
+        // mode says so; it does not install or load a copy from a cache.
+        if !extensions_linked() {
+            for (name, error) in [
+                ("spatial", resources.load_spatial(&conn).unwrap_err()),
+                ("httpfs", resources.load_httpfs(&conn).unwrap_err()),
+            ] {
+                let error = error.to_string();
+                assert!(
+                    error.contains(name) && error.contains("linked into the engine"),
+                    "{error}"
+                );
+            }
+            assert!(
+                conn.query_row("SELECT ST_Point(1, 2)", [], |_| Ok(()))
+                    .is_err()
+            );
+        }
+        assert_eq!(std::fs::read_dir(extensions.path()).unwrap().count(), 0);
     }
 
     #[test]
@@ -580,8 +825,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         fixture(&root);
-        let resources = Resources::discover(root, "v1.5.6", "osx_arm64").unwrap();
-        std::fs::remove_file(&resources.spatial).unwrap();
+        let resources = Resources::discover(root, "v1.5.6", "osx_arm64", false).unwrap();
+        std::fs::remove_file(resources.extension_files().0).unwrap();
         let conn = Connection::open_in_memory_with_flags(offline_config().unwrap()).unwrap();
         let error = resources.load_spatial(&conn).unwrap_err().to_string();
         assert!(

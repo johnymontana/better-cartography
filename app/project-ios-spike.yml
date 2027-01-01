@@ -1,0 +1,95 @@
+# XcodeGen spec of the iOS engine spike: the smallest iOS app that shows the
+# engine rendering (iOS/EngineSpike). A standalone spec, like project-smoke.yml
+# is for the Mac smoke tests, but not an overlay of project.yml: every target
+# and setting there is macOS. The Mac app, its tests and CI do not read this file.
+#
+#   scripts/build-engine-ios.sh                      # the engine's iOS slice and bindings
+#   app/iOS/EngineSpike/scripts/stage-inputs.sh      # samples, GDAL/PROJ data, native link settings
+#   cd app && xcodegen generate --spec project-ios-spike.yml
+#   xcodebuild -project EngineSpikeIOS.xcodeproj -scheme EngineSpike -sdk iphonesimulator \
+#     -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios-spike build
+#
+# The generated EngineSpikeIOS.xcodeproj is gitignored (app/*.xcodeproj/).
+#
+# Xcode resolves the CartoEngine package for the whole project, so nothing here
+# builds until the package holds CartoEngineFFI.xcframework with an iOS slice.
+# iOS/EngineSpike/project-host-only.yml builds the same host code without the
+# engine (a stand-in, not a render proof) for work on the shell alone.
+name: EngineSpikeIOS
+options:
+  bundleIdPrefix: com.bettercartography
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  xcodeVersion: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # The only simulator runtime installed is iOS 26.5, so 26.0 is the minimum that can be
+    # run here. Keep equal to the engine package's `.iOS("…")` and the engine's own target
+    # (scripts/check-deployment-target.sh reads this line).
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    DEAD_CODE_STRIPPING: YES
+    # The engine's simulator slice is arm64 only.
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    # No Apple Developer team is configured: the simulator needs none (ad-hoc signature).
+    # A device build can only be compiled and linked: add CODE_SIGNING_ALLOWED=NO.
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    GENERATE_INFOPLIST_FILE: NO
+    INFOPLIST_FILE: iOS/EngineSpike/Info.plist
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+packages:
+  CartoEngine:
+    path: Packages/CartoEngine
+targets:
+  # The spike: the Rust engine through the CartoEngine package.
+  EngineSpike:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS/EngineSpike/Sources
+      # Staged build inputs (gitignored). Folder references keep the package
+      # directories and the runtime's gdal/ and proj/ directories as they are.
+      - path: iOS/EngineSpike/BuildInputs/Samples
+        type: folder
+        buildPhase: resources
+      - path: iOS/EngineSpike/BuildInputs/EngineRuntime
+        type: folder
+        buildPhase: resources
+    # OTHER_LDFLAGS for the native libraries comes from here; see the file.
+    configFiles:
+      Debug: iOS/EngineSpike/Config/EngineSpike.xcconfig
+      Release: iOS/EngineSpike/Config/EngineSpike.xcconfig
+    dependencies:
+      - package: CartoEngine
+        product: CartoEngine
+    preBuildScripts:
+      - name: Check staged build inputs
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          inputs="${SRCROOT}/iOS/EngineSpike/BuildInputs"
+          if ! ls "$inputs"/Samples/*.bcarto/manifest.json >/dev/null 2>&1; then
+            echo "error: no sample package under $inputs/Samples. Run app/iOS/EngineSpike/scripts/stage-inputs.sh, then xcodegen again." >&2
+            exit 1
+          fi
+          if [ ! -f "$inputs/EngineRuntime/proj/proj.db" ] || [ ! -f "$inputs/EngineRuntime/gdal/gdalvrt.xsd" ]; then
+            echo "warning: $inputs/EngineRuntime has no gdal/gdalvrt.xsd or proj/proj.db: the app will report that the engine's runtime could not be initialised. Build the iOS native prefix and run stage-inputs.sh again." >&2
+          fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.spike.ios-engine
+        PRODUCT_NAME: EngineSpike
+        PRODUCT_MODULE_NAME: EngineSpike
+schemes:
+  EngineSpike:
+    build:
+      targets:
+        EngineSpike: all
+    run:
+      config: Debug

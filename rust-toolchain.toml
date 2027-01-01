@@ -1,4 +1,6 @@
 [toolchain]
 channel = "1.97.1"
 components = ["rustfmt", "clippy"]
-targets = ["aarch64-apple-darwin"]
+# The two iOS targets are for scripts/build-engine-ios.sh (device and Apple
+# silicon simulator); the Mac build uses only the first.
+targets = ["aarch64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim"]
