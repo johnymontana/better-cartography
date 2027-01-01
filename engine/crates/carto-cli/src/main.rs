@@ -50,6 +50,7 @@ mod capability;
 mod catalog;
 mod catalog_3dep;
 mod catalog_compare;
+mod catalog_natural_earth;
 mod catalog_propose;
 mod catalog_recipe;
 mod changeset;
@@ -125,6 +126,11 @@ enum Command {
         /// Map CRS, e.g. EPSG:3857 (default), EPSG:8857 (Equal Earth) or a PROJ string.
         #[arg(long)]
         crs: Option<String>,
+    },
+    /// Inspect a package without opening it.
+    Package {
+        #[command(subcommand)]
+        action: PackageAction,
     },
     /// Add a layer to a package: a vector file is imported into it, a GDAL
     /// raster (a GeoTIFF, or an http(s):// URL of a cloud-optimized one) is
@@ -668,6 +674,16 @@ struct CrsShow {
     package: Option<PathBuf>,
     /// New CRS, e.g. EPSG:8857 (Equal Earth), ESRI:54030 (Robinson) or a PROJ string.
     crs: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum PackageAction {
+    /// Check the minimum reader, consistency stamp and required files.
+    Check {
+        package: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1629,6 +1645,16 @@ fn main() -> Result<()> {
     let events = cli.events;
     match cli.command {
         Command::Terrain { action } => terrain::run(action, events)?,
+        Command::Package {
+            action: PackageAction::Check { package, json },
+        } => {
+            let report = carto_session::Session::package_compatibility(&package)?;
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        }
         Command::New { package, name, crs } => {
             let mut s = new_cli_session(name);
             if let Some(crs) = crs {
@@ -2617,7 +2643,9 @@ pub(crate) fn open_cli_session_in(
     package: &std::path::Path,
     journal: Option<std::path::PathBuf>,
 ) -> Result<Session> {
-    let mut s = Session::open_package(package).context("opening package")?;
+    let mut s = carto_session::PreparedPackageRead::open_cli(package)
+        .and_then(carto_session::PreparedPackageRead::into_session)
+        .context("opening package")?;
     s.set_change_origin(carto_session::ChangeOrigin::Cli);
     s.set_job_journal_directory(journal);
     Ok(s)
@@ -2724,6 +2752,7 @@ mod document_card_tests {
             json.as_object_mut().unwrap().remove(key);
         }
         std::fs::write(&file, json.to_string()).unwrap();
+        carto_testkit::unstamp_fixture(&package);
         let s = open_cli_session(&package).unwrap();
         let lines = document_lines(&s);
         assert_eq!(

@@ -27,13 +27,13 @@ struct AgentMapBriefView: View {
             }
             Text(brief.request.original).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(model.workflow == nil ? "Planning only · No map edits" : "Original brief · Close the workflow to revise")
+            Text(model.displayedWorkflow == nil ? "Planning only · No map edits" : "Original brief · Close the workflow to revise")
                 .font(.caption).foregroundStyle(.secondary)
             if stale {
                 Label("Map changed since revision \(brief.context.revision). Check it again to include manual edits.",
                       systemImage: "exclamationmark.triangle").font(.callout)
             }
-            if model.workflow == nil {
+            if model.displayedWorkflow == nil {
                 HStack {
                     Button("Check Map Again") { if current { model.refreshBrief(brief.origin) } }
                         .help("Update the plan from this document without repeating a request or starting a job.")
@@ -45,7 +45,10 @@ struct AgentMapBriefView: View {
                     .help("Browse the local index without submitting the brief or starting a download. Return to the map and press ⌘K to review the plan.")
                 }
             }
-            if brief.request.concernsPopulation {
+            if brief.request.asksAboutForm {
+                MapFormReview(model: model, brief: brief, document: document)
+                    .id(brief.evidence.mapForm?.sourceID)
+            } else if brief.request.concernsPopulation {
                 if let question = brief.question { Text(question).bold() }
                 else { Text("Population measure").font(.subheadline.bold()) }
                 HStack {
@@ -60,20 +63,28 @@ struct AgentMapBriefView: View {
                     }
                 }
             }
-            if let plan = brief.plan {
+            if !brief.request.asksAboutForm, let plan = brief.plan {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
-                }).disabled(stale || model.workflow != nil)
-                if model.workflow == nil, MapWorkflowReview(plan: plan) != nil {
+                }).disabled(stale || model.displayedWorkflow != nil)
+                if model.displayedWorkflow == nil, plan.stop == .missing(.elevation),
+                   plan.steps.last?.id == .catalogProposal, plan.steps.last?.mode != .manual {
+                    Button("Get elevation for this map") {
+                        if current { model.requestBriefData(brief) }
+                    }.disabled(stale || !model.canResume)
+                }
+                if model.displayedWorkflow == nil, MapWorkflowReview(plan: plan) != nil {
                     Button("Prepare design for review") {
                         if current { model.startBriefDesign(plan, document: document) }
                     }.disabled(stale || !model.canResume)
                 }
                 Divider()
             }
-            summary
-            Divider()
-            pins
+            if !brief.request.asksAboutForm {
+                summary
+                Divider()
+                pins
+            }
             if brief.request.planTarget == nil && brief.question == nil {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Which file should we plan first?").font(.subheadline.bold())
@@ -100,7 +111,7 @@ struct AgentMapBriefView: View {
             }
         }
         .controlSize(.small)
-        .disabled(model.busy || model.loadingHistory || model.workflow != nil)
+        .disabled(model.busy || model.loadingHistory || model.displayedWorkflow != nil)
         .sheet(isPresented: $editing) {
             BriefEditor(request: brief.request) { updated in
                 if current { model.updateBrief(updated) }
@@ -251,6 +262,8 @@ private struct BriefEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let containsKey = [request.purpose, request.audience, request.area, request.medium, request.constraints]
+            .contains { CatalogFirmsReport.containsKeyPath($0) }
         VStack(alignment: .leading, spacing: 16) {
             Text("Edit map brief").font(.headline)
             Form {
@@ -260,10 +273,14 @@ private struct BriefEditor: View {
                 TextField("Medium", text: $request.medium)
                 TextField("Keep unchanged", text: $request.constraints, axis: .vertical).lineLimit(1...4)
             }
+            if containsKey {
+                Text(CatalogFirmsReport.keyHint).font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Update brief") { save(request); dismiss() }.keyboardShortcut(.defaultAction)
+                    .disabled(containsKey)
             }
         }.padding(20).frame(width: 410)
     }

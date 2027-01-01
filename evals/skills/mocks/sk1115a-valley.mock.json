@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "catalog-plans"}}],
+    [
+      {"tool": "catalog_proposal_get", "arguments": {"text": "Get trails and elevation for this valley", "area": "map_extent", "dataset_ids": ["overture.transportation", "copernicus.glo-30"]}}
+    ]
+  ]
+}

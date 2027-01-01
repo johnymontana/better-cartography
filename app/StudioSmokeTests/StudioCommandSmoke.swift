@@ -54,7 +54,12 @@ extension StudioSmokeTests {
             for label in doc.engine.placedLabels() where label.quad.count == 4 {
                 let center = CGPoint(x: label.quad.reduce(0.0) { $0 + Double($1.x) } / 4,
                                      y: label.quad.reduce(0.0) { $0 + Double($1.y) } / 4)
-                guard let menu = canvas.labelContextMenu?(center), menu.items.first?.isEnabled == true else { continue }
+                // The first row names the scope and is intentionally disabled.
+                guard let menu = canvas.labelContextMenu?(center),
+                      let edit = menu.item(withTitle: "Edit Text…"), edit.isEnabled else { continue }
+                XCTAssertNotNil(edit.action)
+                XCTAssertTrue(menu.item(withTitle: "Position and Rotation…")?.isEnabled == true)
+                XCTAssertTrue(menu.item(withTitle: "Reset Labels on This Feature")?.isEnabled == true)
                 placement = (center, label)
                 break
             }
