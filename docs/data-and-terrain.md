@@ -26,6 +26,42 @@ close a map in the app before you change the same package with the CLI.
   the source (GeoJSON features with integer `id`s). A format's own id column, such as a
   GeoPackage's `fid`, is kept.
 
+### Trails and public lands
+
+In **Catalog → Trails and Public Lands…**, compare the listed item dates,
+layer IDs, fields and caveats offline. Choose a publisher and check the
+destinations before using **Inspect Layer**. A temporary outage keeps the
+reference available for **Retry Inspection**. A display-only result links
+to the publisher’s map. It cannot supply editable features.
+
+For a verified service choose **Review Layers**, select the area, record
+the licence and choose **Add to Map**. Repeat for each source you want.
+A portal item date describes the listing. Check the dates in the features
+and the manager’s current rules before drawing conclusions.
+
+- USFS trail geometry identifies a route. Read `hiker_pedestrian_restricted`
+  separately from `terra_motorized` and the motor vehicle use map symbol.
+- BLM `ADMIN_AGENCY_CODE` and `HOLD_AGENCY_CODE` describe the agency and
+  holder. They do not establish ownership, public entry or a right of way.
+- PAD-US retains each designation, its `Source_PAID`, `Pub_Access`, source
+  and date. Missing or conflicting evidence leaves access unknown.
+  Layer Source estimates coverage from the union of the retained polygons
+  when there are at most 256 records and 50,000 vertices and the longitude
+  span is under 180°. This counts overlaps once. With intersection filtering,
+  the retained polygons may extend outside the requested area.
+
+Printing requires permission for the same edition and a visible page
+attribution block. Credits include the publisher, item ID, date, layer
+number and caveat. After reopening, inspect the same item again and record
+the same terms, permitted uses and credit. A later review date is fine if
+the host, edition and evidence still match. Export uses the local snapshot.
+Keep layers without permission out of the export. A local snapshot remains
+viewable.
+
+The CLI command `carto catalog outdoors` reads the offline comparison.
+Appending `--inspect usfs`, `--inspect blm` or `--inspect pad_us` contacts
+ArcGIS Online and that publisher’s service. It sends no map bounds.
+
 ### Public ArcGIS features
 
 In **Catalog → Search Public Catalogs…**, choose **ArcGIS Online**, enter

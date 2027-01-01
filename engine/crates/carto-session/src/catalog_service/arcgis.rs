@@ -84,7 +84,7 @@ fn endpoint(url: &str, chosen: Option<u32>) -> Result<(String, String, u32), Ses
     Ok((base, server, n))
 }
 
-fn read(
+pub(crate) fn read(
     url: &str,
     limit: usize,
     limits: &AcquisitionLimits,
@@ -116,10 +116,11 @@ pub fn inspect(
 
 /// A portal listing and its layer can advertise different restrictions.
 /// Check both before following the item or issuing any feature query.
-fn restricted(data: &Value) -> bool {
-    if ["premium", "requiresSubscription", "requiresCredits", "paid"]
-        .iter()
-        .any(|key| data.get(*key).is_some_and(|v| v != false))
+pub(crate) fn restricted(data: &Value) -> bool {
+    if data.get("access").is_some_and(|v| v != "public")
+        || ["premium", "requiresSubscription", "requiresCredits", "paid"]
+            .iter()
+            .any(|key| data.get(*key).is_some_and(|v| v != false))
     {
         return true;
     }
@@ -168,7 +169,18 @@ fn inspect_with(
     {
         return Err(refused(CHANGED));
     }
-    if data["access"] != "public" || restricted(&data) {
+    inspect_item(request, &data, fetch)
+}
+
+/// The caller has checked the item ID, edition and publisher. Curated
+/// sources can bind the owner by digest and display a public credit instead
+/// of recording a personal account name.
+pub(crate) fn inspect_item(
+    request: &ItemRequest,
+    data: &Value,
+    fetch: &mut Fetch<'_>,
+) -> Result<ServiceDescription, SessionError> {
+    if data["access"] != "public" || restricted(data) {
         return Err(refused(PRICE));
     }
     let (base, server, n) = endpoint(
@@ -335,6 +347,9 @@ fn describe(
 ) -> Result<ServiceDescription, SessionError> {
     let raw = fetch(&metadata(&base), CAPABILITIES_LIMIT)?;
     let data = response(&raw)?;
+    if restricted(&data) {
+        return Err(refused(PRICE));
+    }
     let has = |key: &str, expected: &str| {
         data[key]
             .as_str()
@@ -363,9 +378,6 @@ fn describe(
         || data["uniqueIdField"]["isSystemMaintained"] == false
     {
         return Err(refused(FEATURES));
-    }
-    if restricted(&data) {
-        return Err(refused(PRICE));
     }
     let geometry = match data["geometryType"].as_str() {
         Some("esriGeometryPoint") => Geometry::Points,
@@ -648,6 +660,7 @@ mod tests {
         // Either document can declare a charge or subscription. Refuse at
         // that document, even if the other one claims public access.
         for (key, value) in [
+            ("access", json!("private")),
             ("requiresSubscription", json!(true)),
             ("requiresCredits", json!(true)),
             ("typeKeywords", json!(["Requires Credits"])),

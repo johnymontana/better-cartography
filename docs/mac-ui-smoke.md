@@ -106,6 +106,12 @@ Run this separately from other Xcode builds in the same worktree.
   through the mounted Catalog and capture its completed job in `catalog-osm-add.png`.
   Check the resulting editable vector layer, both rows, the incomplete relation,
   the reviewed digest and the OpenStreetMap credit.
+- Compare all three unchecked outdoor listings in `catalog-outdoors.png`.
+  The app verifies the synthetic USFS MapServer layer on loopback. A test-only
+  comparison row shows this local service in `catalog-outdoors-review.png`.
+  Exercise **Review Layers**, refuse Add before licence review, then add the
+  editable trail and verify the winter closure and motor-use field. Rust tests
+  separately cover the portal identity checks and the three publishers.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

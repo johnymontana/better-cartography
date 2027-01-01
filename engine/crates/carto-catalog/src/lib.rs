@@ -42,6 +42,7 @@ pub mod natural_earth;
 mod ogc_imagery;
 pub mod opentopography;
 pub mod osm;
+pub mod outdoors;
 mod overture;
 pub mod places;
 mod plan;
@@ -218,6 +219,7 @@ struct CatalogSchemas {
     recipe_plan: RecipePlan,
     arcgis_item_request: ArcgisItemRequest,
     arcgis_access: ArcgisAccess,
+    outdoor_comparison: outdoors::OutdoorComparison,
     service_description: ServiceDescription,
     service_inspection: ServiceInspection,
     directory_query: directory::DirectoryQuery,

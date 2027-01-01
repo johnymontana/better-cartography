@@ -274,6 +274,9 @@ enum LayerSourceText {
         case .unknown(let reason): "unknown: \(reason)"
         case .other(let word): word
         }
+        if s.providerId == "arcgis", s.deliveredCount != nil, let detail = s.deliveredDetail {
+            return "\(count) · \(completeness) · \(detail)"
+        }
         return "\(count) · \(completeness)"
     }
 }

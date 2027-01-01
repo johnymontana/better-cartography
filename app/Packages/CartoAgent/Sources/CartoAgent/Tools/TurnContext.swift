@@ -88,7 +88,7 @@ public final class TurnContext: Sendable {
         var sceneGoal: (text: String, landsat: Bool?, unsupported: Bool)?
         var catalogTransfer = false
         var catalogACS = false
-        var catalogArcGIS = false
+        var catalogSingleInspection: String?
         var usfsTrails = false
         var catalogDirectory = false
         var catalogDownloadableLayer = false
@@ -134,7 +134,8 @@ public final class TurnContext: Sendable {
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
     var catalogDownloadableLayer: Bool { state.withLock { $0.catalogDownloadableLayer } }
-    var catalogArcGIS: Bool { state.withLock { $0.catalogArcGIS } }
+    var catalogSingleInspection: String? { state.withLock { $0.catalogSingleInspection } }
+    var catalogArcGIS: Bool { catalogSingleInspection == "catalog.arcgis.get" }
     var catalogDirectory: Bool { state.withLock { $0.catalogDirectory } }
     var catalogPlaces: Bool { state.withLock { $0.catalogPlaces } }
     var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
@@ -218,15 +219,19 @@ public final class TurnContext: Sendable {
                 let allowTerrainAlternatives = !editable && !osm && !openTopography && !swiss && !administrative && $0.aerialGoal == nil
                 $0.catalogTerrain = $0.catalogTerrain || (allowTerrainAlternatives && PhaseRouter.asksForTerrain(words))
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
-                if PhaseRouter.asksForArcGIS(words) {
-                    $0.catalogArcGIS = true
-                    if words.contains("usfs") && words.contains("trails") { $0.usfsTrails = true }
+                if $0.catalogSingleInspection == nil {
+                    if PhaseRouter.asksForArcGIS(words) {
+                        $0.catalogSingleInspection = "catalog.arcgis.get"
+                        $0.usfsTrails = words.contains("usfs") && words.contains("trails")
+                    } else if PhaseRouter.asksForOutdoors(words) {
+                        $0.catalogSingleInspection = "catalog.outdoors.get"
+                    }
                 }
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 // A generic public lookup would displace host.selection.get
                 // for district outlines and selected watershed polygons.
                 $0.catalogDirectory = $0.catalogDirectory || (!district &&
-                    ((words.contains("public") && !$0.waterNeedsArea) || words.contains("records") || words.contains("dcat")))
+                    ((words.contains("public") && !osm && !$0.waterNeedsArea) || words.contains("records") || words.contains("dcat")))
                 $0.catalogDownloadableLayer = $0.catalogDownloadableLayer || PhaseRouter.asksForDownloadableLayer(words)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
                 $0.catalogSurvey = $0.catalogSurvey || (allowTerrainAlternatives && PhaseRouter.asksForSurvey(words))
@@ -459,12 +464,14 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, arcgis: catalogArcGIS, aerial: catalogAerial).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, only: catalogSingleInspection, aerial: catalogAerial).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
             if catalogRefresh {
                 diagnostic = "Inspect the selected layer's saved source and current staged diff with catalog.refresh_review.get. Only the user can start Preview Refresh, resolve conflicts and apply changes."
+            } else if catalogSingleInspection == "catalog.outdoors.get" {
+                diagnostic = "Use catalog.outdoors.get for access evidence. Trail presence and land management do not prove access. Only the user can inspect a service or start Add."
             } else if catalogArcGIS {
                 diagnostic = "Inspect verified feature access with catalog.arcgis.get only. The user chooses Inspect Layer and starts Add."
             } else if catalogGebco {

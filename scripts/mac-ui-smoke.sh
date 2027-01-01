@@ -209,9 +209,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 39
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 40
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 39 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 40 passed Mac smoke tests, with no failures or skips")
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
@@ -242,6 +242,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
+             "catalog-outdoors", "catalog-outdoors-review",
              "catalog-arcgis",
              "catalog-boundaries", "catalog-gbopen", "catalog-gbopen-add",
              "catalog-replay", "catalog-assistant", "catalog-assistant-card", "catalog-add", "catalog-add-review",

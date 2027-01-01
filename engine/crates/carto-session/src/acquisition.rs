@@ -1935,7 +1935,9 @@ fn write_working_copy(
         requested_area: plan.area.clone(),
         delivered_area,
         requested_detail: plan.requested_detail.clone(),
-        delivered_detail: delivered.delivered_detail,
+        delivered_detail: delivered
+            .delivered_detail
+            .or_else(|| crate::outdoors::coverage(descriptor, &prepared, count)),
         delivered_count: count,
         completeness: delivered.completeness,
         resolved_assets: delivered.assets,
@@ -2072,7 +2074,7 @@ pub(crate) fn utc_today() -> String {
 
 /// The proleptic Gregorian date `days` after 1970-01-01 (H. Hinnant's
 /// `civil_from_days`).
-fn civil_date(days: i64) -> String {
+pub(crate) fn civil_date(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

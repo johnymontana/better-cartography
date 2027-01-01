@@ -11209,6 +11209,98 @@
       }
     },
     {
+      "id": "catalog.outdoors.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Compare USFS trails, BLM management and PAD-US designations offline. Give item IDs, layer IDs, dates and service status. Access remains unknown. Trail presence, motor use and management alone never imply hiking permission.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/OutdoorComparison"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1158",
+      "tests": [
+        "outdoor_comparison_is_offline_and_checks_are_host_only",
+        "outdoor_retrieval_preserves_access_and_overlap",
+        "outdoor_cli_and_refusal",
+        "outdoor_ffi_and_refusal"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_outdoors"
+        ],
+        "ffi": [
+          "Engine.catalog_outdoors"
+        ],
+        "cli": [
+          "catalog outdoors"
+        ],
+        "native": [
+          "CatalogOutdoorsSheet"
+        ]
+      }
+    },
+    {
+      "id": "catalog.outdoors.list",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Check one approved public portal item and its pinned layer. Only the host can go online. No map bounds or credentials.",
+      "arguments": [
+        {
+          "name": "source",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "One publisher chosen by the user. Use usfs, blm or pad_us."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/OutdoorComparison"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1158",
+      "tests": [
+        "outdoor_comparison_is_offline_and_checks_are_host_only",
+        "outdoor_retrieval_preserves_access_and_overlap",
+        "outdoor_cli_and_refusal",
+        "outdoor_ffi_and_refusal"
+      ],
+      "bindings": {
+        "session": [
+          "inspect",
+          "Session.catalog_record_outdoor"
+        ],
+        "ffi": [
+          "Engine.catalog_inspect_outdoor"
+        ],
+        "cli": [
+          "catalog outdoors"
+        ],
+        "native": [
+          "CatalogOutdoorsSheet"
+        ]
+      }
+    },
+    {
       "id": "catalog.place.query",
       "version": 1,
       "domain": "catalog",

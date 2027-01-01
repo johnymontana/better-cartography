@@ -64,6 +64,21 @@ def documents(base):
     arcgis = FIXTURES.parents[1] / "catalog-arcgis/replay.json"
     for path, response in json.loads(arcgis.read_text()).items():
         result["/trails/MapServer/0" + path] = response
+    # The exact dated trail fixture used by carto-session's outdoor tests.
+    # Serve only its four inspection requests and the one approved envelope.
+    trail = json.loads((FIXTURES.parents[1] / "catalog-outdoors/usfs.json").read_text())
+    layer = "/outdoors/MapServer/0"
+    fields = ",".join(field["name"] for field in trail["metadata"]["fields"])
+    ids = [f["id"] for f in trail["page"]["features"]]
+    area = "&geometry=10,50,10.1,50.08&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects"
+    count = layer + "/query?f=json&where=1%3D1&returnCountOnly=true"
+    output = f"&outFields={fields}&returnGeometry=true&outSR=4326&returnZ=false&returnM=false"
+    result[layer + "?f=json"] = trail["metadata"]
+    result[count] = result[count + area] = {"count": len(ids)}
+    result[layer + "/query?f=json&where=1%3D0&returnIdsOnly=true"] = {"objectIdFieldName": "objectid", "objectIds": []}
+    result[layer + "/query?f=geojson&where=1%3D0" + output] = {"type": "FeatureCollection", "features": []}
+    result[layer + "/query?f=json&where=1%3D1&returnIdsOnly=true" + area] = {"objectIdFieldName": "objectid", "objectIds": ids}
+    result[layer + "/query?f=geojson&objectIds=" + ",".join(map(str, ids)) + output] = trail["page"]
     return result
 
 

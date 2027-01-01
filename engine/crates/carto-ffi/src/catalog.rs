@@ -64,6 +64,28 @@ impl CatalogReplayIndex {
 
 #[uniffi::export]
 impl Engine {
+    pub fn catalog_outdoors(&self) -> Result<String, EngineError> {
+        let report = self.with(|s| Ok(s.catalog_outdoors()))?;
+        encoded(serde_json::to_string(&report))
+    }
+
+    pub fn catalog_inspect_outdoor(
+        &self,
+        source: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let review =
+            carto_session::outdoors::inspect(&source, &Default::default(), &control.cancelled)?;
+        let report = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.catalog_record_outdoor(review)?;
+            Ok(s.catalog_outdoors())
+        })?;
+        encoded(serde_json::to_string(&report))
+    }
+
     /// Explicit host inspection of a confirmed portal item and service.
     pub fn catalog_arcgis_inspect(
         &self,
@@ -1200,6 +1222,21 @@ mod tests {
                     .map_err(|e| e.to_string())
             },
         );
+    }
+
+    #[test]
+    fn outdoor_ffi_and_refusal() {
+        let engine = Engine::new();
+        let expected = carto_session::Session::new("FFI").catalog_outdoors();
+        assert_eq!(
+            engine.catalog_outdoors().unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
+        let bad = engine.catalog_inspect_outdoor(
+            "https://secret.invalid".into(),
+            ServiceDescribeControl::new(),
+        );
+        assert!(!bad.unwrap_err().to_string().contains("secret"));
     }
 
     #[test]

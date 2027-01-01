@@ -121,6 +121,9 @@
     "arcgis_access": {
       "$ref": "#/$defs/ArcgisAccess"
     },
+    "outdoor_comparison": {
+      "$ref": "#/$defs/OutdoorComparison"
+    },
     "service_description": {
       "$ref": "#/$defs/ServiceDescription"
     },
@@ -246,6 +249,7 @@
     "recipe_plan",
     "arcgis_item_request",
     "arcgis_access",
+    "outdoor_comparison",
     "service_description",
     "service_inspection",
     "directory_query",
@@ -7533,6 +7537,130 @@
       "required": [
         "status",
         "capabilities"
+      ]
+    },
+    "OutdoorComparison": {
+      "type": "object",
+      "properties": {
+        "listings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutdoorListing"
+          }
+        },
+        "access": {
+          "type": "string"
+        },
+        "overlap": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "listings",
+        "access",
+        "overlap"
+      ]
+    },
+    "OutdoorListing": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/OutdoorSource"
+        },
+        "title": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "item_date": {
+          "type": "string"
+        },
+        "service_host": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "disclaimer": {
+          "type": "string"
+        },
+        "checked_on": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/OutdoorStatus"
+        },
+        "message": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "title",
+        "publisher",
+        "item_id",
+        "item_date",
+        "service_host",
+        "server",
+        "layer_id",
+        "fields",
+        "evidence",
+        "disclaimer",
+        "status",
+        "message"
+      ]
+    },
+    "OutdoorSource": {
+      "type": "string",
+      "enum": [
+        "usfs",
+        "blm",
+        "pad_us"
+      ]
+    },
+    "OutdoorStatus": {
+      "type": "string",
+      "enum": [
+        "unchecked",
+        "unavailable",
+        "display_only",
+        "empty",
+        "query_verified"
       ]
     },
     "ServiceDescription": {

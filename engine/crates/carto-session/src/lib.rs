@@ -1779,6 +1779,10 @@ pub struct Session {
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
+    outdoor_checks: std::collections::BTreeMap<
+        carto_catalog::outdoors::OutdoorSource,
+        carto_catalog::outdoors::OutdoorListing,
+    >,
     /// User-selected PBF paths for this document. Never persisted.
     osm_selection: Option<acquisition::osm::LocalSelection>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
@@ -1873,6 +1877,7 @@ impl Session {
             database_query_test_configuration: None,
             osm_selection: None,
             acquisition_catalog: None,
+            outdoor_checks: Default::default(),
             acs_pending: None,
             credential_store: None,
             scene_searches: Default::default(),
@@ -11904,6 +11909,7 @@ mod water;
 pub use carto_catalog::water::{WaterReview, WaterSelection, product as is_water_product};
 mod catalog_library;
 mod catalog_places;
+pub mod outdoors;
 pub use carto_catalog::places::{PlaceExtract, PlaceQuery};
 pub use catalog_places::PlaceStore;
 // Route corridor, selected polygon and typed bounds (#778).

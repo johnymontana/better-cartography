@@ -648,6 +648,12 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: crate::catalog_recipe::RecipeAction,
     },
+    /// Compare USFS, BLM and PAD-US offline. --inspect SOURCE contacts
+    /// ArcGIS Online and that publisher's verified host (usfs, blm, pad_us).
+    Outdoors {
+        #[arg(long)]
+        inspect: Option<String>,
+    },
     /// Inspect ArcGIS, WFS, OGC API Features, WMS and WMTS services.
     Service {
         #[command(subcommand)]
@@ -2464,6 +2470,18 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
             }
             Ok(scene_lines(&search))
         }
+        CatalogAction::Outdoors { inspect } => {
+            let mut session = Session::new("Trails and public lands");
+            if let Some(source) = inspect {
+                let review = carto_session::outdoors::inspect(
+                    &source,
+                    &Default::default(),
+                    &std::sync::atomic::AtomicBool::new(false),
+                )?;
+                session.catalog_record_outdoor(review)?;
+            }
+            Ok(vec![serde_json::to_string(&session.catalog_outdoors())?])
+        }
         CatalogAction::Service {
             action: ServiceAction::Arcgis { item },
         } => {
@@ -3791,6 +3809,40 @@ mod tests {
                 .thematic_inspect(&id)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn outdoor_cli_and_refusal() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let expected = Session::new("CLI").catalog_outdoors();
+        assert_eq!(
+            lines(action(&["outdoors"]), |_| unreachable!()).unwrap(),
+            [serde_json::to_string(&expected).unwrap()]
+        );
+        assert_eq!(expected.listings.len(), 3);
+        assert!(expected.access.contains("Access unknown"));
+        assert!(expected.listings.iter().all(|listing| {
+            listing.status == carto_catalog::outdoors::OutdoorStatus::Unchecked
+                && listing.dataset_id.is_none()
+                && listing.checked_on.is_none()
+        }));
+        let trails = &expected.listings[0];
+        assert_eq!(trails.publisher, "USFS");
+        assert_eq!(trails.server, "MapServer");
+        assert_eq!(trails.layer_id, 0);
+        assert!(
+            trails
+                .fields
+                .iter()
+                .any(|f| f == "hiker_pedestrian_restricted")
+        );
+        assert!(trails.fields.iter().any(|f| f == "terra_motorized"));
+        let bad = lines(
+            action(&["outdoors", "--inspect", "https://secret.invalid"]),
+            |_| panic!(),
+        );
+        let error = format!("{:#}", bad.unwrap_err());
+        assert!(error.contains("Choose usfs, blm or pad_us") && !error.contains("secret"));
     }
 
     #[test]

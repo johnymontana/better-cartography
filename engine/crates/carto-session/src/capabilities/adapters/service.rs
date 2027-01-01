@@ -99,7 +99,13 @@ fn arcgis(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&report)?, report.status))
 }
 
+fn outdoors(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
+    let comparison = s.catalog_outdoors();
+    Ok(Reply::value(result_json(&comparison)?, comparison.access))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.outdoors.get", outdoors),
     ("catalog.arcgis.get", arcgis),
     ("catalog.service_url.describe", describe),
     ("catalog.directory.query", directory),
@@ -194,6 +200,24 @@ mod tests {
             Outcome::Unavailable { state, .. } => assert_eq!(state, "host-only"),
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn outdoor_comparison_is_offline_and_checks_are_host_only() {
+        let mut s = Session::new("Hiking");
+        let report = s.catalog_outdoors();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.outdoors.get",
+            json!({}),
+            result_json(&report).unwrap(),
+        );
+        let row = find("catalog.outdoors.list").unwrap();
+        assert!(row.prerequisites.contains(&Prerequisite::Network));
+        assert!(row.prerequisites.contains(&Prerequisite::UserConsent));
+        let outcome = s.invoke(InvokeRequest::new(row.id, json!({"source":"usfs"})));
+        assert!(matches!(outcome,Outcome::Unavailable { ref state,.. } if state=="host-only"));
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

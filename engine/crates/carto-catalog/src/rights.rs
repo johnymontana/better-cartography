@@ -190,9 +190,12 @@ impl SourceSnapshot {
         }
         if let Some(d) = catalog.describe(&self.dataset_id)
             && d.provider_id == self.provider_id
-            && d.release == self.release
             && d.licence.status == LicenceStatus::Known
-            && d.licence == self.licence
+            && if crate::outdoors::curated(d) {
+                crate::outdoors::review_matches(self, d)
+            } else {
+                d.release == self.release && d.licence == self.licence
+            }
         {
             return d.edition_rights();
         }

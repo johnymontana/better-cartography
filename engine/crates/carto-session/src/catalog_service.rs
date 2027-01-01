@@ -2084,6 +2084,7 @@ impl Session {
                 },
             ),
         };
+        crate::outdoors::retain_credit(&mut updated);
         updated.attribution_required = true;
         let replacement = updated.clone();
         self.replace_service_descriptors(|_, existing| {
@@ -2103,7 +2104,7 @@ impl Session {
 
     /// Rebuild the catalog with each service kind's descriptors as `edit`
     /// gives them from the current ones.
-    fn replace_service_descriptors(
+    pub(crate) fn replace_service_descriptors(
         &mut self,
         mut edit: impl FnMut(ServiceKind, &[DatasetDescriptor]) -> Vec<DatasetDescriptor>,
     ) -> Result<(), SessionError> {

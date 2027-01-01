@@ -9,6 +9,64 @@ import Testing
 /// any request (the engine refuses a query string before sending).
 @MainActor
 struct CatalogServiceTests {
+    @Test func outdoorComparisonRequiresVerifiedAccess() throws {
+        #expect(AgentComposerPresentation.directoryTerms("Find public hiking trails here") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find public hiking trails here") == nil)
+        #expect(AgentComposerPresentation.directoryTerms("Get public hiking trails here") == nil)
+        let engine = Engine()
+        let revision = engine.revision()
+        let rows = try CatalogJSON.decode(CatalogOutdoorComparison.self, from: engine.catalogOutdoors())
+        try #require(rows.listings.map(\.source) == ["usfs", "blm", "pad_us"])
+        #expect(rows.listings.allSatisfy { $0.reviewID == nil && $0.status == .unchecked })
+        #expect(rows.listings.first?.server == "MapServer")
+        let usfs = rows.listings[0]
+        #expect(usfs.fields.contains("hiker_pedestrian_restricted") && usfs.fields.contains("terra_motorized"))
+        #expect(usfs.disclaimer.contains("does not grant access"))
+        #expect(rows.listings[1].fields.contains("ADMIN_AGENCY_CODE"))
+        #expect(rows.listings[2].fields.contains("Pub_Access") && rows.listings[2].fields.contains("Access_Dt"))
+        #expect(rows.access.contains("unknown"))
+        #expect(rows.overlap.contains("union"))
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogInspectOutdoor(source: "https://secret.invalid", control: ServiceDescribeControl())
+        }
+        #expect(engine.revision() == revision)
+    }
+
+    @Test func outdoorHandoffRejectsStaleAndDisplayOnlyEvidence() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let model = CatalogSearchModel(document: document, client: client, launcher: RecordingLauncher())
+        typealias Row = CatalogOutdoorComparison.Listing
+        func listing(_ status: Row.Status, _ release: String?) -> Row {
+            Row(source: "usfs", title: "Trails", publisher: "USFS", itemId: "fixture",
+                itemDate: "2022-08-25", serviceHost: "example.invalid", server: "MapServer", layerId: 0,
+                fields: [], evidence: "", disclaimer: "", checkedOn: "2026-12-29", status: status,
+                message: "", datasetId: "arcgis.trails", releaseId: release)
+        }
+        for status in [Row.Status.displayOnly, .empty, .unavailable, .unchecked] {
+            #expect(listing(status, "old").reviewID == nil)
+        }
+        #expect(listing(.queryVerified, nil).reviewID == nil)
+        let current = listing(.queryVerified, "new")
+        model.showingOutdoors = true
+        model.outdoors.report = .init(listings: [current], access: "unknown", overlap: "")
+        model.reviewOutdoorLayers(listing(.queryVerified, "old"))
+        #expect(model.showingOutdoors && !model.hasServices && model.selectedDatasetId == nil)
+        let ticket = ServiceDescribeControl()
+        model.outdoors.control = ticket
+        model.reviewOutdoorLayers(current)
+        #expect(model.showingOutdoors && !model.hasServices)
+        model.showingOutdoors = false
+        #expect(ticket.isCancelled() && model.outdoors.report == nil)
+        // A replacement found by the subsequent local search must not be preselected.
+        model.servicesDescribed(kind: "stac", selected: CatalogStac.landsatID, expectedRelease: "obsolete")
+        await model.settle()
+        #expect(model.visibleHits.first?.datasetId == CatalogStac.landsatID)
+        #expect(model.searchError != nil && model.selectedDatasetId == nil && !model.canAdd)
+        #expect(model.plan == nil && document.engine.jobList().isEmpty)
+    }
+
     @Test func arcGISLayerChoiceInvalidatesStaleAccess() throws {
         #expect(AgentComposerPresentation.directoryTerms("Get public editable USFS trails") == nil)
         #expect(CatalogComposerRoute.query(from: "Find public editable USFS trails") == nil)

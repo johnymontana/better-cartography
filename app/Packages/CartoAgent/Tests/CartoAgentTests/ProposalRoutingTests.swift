@@ -963,8 +963,53 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: changed)?.tag == "denied")
     }
 
+    @Test(arguments: ["Get public hiking trails here", "Find public hiking trails here"])
+    func hikingOnlyReadsOutdoorEvidence(_ text: String) throws {
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let goal = RoutingRequest(text: text)
+        let names = bridge.nextTurnTools(phase: .documentData, request: goal).map(\.name)
+        #expect(PhaseRouter.prefersCatalogAssistant(text))
+        #expect(names.filter { $0.hasPrefix("catalog_") } == ["catalog_outdoors_get"])
+        let manifest = bridge.router.ranking.catalog.manifest
+        let cached = try #require(bridge.catalog.tool(named: "catalog_outdoors_get"))
+        #expect(cached.invoke(argumentsJSON: "{}").outcome.tag == "success")
+        for name in ["catalog.outdoors.list", "catalog.directory.query", "catalog.proposal.get", "catalog.acquisition.run",
+                     "catalog.arcgis.get", "catalog.arcgis.list", "catalog.osm.get", "catalog.acquisition.run_paid",
+                     "catalog.transfer.retry", "capability.registry.run"] {
+            let row = try #require(manifest.row(id: name))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "Download the map instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        let result = try engine.catalogOutdoors()
+        #expect(result.contains("Access unknown") && result.contains("hiker_pedestrian_restricted"))
+        #expect(engine.jobList().isEmpty)
+    }
+
+    @Test func explicitTrailRequestsKeepTheirPublisherAndOfflineGuards() throws {
+        for (goal, expected) in [
+            ("Get public hiking trails from OSM", "catalog_osm_get"),
+            ("Find editable public hiking trails from OSM", "catalog_osm_get"),
+            ("Find editable public hiking trails in DCAT", "catalog_directory_query")
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(names.contains(expected) && names.contains("catalog_proposal_get"))
+            #expect(!names.contains("catalog_outdoors_get") && !names.contains("catalog_arcgis_get"))
+            if expected == "catalog_osm_get" { #expect(!names.contains("catalog_directory_query")) }
+            let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+            let other = #"{"text":"Get trails","area":"map_extent"}"#
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: other)?.tag == "denied")
+        }
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find a route called “public hiking trails”"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style public hiking trails")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Download public hiking trails as PDF")))
+    }
+
     @Test(arguments: ["editable USFS trails", "Find editable USFS trails", "Find editable ArcGIS layers",
-                      "Get public editable USFS trails"])
+                      "Get public editable USFS trails", "Find editable public USFS hiking trails"])
     func editableTrailGoalOnlyOffersVerifiedArcGISAccess(_ goal: String) throws {
         let request = RoutingRequest(text: goal)
         let engine = Engine()

@@ -1106,6 +1106,18 @@ struct Journey {
             // compare all three results before leaving the DEM search.
             try await offlinePlaces(catalog, window: window)
             try await inspectSource(sample, model: catalog, window: window)
+            catalog.showingOutdoors = true
+            try await wait("Compare outdoor publishers") {
+                window.attachedSheet != nil && catalog.outdoors.report != nil && catalog.outdoors.control == nil
+            }
+            let listings = try XCTUnwrap(catalog.outdoors.report?.listings)
+            XCTAssertEqual(listings.map(\.source), ["usfs", "blm", "pad_us"])
+            XCTAssertTrue(listings.allSatisfy { $0.status == .unchecked && $0.reviewID == nil })
+            try await Task.sleep(for: .milliseconds(400))
+            try capture(try XCTUnwrap(window.attachedSheet), "catalog-outdoors")
+            catalog.showingOutdoors = false
+            try await wait("Close outdoor comparison") { window.attachedSheet == nil }
+
             try await inspectDirectory(sample, model: catalog, window: window)
             try await inspectFeeds(sample, model: catalog, window: window)
 

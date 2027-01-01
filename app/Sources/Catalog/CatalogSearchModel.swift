@@ -142,6 +142,10 @@ final class CatalogSearchModel {
     // Ephemeral host-only handoff. Never part of Catalog search, map state,
     // a model prompt or a request until the user chooses Inspect.
     var sourceCandidate = ""
+    var showingOutdoors = false {
+        didSet { if oldValue && !showingOutdoors { outdoors.cancel() } }
+    }
+    let outdoors = CatalogOutdoorReview()
     var showingDirectory = false
     var directory = CatalogDirectoryReview()
 
@@ -434,10 +438,10 @@ final class CatalogSearchModel {
     /// A service was described (#349): its datasets are in the engine's
     /// catalog now; browse them. A STAC catalog's collections are imagery
     /// (#835), listed under Open Data → Imagery beside the bundled ones.
-    func servicesDescribed(kind: String? = nil, selected: String? = nil) {
+    func servicesDescribed(kind: String? = nil, selected: String? = nil, expectedRelease: String? = nil) {
         if let selected {
             if kind != "stac" { hasServices = true }
-            reviewSavedSource(selected)
+            reviewSavedSource(selected, expectedRelease: expectedRelease)
             return
         }
         if kind == "stac" {
@@ -780,7 +784,7 @@ final class CatalogSearchModel {
 
     /// Match the reviewed ID on the engine side, independently of earlier
     /// facets and pagination. A newer search or selection wins.
-    func reviewSavedSource(_ id: String, water: CatalogWaterSelection? = nil) {
+    func reviewSavedSource(_ id: String, water: CatalogWaterSelection? = nil, expectedRelease: String? = nil) {
         resetInterpretation()
         collection = .suggested
         manualCollection = false
@@ -790,8 +794,13 @@ final class CatalogSearchModel {
         select(nil)
         let selection = selectSequence
         startSearch { [weak self] in
-            guard let self, self.selectSequence == selection, self.collection == .suggested,
-                  self.visibleHits.contains(where: { $0.datasetId == id }) else { return }
+            guard let self, self.selectSequence == selection, self.collection == .suggested else { return }
+            let hit = self.visibleHits.first { $0.datasetId == id }
+            if let expectedRelease, hit?.releaseId != expectedRelease {
+                self.searchError = "This layer changed or is no longer available. Inspect it again before choosing an edition."
+                return
+            }
+            guard hit != nil else { return }
             self.select(id, water: water)
         }
     }
