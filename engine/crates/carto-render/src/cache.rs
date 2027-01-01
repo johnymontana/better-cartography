@@ -251,6 +251,7 @@ impl Key {
             measurement_policy: _,
             export_presets: _,
             catalog_sources: _,
+            unknown_fields: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -292,6 +293,7 @@ fn same_project(a: &Project, b: &Project) -> bool {
         measurement_policy: _,
         export_presets: _,
         catalog_sources: _,
+        unknown_fields: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name
@@ -1443,7 +1445,7 @@ impl LayerCache {
         let by_layer: HashMap<LayerId, &FragmentKey> =
             layers.iter().map(|l| l.id).zip(&keys).collect();
         let fragments = &self.fragments;
-        let list = assemble(project, vp, true, None, &mut |layer| {
+        let list = assemble(project, vp, true, None, Vec::new(), &mut |layer| {
             let (fragment, _) = fragments.get(by_layer.get(&layer.id)?)?;
             Some(fragment.clone())
         });

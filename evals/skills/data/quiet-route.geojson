@@ -1,0 +1,6 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"name":"Evacuation route"},"geometry":{"type":"LineString","coordinates":[[-0.0025,-0.005],[-0.0025,-0.003],[-0.0015,-0.002],[-0.0015,-0.001],[0.0015,0.001],[0.0015,0.002],[0.0025,0.003],[0.0025,0.005]]}}
+  ]
+}

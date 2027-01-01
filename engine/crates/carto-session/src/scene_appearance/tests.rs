@@ -260,6 +260,70 @@ fn invalid_appearance_edits_leave_history_and_choices_unchanged() {
 }
 
 #[test]
+fn private_build_refuses_an_omitted_visible_water_mask() {
+    use crate::scene_profile::ProfileEdit;
+    use carto_core::scene_profile::*;
+
+    let (dir, mut s, terrain) = terrain_session();
+    let water = lakes(&mut s);
+    let id = scene(&mut s, &terrain, "Tetons");
+    s.set_scene_appearance(&id, "alpine", true, Some(&water), true, s.revision())
+        .unwrap();
+    let settings = ProfileSettings {
+        version: 1,
+        target: PublishTarget::Model,
+        units: PublishUnits::Metres,
+        size: None,
+        view_id: None,
+        clip: s.scene_profiles(&id).unwrap().clip,
+        height_factor: 1.,
+        pivot_m: 0.,
+        quality: PublishQuality::Draft,
+        byte_limit: 2 << 20,
+        triangle_limit: 131_072,
+        layers: vec![
+            TransferRule {
+                layer_id: terrain.parse().unwrap(),
+                required: true,
+                mode: TransferMode::Preserve,
+            },
+            TransferRule {
+                layer_id: water.parse().unwrap(),
+                required: false,
+                mode: TransferMode::Omit,
+            },
+        ],
+    };
+    let profile = s
+        .edit_scene_profile(
+            &id,
+            ProfileEdit::Create {
+                name: "Dry".into(),
+                settings,
+            },
+            s.revision(),
+        )
+        .unwrap()
+        .unwrap();
+    let capture = |s: &Session| s.capture_scene_build(&id, &profile, s.revision(), read_control());
+    let error = s
+        .validate_scene_build(&id, &profile, s.revision())
+        .unwrap_err();
+    assert!(error.to_string().contains("visible water mask"));
+    assert!(matches!(capture(&s), Err(e) if e.to_string().contains("visible water mask")));
+
+    s.set_scene_appearance(&id, "alpine", true, Some(&water), false, s.revision())
+        .unwrap();
+    s.validate_scene_build(&id, &profile, s.revision()).unwrap();
+    let ready = capture(&s)
+        .unwrap()
+        .prepare(&dir.path().join("dry"))
+        .unwrap();
+    let receipt = s.finish_scene_build(ready).unwrap().publish().unwrap();
+    assert!(receipt.water_fingerprint.is_none());
+}
+
+#[test]
 fn a_page_camera_invalidates_only_that_profile_and_a_shoreline_invalidates_both() {
     use crate::scene_profile::ProfileEdit;
     use carto_core::{

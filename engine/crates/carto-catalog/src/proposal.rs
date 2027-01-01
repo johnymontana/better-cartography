@@ -67,6 +67,7 @@ pub const PROPOSAL_STOP_WORDS: &[&str] = &[
     "dataset",
     "datasets",
     "download",
+    "editable",
     "every",
     "extent",
     "fetch",
@@ -155,6 +156,9 @@ pub struct ProposalRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogProposal {
+    /// Intended print scale, independent layer edition and alternatives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub natural_earth: Option<crate::natural_earth::NaturalEarthComparison>,
     /// Lowercase hex SHA-256 of `{area, candidates (their plan ids), text,
     /// words}` ([`proposal_id`]).
     pub proposal_id: String,
@@ -188,11 +192,17 @@ pub struct CatalogProposal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProposalCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<crate::boundary::BoundaryEdition>,
     pub dataset_id: String,
     pub title: String,
     pub provider_name: String,
     pub geometry: Geometry,
-    /// The descriptor's summary, verbatim.
+    /// Trusted interpretation from the descriptor kind, never provider text.
+    /// A plan alone cannot establish snapshot completeness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_use: Option<String>,
+    /// A source description, the requested subset and limits, or offline eligibility and join advice.
     pub summary: String,
     /// Native resolution or source scale, as the descriptor states it.
     pub detail: Option<String>,
@@ -224,6 +234,20 @@ pub struct ProposalCandidate {
 }
 
 impl ProposalCandidate {
+    /// Limit the separate review line to local, engine-authored guidance.
+    /// A connected service's abstract may contain arbitrary provider text.
+    pub fn review_text(&self) -> Option<&str> {
+        let text = match self.dataset_id.as_str() {
+            crate::swiss::ID => self.detail.as_deref()?,
+            id if crate::naip::IDS.contains(&id) => self.detail.as_deref()?,
+            crate::opentopography::DATASET => &self.summary,
+            id if id.starts_with("census.") => &self.summary,
+            _ => return None,
+        };
+        (!text.is_empty() && text.len() <= 2048 && !text.chars().any(char::is_control))
+            .then_some(text)
+    }
+
     /// `d` with its plan, made from `request`.
     pub fn new(
         d: &DatasetDescriptor,
@@ -232,10 +256,20 @@ impl ProposalCandidate {
         plan: &AcquisitionPlan,
     ) -> ProposalCandidate {
         ProposalCandidate {
+            boundary: d.boundary.clone(),
             dataset_id: d.id.clone(),
             title: d.title.clone(),
             provider_name: d.provider_name.clone(),
             geometry: d.geometry,
+            service_use: match d.service.as_ref().map(|e| e.kind) {
+                Some(crate::ServiceKind::Wfs | crate::ServiceKind::OgcFeatures) => Some(
+                    "Editable features · completeness unknown until Add checks every page".into(),
+                ),
+                Some(crate::ServiceKind::Wms | crate::ServiceKind::Wmts) => {
+                    Some("Display reference only · no editable features".into())
+                }
+                _ => None,
+            },
             summary: d.summary.clone(),
             detail: d.detail.clone(),
             matched,
@@ -254,6 +288,11 @@ impl ProposalCandidate {
             release_review: None,
         }
     }
+}
+
+/// “Editable” is a delivery constraint, even after the content word cap.
+pub fn wants_editable_features(text: &str) -> bool {
+    search_words(text).iter().any(|word| word == "editable")
 }
 
 /// Every content word of `text`: lowercase, split as the catalog search
@@ -407,6 +446,84 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(unsearched_words("Get trails and huts for this valley").is_empty());
+    }
+
+    #[test]
+    fn editable_trails_prioritize_the_reviewable_pbf() {
+        let catalog = Catalog::bundled();
+        let query = "editable trails here";
+        let words = proposal_words(query);
+        assert_eq!(words, ["trails"]);
+        for (area, expected) in [
+            (
+                crate::tests::area(9.50, 47.1, 9.55, 47.15),
+                "osm.liechtenstein-trails",
+            ),
+            (
+                crate::tests::area(-111.0, 43.5, -110.6, 43.9),
+                "overture.transportation",
+            ),
+            (
+                crate::tests::area(9.3, 47.1, 9.55, 47.15),
+                "overture.transportation",
+            ),
+        ] {
+            let hits = catalog.proposal_hits_for(
+                &words,
+                &Default::default(),
+                &area,
+                &[],
+                wants_editable_features(query),
+            );
+            let chosen = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES);
+            assert_eq!(chosen.len(), 1);
+            assert_eq!(chosen[0].dataset_id, expected, "{:?}", area.bounds);
+        }
+    }
+
+    #[test]
+    fn editable_proposals_keep_explicit_osm_terms_and_named_local_ids() {
+        let catalog = Catalog::bundled();
+        let area = crate::tests::area(-111.0, 43.5, -110.6, 43.9);
+        let regional = "osm.liechtenstein-trails";
+        for text in ["editable OSM trails", "PBF trails", "OpenStreetMap trails"] {
+            let words = proposal_words(text);
+            assert_eq!(search(&words)[0].dataset_id, regional);
+            let hits = catalog.proposal_hits_for(
+                &words,
+                &Default::default(),
+                &area,
+                &[],
+                wants_editable_features(text),
+            );
+            assert_eq!(hits[0].dataset_id, regional);
+        }
+
+        // A host-supplied local ID must keep its matching evidence even if
+        // a regional PBF already matched the same word.
+        let mut local = catalog.describe(regional).unwrap().clone();
+        local.provider_id = crate::osm::LOCAL.into();
+        local.product = "trails".into();
+        local.id = "osm-local.trails".into();
+        let catalog = Catalog::from_bundle(crate::DescriptorBundle {
+            include_census: false,
+            include_hydrosheds: false,
+            schema_version: crate::BUNDLE_SCHEMA_VERSION,
+            cached_on: catalog.cached_on().into(),
+            descriptors: vec![catalog.describe(regional).unwrap().clone(), local],
+        })
+        .unwrap();
+        let hits = catalog.proposal_hits_for(
+            &proposal_words("editable trails"),
+            &Default::default(),
+            &crate::tests::area(9.50, 47.1, 9.55, 47.15),
+            &["osm-local.trails".into()],
+            true,
+        );
+        assert!(
+            hits.iter().any(|h| h.dataset_id == "osm-local.trails"
+                && h.matched.iter().any(|m| m.term == "trails"))
+        );
     }
 
     #[test]

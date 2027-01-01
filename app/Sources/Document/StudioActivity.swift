@@ -17,7 +17,7 @@ extension CatalogArea {
 
 enum StudioJobReview {
     case dataset(CatalogSearchModel.Review)
-    case recipe(CatalogAreaKind, Bool)
+    case recipe(CatalogRecipePlanRequest)
     case source(String)
 }
 
@@ -30,7 +30,7 @@ struct StudioJob: Identifiable, Equatable {
     let title: String
     let state: JobState
     let operation: String?
-    let network: Bool
+    let source: NetworkJobPresentation.Source?
     let detail: String
     let fraction: Double?
     let canStop: Bool
@@ -39,9 +39,13 @@ struct StudioJob: Identifiable, Equatable {
     let recoveryDirectory: String?
     var offline: Bool { operation == "catalog.offline.run" || operation == "terrain.offline.run" }
 
+    // Local and bundled acquisitions still return to Catalog for review.
+    var catalogJob: Bool { source != nil || offline }
+    var network: Bool { source == .network || offline }
     var live: Bool { [.queued, .running, .cancelling].contains(state) }
     var category: String {
-        if network { return "Network" }
+        if let source { return source.rawValue }
+        if offline { return "Network" }
         switch kind {
         case .terrainRender: return "Relief"
         case .terrain: return "Terrain"
@@ -51,7 +55,7 @@ struct StudioJob: Identifiable, Equatable {
         }
     }
 
-    init(_ record: JobRecord, owner: UUID, stopSent: Bool = false) {
+    init(_ record: JobRecord, owner: UUID, source: NetworkJobPresentation.Source = .network, stopSent: Bool = false) {
         self.owner = owner
         id = record.id
         kind = record.kind
@@ -61,10 +65,10 @@ struct StudioJob: Identifiable, Equatable {
         published = record.outputs.filter(\.published).map(\.path)
         recoveryDirectory = record.recoveryDirectory
         let late = record.state == .completed && (stopSent || record.cancelRequested)
-        let download = NetworkJobPresentation(record: record, stages: [], stopSent: stopSent)
+        let download = NetworkJobPresentation(record: record, stages: [], source: source, stopSent: stopSent)
         let pin = record.operationId == "catalog.offline.run"
         let remoteTerrain = record.operationId == "terrain.offline.run"
-        network = download != nil || pin || remoteTerrain
+        self.source = download?.source
         canStop = [.queued, .running].contains(record.state) && !record.cancelRequested
         needsReview = [.unknownEffect, .failed].contains(record.state) || late
             || download?.partial == true || recoveryDirectory != nil
@@ -79,8 +83,12 @@ struct StudioJob: Identifiable, Equatable {
             detail = "Result unknown. Check the destination and map before trying again."
         case .failed:
             if pin || remoteTerrain { detail = "Offline preparation failed. Check the layer’s source." }
-            else { detail = download == nil ? "Failed. Check the original settings and destination." :
-                "Download failed. Check the source and access in Catalog." }
+            else if record.operationId == NetworkJobPresentation.recipeOperationID, download?.source != .network {
+                detail = "Grouping failed. Review the saved layers in Catalog."
+            } else if let download {
+                detail = download.source == .network ? "Download failed. Check the source and access in Catalog." :
+                    "Import failed. Check the source in Catalog."
+            } else { detail = "Failed. Check the original settings and destination." }
         case .cancelled: detail = download?.detail ?? "Cancelled"
         case .completed:
             let result = pin ? LayerOfflineText.outcome(record) :
@@ -112,8 +120,8 @@ final class StudioActivity {
     @ObservationIgnored private weak var document: MapDocument?
     @ObservationIgnored private var owner = UUID()
     @ObservationIgnored private var subscription: UUID?
-    @ObservationIgnored private var registry: String?
-    @ObservationIgnored private var sequences: [String: UInt64] = [:]
+    @ObservationIgnored private var registry: (id: String, sequence: UInt64)?
+    @ObservationIgnored private var running: [String: (sequence: UInt64, record: JobRecord)] = [:]
     @ObservationIgnored private var ended = Set<String>()
     @ObservationIgnored private var attempted = Set<String>()
     @ObservationIgnored private var reviews: [String: StudioJobReview] = [:]
@@ -145,7 +153,7 @@ final class StudioActivity {
         registry = nil
         pending = false
         reading = false
-        sequences.removeAll()
+        running.removeAll()
         stages.removeAll()
         attempted.removeAll()
         reviews.removeAll()
@@ -168,31 +176,52 @@ final class StudioActivity {
             let value = await Task.detached { engine.jobAdmissionSnapshot() }.value
             guard let self, owner == token else { return }
             reading = false
-            if value.closed { detach(); return }
-            if let registry, registry != value.registryId {
-                detach()
-                attach()
-                return
-            }
-            registry = value.registryId
-            let known = Set(value.jobs.map { $0.job.id })
-            ended.formIntersection(known)
-            for entry in value.jobs where !ended.contains(entry.job.id) {
-                receive(entry.job, sequence: value.sequence)
-            }
+            reconcile(value)
             if pending { refresh() }
         }
     }
 
+    func reconcile(_ value: JobAdmissionSnapshot) {
+        if let registry, registry.id == value.registryId, value.sequence < registry.sequence { return }
+        if value.closed { detach(); return }
+        if let registry, registry.id != value.registryId {
+            detach()
+            attach()
+            return
+        }
+        let known = Set(value.jobs.map { $0.job.id })
+        ended.formIntersection(known)
+        // An open registry lists every live job, but a burst of completions
+        // can evict an outcome between reads. Only retire jobs observed in
+        // this registry. Feed the unknown result through the normal guards
+        // before processing the newer retained receipts.
+        if let previous = registry, previous.sequence < value.sequence {
+            for (id, seen) in running where seen.sequence <= previous.sequence && !known.contains(id) {
+                var missing = seen.record
+                missing.state = .unknownEffect
+                missing.progress = nil
+                missing.resultJson = nil
+                receive(missing, sequence: value.sequence)
+                reviews[id] = nil
+                document?.catalogJobs.forget(id)
+            }
+        }
+        registry = (value.registryId, value.sequence)
+        for entry in value.jobs where !ended.contains(entry.job.id) {
+            receive(entry.job, sequence: value.sequence)
+        }
+    }
+
     func receive(_ record: JobRecord, sequence: UInt64) {
-        guard !ended.contains(record.id), sequences[record.id].map({ $0 < sequence }) ?? true else { return }
+        guard !ended.contains(record.id), running[record.id].map({ $0.sequence < sequence }) ?? true else { return }
         let sent = attempted.contains(record.id)
         var observed = record
         if sent && record.state == .completed { observed.cancelRequested = true }
         document?.catalogJobs.observe(observed, sequence: sequence)
-        let job = StudioJob(record, owner: owner, stopSent: sent)
+        let source = document?.catalogJobs.source(for: record) ?? .network
+        let job = StudioJob(record, owner: owner, source: source, stopSent: sent)
         if job.live {
-            sequences[job.id] = sequence
+            running[job.id] = (sequence, record)
             if let index = active.firstIndex(where: { $0.id == job.id }) {
                 if active[index] != job { active[index] = job }
             } else { active.append(job) }
@@ -200,7 +229,7 @@ final class StudioActivity {
             ended.insert(job.id)
             stages[job.id] = nil
             attempted.remove(job.id)
-            sequences[job.id] = nil
+            running[job.id] = nil
             active.removeAll { $0.id == job.id }
             stopErrors[job.id] = nil
             // A burst of viewport redraws must not bury a user-started task.

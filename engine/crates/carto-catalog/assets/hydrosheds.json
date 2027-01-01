@@ -1,0 +1,394 @@
+{
+  "rivers-af": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_af_shp.zip",
+    "stem": "HydroRIVERS_v10_af",
+    "sha1": null,
+    "bytes": 107873468,
+    "expanded": 406634644,
+    "features": 1527551,
+    "bounds": [
+      -17.99374999999995,
+      -34.79374999999997,
+      54.416666666665535,
+      37.33124999999892
+    ]
+  },
+  "rivers-eu": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_eu_shp.zip",
+    "stem": "HydroRIVERS_v10_eu",
+    "sha1": "75bfeffb8d783d76158079fe712fbadc7f6cb8de",
+    "bytes": 67648957,
+    "expanded": 255745627,
+    "features": 938544,
+    "bounds": [
+      -24.472916666666663,
+      12.602083333333333,
+      69.5166666666652,
+      81.78958333333222
+    ]
+  },
+  "rivers-si": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_si_shp.zip",
+    "stem": "HydroRIVERS_v10_si",
+    "sha1": "30a2b3c693bb1bc99543bc1885e8f6d7fa133b14",
+    "bytes": 47301335,
+    "expanded": 180634350,
+    "features": 677765,
+    "bounds": [
+      59.01666666666665,
+      45.60208333333335,
+      179.99791666666476,
+      81.18958333333278
+    ]
+  },
+  "rivers-as": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_as_shp.zip",
+    "stem": "HydroRIVERS_v10_as",
+    "sha1": "71a92a2defcee8cf8294544a7dfc93c2c1281c3c",
+    "bytes": 90510995,
+    "expanded": 366060244,
+    "features": 1428959,
+    "bounds": [
+      57.63958333333335,
+      1.2729166666666387,
+      150.46874999999847,
+      55.89999999999909
+    ]
+  },
+  "rivers-au": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_au_shp.zip",
+    "stem": "HydroRIVERS_v10_au",
+    "sha1": "41f4b142e12d522bc776c723b376874f8f6f3d8d",
+    "bytes": 48770754,
+    "expanded": 207527267,
+    "features": 836472,
+    "bounds": [
+      95.10416666666677,
+      -54.73958333333332,
+      179.99791666666547,
+      20.795833333332183
+    ]
+  },
+  "rivers-sa": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_sa_shp.zip",
+    "stem": "HydroRIVERS_v10_sa",
+    "sha1": "be967149e0ef8682dfdb86c05eaea3e0c8861357",
+    "bytes": 95257204,
+    "expanded": 392255232,
+    "features": 1620963,
+    "bounds": [
+      -91.65625,
+      -55.877083333333225,
+      -34.79375000000096,
+      14.877083333332171
+    ]
+  },
+  "rivers-na": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_na_shp.zip",
+    "stem": "HydroRIVERS_v10_na",
+    "sha1": "0358222f0bdb508eed59b9b97e865ce139830905",
+    "bytes": 66335898,
+    "expanded": 260690644,
+    "features": 986463,
+    "bounds": [
+      -137.93541666666664,
+      5.51041666666665,
+      -52.66458333333467,
+      62.67291666666578
+    ]
+  },
+  "rivers-ar": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_ar_shp.zip",
+    "stem": "HydroRIVERS_v10_ar",
+    "sha1": "66429ade9dd6675cfc33e7c3008aa10836aacad8",
+    "bytes": 22048523,
+    "expanded": 83721005,
+    "features": 324078,
+    "bounds": [
+      -179.99791666666667,
+      51.22708333333332,
+      -61.118750000001896,
+      83.2062499999995
+    ]
+  },
+  "rivers-gr": {
+    "path": "HydroRIVERS/HydroRIVERS_v10_gr_shp.zip",
+    "stem": "HydroRIVERS_v10_gr",
+    "sha1": "af710944e326c68b36e4f7ae49ec5e27bd675ea6",
+    "bytes": 9377170,
+    "expanded": 35227483,
+    "features": 137088,
+    "bounds": [
+      -72.66458333333333,
+      59.80208333333335,
+      -12.302083333334288,
+      83.589583333333
+    ]
+  },
+  "basins-af-06": {
+    "path": "HydroBASINS/standard/hybas_af_lev06_v1c.zip",
+    "stem": "hybas_af_lev06_v1c",
+    "sha1": "1575f053670dd6e513c437bc492cceef3d52c32c",
+    "bytes": 17945918,
+    "expanded": 37640103,
+    "features": 3597,
+    "bounds": [
+      -18.163117641872816,
+      -34.83703121609155,
+      54.53811764187285,
+      37.563142734103764
+    ]
+  },
+  "basins-af-12": {
+    "path": "HydroBASINS/standard/hybas_af_lev12_v1c.zip",
+    "stem": "hybas_af_lev12_v1c",
+    "sha1": null,
+    "bytes": 118772630,
+    "expanded": 301517009,
+    "features": 230028,
+    "bounds": [
+      -18.163117641872816,
+      -34.83703121609155,
+      54.53811764187285,
+      37.563142734103764
+    ]
+  },
+  "basins-eu-06": {
+    "path": "HydroBASINS/standard/hybas_eu_lev06_v1c.zip",
+    "stem": "hybas_eu_lev06_v1c",
+    "sha1": "d4d7109aee23b1d6c7b8b1e722c46f865603159d",
+    "bytes": 13360453,
+    "expanded": 29789641,
+    "features": 2240,
+    "bounds": [
+      -24.542322116427925,
+      12.591313340928842,
+      69.55451999240455,
+      81.85897606743708
+    ]
+  },
+  "basins-eu-12": {
+    "path": "HydroBASINS/standard/hybas_eu_lev12_v1c.zip",
+    "stem": "hybas_eu_lev12_v1c",
+    "sha1": "ddf94bd2da7087560f2a48e5c7827baaa24686b6",
+    "bytes": 73934860,
+    "expanded": 204232843,
+    "features": 137658,
+    "bounds": [
+      -24.542322116427925,
+      12.591313340928842,
+      69.55451999240455,
+      81.85897606743708
+    ]
+  },
+  "basins-si-06": {
+    "path": "HydroBASINS/standard/hybas_si_lev06_v1c.zip",
+    "stem": "hybas_si_lev06_v1c",
+    "sha1": "c6ff31e5d50585ba4e85d43b70f69386ef3886ba",
+    "bytes": 9566819,
+    "expanded": 21514741,
+    "features": 1506,
+    "bounds": [
+      58.95833333333336,
+      45.56250000000003,
+      180.0,
+      81.26734720865886
+    ]
+  },
+  "basins-si-12": {
+    "path": "HydroBASINS/standard/hybas_si_lev12_v1c.zip",
+    "stem": "hybas_si_lev12_v1c",
+    "sha1": "2658be779cdb35612673c75803229d1f87811b31",
+    "bytes": 63027391,
+    "expanded": 159483253,
+    "features": 99680,
+    "bounds": [
+      58.95833333333336,
+      45.56250000000003,
+      180.0,
+      81.26734720865886
+    ]
+  },
+  "basins-as-06": {
+    "path": "HydroBASINS/standard/hybas_as_lev06_v1c.zip",
+    "stem": "hybas_as_lev06_v1c",
+    "sha1": "401b1d01163688978a69c0d163d0b6e8b8d67d60",
+    "bytes": 12871684,
+    "expanded": 29422655,
+    "features": 2489,
+    "bounds": [
+      57.60833333333336,
+      1.1666666666666923,
+      150.92148878309465,
+      55.937500000000036
+    ]
+  },
+  "basins-as-12": {
+    "path": "HydroBASINS/standard/hybas_as_lev12_v1c.zip",
+    "stem": "hybas_as_lev12_v1c",
+    "sha1": "b4e22f203edfac2c7a5e14d92112c27ff8928c07",
+    "bytes": 80155135,
+    "expanded": 219952577,
+    "features": 160508,
+    "bounds": [
+      57.60833333333336,
+      1.1666666666666923,
+      150.92148878309465,
+      55.937500000000036
+    ]
+  },
+  "basins-au-06": {
+    "path": "HydroBASINS/standard/hybas_au_lev06_v1c.zip",
+    "stem": "hybas_au_lev06_v1c",
+    "sha1": "78bd00b8ac8a38928e4d1927dcd9acc0f54e38d5",
+    "bytes": 7778942,
+    "expanded": 16768579,
+    "features": 1425,
+    "bounds": [
+      94.97021586100263,
+      -55.11666666666664,
+      180.0,
+      24.30052964952259
+    ]
+  },
+  "basins-au-12": {
+    "path": "HydroBASINS/standard/hybas_au_lev12_v1c.zip",
+    "stem": "hybas_au_lev12_v1c",
+    "sha1": "919c9d7691fc2e318d62d0f18195c2719abf8ae5",
+    "bytes": 39007370,
+    "expanded": 111558344,
+    "features": 83929,
+    "bounds": [
+      94.97021586100263,
+      -55.11666666666664,
+      180.0,
+      24.30052964952259
+    ]
+  },
+  "basins-sa-06": {
+    "path": "HydroBASINS/standard/hybas_sa_lev06_v1c.zip",
+    "stem": "hybas_sa_lev06_v1c",
+    "sha1": "998d44caac01c564990f6f941814ebfad29fa9be",
+    "bytes": 10389476,
+    "expanded": 22429965,
+    "features": 1946,
+    "bounds": [
+      -92.00068054199217,
+      -55.98749999999998,
+      -32.374531724717855,
+      14.882727050781277
+    ]
+  },
+  "basins-sa-12": {
+    "path": "HydroBASINS/standard/hybas_sa_lev12_v1c.zip",
+    "stem": "hybas_sa_lev12_v1c",
+    "sha1": "df1af8946486e49cc665e77f5e5dad37b6b6b55f",
+    "bytes": 72671174,
+    "expanded": 178490556,
+    "features": 136157,
+    "bounds": [
+      -92.00068054199217,
+      -55.98749999999998,
+      -32.374531724717855,
+      14.882727050781277
+    ]
+  },
+  "basins-na-06": {
+    "path": "HydroBASINS/standard/hybas_na_lev06_v1c.zip",
+    "stem": "hybas_na_lev06_v1c",
+    "sha1": "ed8ace344ea9f09005f413d12b3417684b3e1f2b",
+    "bytes": 11716414,
+    "expanded": 26779607,
+    "features": 2043,
+    "bounds": [
+      -137.9625,
+      5.49583333333336,
+      -52.616049194335915,
+      62.742322116427964
+    ]
+  },
+  "basins-na-12": {
+    "path": "HydroBASINS/standard/hybas_na_lev12_v1c.zip",
+    "stem": "hybas_na_lev12_v1c",
+    "sha1": "da41d85be433429f565f6d664496b1761f93f0b9",
+    "bytes": 65261324,
+    "expanded": 177318094,
+    "features": 122251,
+    "bounds": [
+      -137.9625,
+      5.49583333333336,
+      -52.616049194335915,
+      62.742322116427964
+    ]
+  },
+  "basins-ar-06": {
+    "path": "HydroBASINS/standard/hybas_ar_lev06_v1c.zip",
+    "stem": "hybas_ar_lev06_v1c",
+    "sha1": "637621152507cc24abbd6bd3e1fcc013799bc4f4",
+    "bytes": 6001004,
+    "expanded": 13030075,
+    "features": 849,
+    "bounds": [
+      -180.0,
+      51.208333333333364,
+      -61.09935709635414,
+      83.2172339545356
+    ]
+  },
+  "basins-ar-12": {
+    "path": "HydroBASINS/standard/hybas_ar_lev12_v1c.zip",
+    "stem": "hybas_ar_lev12_v1c",
+    "sha1": "aa3dff2e701da0e8bcd8e6b36e3a1f721e0da0f7",
+    "bytes": 28594540,
+    "expanded": 76432955,
+    "features": 46882,
+    "bounds": [
+      -180.0,
+      51.208333333333364,
+      -61.09935709635414,
+      83.2172339545356
+    ]
+  },
+  "basins-gr-06": {
+    "path": "HydroBASINS/standard/hybas_gr_lev06_v1c.zip",
+    "stem": "hybas_gr_lev06_v1c",
+    "sha1": "8596ea67a5fb10669afef972d688e73446d4e52d",
+    "bytes": 1690787,
+    "expanded": 3493381,
+    "features": 302,
+    "bounds": [
+      -73.00066799587673,
+      59.74166666666667,
+      -11.349321831596718,
+      83.62564277648944
+    ]
+  },
+  "basins-gr-12": {
+    "path": "HydroBASINS/standard/hybas_gr_lev12_v1c.zip",
+    "stem": "hybas_gr_lev12_v1c",
+    "sha1": "956d580b3ba6354abea073210491bba05130d8a2",
+    "bytes": 9219124,
+    "expanded": 28495739,
+    "features": 16990,
+    "bounds": [
+      -73.00066799587673,
+      59.74166666666667,
+      -11.349321831596718,
+      83.62564277648944
+    ]
+  },
+  "lakes": {
+    "path": "hydrolakes/HydroLAKES_points_v10_shp.zip",
+    "stem": "HydroLAKES_points_v10",
+    "sha1": "83cdb7eeb383f0973e267f31bdc58c94fcf13304",
+    "bytes": 78725399,
+    "expanded": 428307525,
+    "features": 1427688,
+    "bounds": [
+      -179.99249799999998,
+      -55.86087599999996,
+      179.9987920000001,
+      83.57118000000008
+    ]
+  }
+}

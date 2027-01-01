@@ -63,7 +63,9 @@ def check_kit():
                 "dependencies", "parity"):
         require((ROOT / registry[key]).exists(), f"Missing {registry[key]}")
     boards = sorted((KIT / "boards").glob("*.png"))
-    require([p.name[:2] for p in boards] == [f"{i:02}" for i in range(1, 20)], "Board sequence")
+    require([p.name[:2] for p in boards] == [f"{i:02}" for i in range(1, 22)], "Board sequence")
+    require([p.stem for p in boards[-2:]] == ["20-publish", "21-field-import"],
+            "Reader board names")
     guide = (KIT / "README.md").read_text()
     for board in boards:
         require(f"(boards/{board.name})" in guide, f"Missing board link for {board.name}")

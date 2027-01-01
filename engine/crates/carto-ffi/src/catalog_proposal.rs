@@ -27,6 +27,40 @@ mod tests {
     use crate::Engine;
 
     #[test]
+    fn hydrosheds_ffi_replans_and_refuses_uncovered_archives() {
+        let e = Engine::new();
+        let revision = e.revision();
+        let area = json!({"kind":"typed_bounds","bounds":{"west":-110.85,"south":43.65,"east":-110.70,"north":43.8}});
+        let q = json!({"text":"rivers and lakes in this watershed","area":area});
+        let p: carto_session::CatalogProposal =
+            serde_json::from_str(&e.catalog_propose(q.to_string()).unwrap()).unwrap();
+        assert_eq!(p.candidates.len(), 2);
+        for (c, id) in p
+            .candidates
+            .iter()
+            .zip(["hydrosheds.rivers-na", "hydrosheds.lakes"])
+        {
+            assert_eq!(c.dataset_id, id);
+            let plan: serde_json::Value = serde_json::from_str(
+                &e.catalog_plan(serde_json::to_string(&c.plan_request).unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(plan["plan_id"], c.plan_id);
+            assert_eq!(plan["attribution"], c.attribution.as_deref().unwrap());
+        }
+        let mut refused = p.candidates[0].plan_request.clone();
+        refused.dataset_id = "hydrosheds.rivers-gr".into();
+        let plan: serde_json::Value = serde_json::from_str(
+            &e.catalog_plan(serde_json::to_string(&refused).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(plan["acquirable"], false);
+        assert_eq!(e.revision(), revision);
+    }
+
+    #[test]
     fn catalog_ffi_propose_round_trips_and_replans() {
         let engine = Engine::new();
         let revision = engine.revision();

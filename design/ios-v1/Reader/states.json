@@ -1,0 +1,184 @@
+[
+  {
+    "key": "reader-01-library",
+    "title": "Library",
+    "callout": "RD-04 · Editions and field counts stay visible even when a file goes missing.",
+    "variants": {
+      "empty": "Sample and instructions for opening a file",
+      "importing": "Verification progress before copying",
+      "missing": "Map missing with its field data intact",
+      "storage": "Low storage before import"
+    }
+  },
+  {
+    "key": "reader-02-open",
+    "title": "Update an edition",
+    "callout": "RD-05 · Replacing the map preserves its notes and tracks.",
+    "variants": {
+      "new": "Copy a new map into the private library",
+      "older": "Keep the current edition by default",
+      "present": "An identical copy is already in the library",
+      "damaged": "A damaged file leaves the library unchanged",
+      "newer": "Minimum Reader version in plain language",
+      "wrong": "The file is not a published map"
+    }
+  },
+  {
+    "key": "reader-03-map",
+    "title": "Map",
+    "callout": "RD-10, RD-21 · The position ring and fixed credit line sit above the map.",
+    "variants": {
+      "loading": "Loading the first tiles",
+      "maximum": "Magnified beyond the sharp limit",
+      "page": "Locked page-up orientation",
+      "north": "North-up orientation",
+      "heading": "Heading-up orientation",
+      "poor-heading": "Page-up fallback for an unreliable heading",
+      "unreferenced": "Location disabled on a sheet without a georeference",
+      "outside": "Location outside the mapped area",
+      "approximate": "Approximate position",
+      "reduced": "Reduced accuracy and temporary precise access",
+      "denied": "Location denied with instructions to change it",
+      "recording": "Recording with a live track overlay",
+      "credit": "Permanent three-line credit on a view sheet",
+      "inset": "One position in two map frames"
+    }
+  },
+  {
+    "key": "reader-04-sheets",
+    "title": "Sheets",
+    "callout": "RD-25 · Pages and views share a picker, shown only for multiple sheets.",
+    "variants": {
+      "single": "Single sheet with picker hidden",
+      "frame": "Open a map directly from its page frame"
+    }
+  },
+  {
+    "key": "reader-05-layers",
+    "title": "Layers and legend",
+    "callout": "RD-14, RD-15 · Swatches follow the author’s groups and zoom ranges.",
+    "variants": {
+      "zoom": "Groups with no visible features at this zoom",
+      "labels": "Hidden group and fixed label positions",
+      "legend": "Legend without switchable groups",
+      "reset": "Restore the author’s defaults"
+    }
+  },
+  {
+    "key": "reader-06-feature",
+    "title": "Feature info",
+    "callout": "RD-16 · The card shows only fields selected by the author.",
+    "variants": {
+      "several": "Several hits in drawing order",
+      "label": "A label selects its feature",
+      "title": "No fields beyond the title",
+      "none": "No nearby feature",
+      "note": "New note linked to the selected feature"
+    }
+  },
+  {
+    "key": "reader-07-find",
+    "title": "Find",
+    "callout": "RD-17 · Local results include distances when a fix is available.",
+    "variants": {
+      "empty": "Empty search field",
+      "none": "No matching fields",
+      "image": "Image-only map without searchable text"
+    }
+  },
+  {
+    "key": "reader-08-position",
+    "title": "Position",
+    "callout": "RD-11, RD-26 · Device, registration and datum accuracy remain separate.",
+    "variants": {
+      "approximate": "Approximate tie with no datum figure",
+      "datum": "Datum accuracy not stated",
+      "coordinates": "Copy the tapped point in WGS 84 or the frame CRS",
+      "aid": "Position is an aid to reading the map"
+    }
+  },
+  {
+    "key": "reader-09-note",
+    "title": "New note",
+    "callout": "RD-18 · Each note shows how its location was determined.",
+    "variants": {
+      "point": "At a tapped map point",
+      "feature": "Linked to a tapped feature",
+      "sheet": "On a sheet without a georeference",
+      "photos": "Photo attachment concept",
+      "waiting": "Waiting for a location fix",
+      "poor": "Poor device accuracy warning"
+    }
+  },
+  {
+    "key": "reader-10-field-data",
+    "title": "Notes and tracks",
+    "callout": "RD-18, RD-19 · Filter the field log and inspect earlier editions.",
+    "variants": {
+      "empty": "No field data yet",
+      "detail": "Track length, duration and accuracy summary",
+      "earlier": "Note placed on an earlier edition",
+      "delete": "Confirm note deletion"
+    }
+  },
+  {
+    "key": "reader-11-recording",
+    "title": "Track recording",
+    "callout": "RD-19 · A recording can pause, stop or resume in a new segment.",
+    "variants": {
+      "idle": "Start a track",
+      "background": "Background recording and location indicator",
+      "paused": "Recording paused",
+      "interrupted": "Resume an interrupted track",
+      "permission": "Location permission needed while using the app"
+    }
+  },
+  {
+    "key": "reader-12-share",
+    "title": "Share field data",
+    "callout": "RD-20 · One map’s notes and tracks travel in a single return file.",
+    "variants": {
+      "since": "Changes since last share",
+      "author": "Optional author label",
+      "hint": "Return instructions from the map author",
+      "exporting": "Writing a field data file",
+      "system": "System share sheet study"
+    }
+  },
+  {
+    "key": "reader-13-map-info",
+    "title": "Map info",
+    "callout": "RD-07, RD-21 · Detail limits reflect the screen, and credits stay available.",
+    "variants": {
+      "detail": "Sharpness and maximum zoom for this display",
+      "findings": "Findings accepted by the map author",
+      "credits": "Source credits and licences",
+      "advice": "The author’s onward-sharing advice",
+      "share": "Share the map file",
+      "delete": "Remove the map and choose what happens to field data"
+    }
+  },
+  {
+    "key": "reader-14-settings",
+    "title": "Settings",
+    "callout": "RD-22, RD-26 · Location, coordinate and recording preferences stay local.",
+    "variants": {
+      "units": "Distance units",
+      "format": "Coordinate format",
+      "sampling": "Record every 5 m, 10 m or 1 s",
+      "privacy": "Location and sharing privacy",
+      "versions": "App and format versions",
+      "licences": "Acknowledgements and licences"
+    }
+  },
+  {
+    "key": "reader-15-access",
+    "title": "Features in view",
+    "callout": "RD-23 · A text list offers another way to explore the visible map.",
+    "variants": {
+      "nearby": "Distance and bearing from the dot",
+      "none": "No pickable layer",
+      "largest": "Largest accessibility text size"
+    }
+  }
+]
