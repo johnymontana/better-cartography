@@ -16,10 +16,18 @@ extension Journey {
         intake.resolution = "30"
         intake.confirmed = true
         await intake.prepare()?.value
-        await intake.add()?.value
+        // AppKit can group all three edits in one event. Close each setup
+        // edit explicitly so one Undo removes only the class polygons.
+        try await nativeAsyncEdit(document) {
+            let publication = try XCTUnwrap(intake.add(), intake.problem ?? "Could not add elevation")
+            await publication.value
+        }
         let source = try XCTUnwrap(document.state.selectedLayerID, intake.problem ?? "Missing elevation")
         let engine = document.engine
-        try engine.setViewExtent(extent: XCTUnwrap(engine.dataExtent()))
+        try nativeEdit(document) {
+            try engine.setViewExtent(extent: XCTUnwrap(engine.dataExtent()))
+            document.registerEngineUndo(actionName: "Change View")
+        }
         document.state.refresh(from: engine)
         let revision = engine.revision()
         let (chat, window, _) = try await prepareMapTool(document,
