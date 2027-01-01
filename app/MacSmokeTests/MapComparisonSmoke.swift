@@ -74,7 +74,7 @@ extension Journey {
         // waits for the exact approval card after the reader's choice.
         _ = try await colorConversation(task, document: document, aliases: [:],
                                         replies: ["Sources verified", "Apply to later year"],
-                                        allowing: "style.thematic.apply")
+                                        approvingLayer: later)
         XCTAssertEqual(engine.revision(), revision + 1)
         XCTAssertNotEqual(try engine.getStyle(layerId: later), laterStyle)
         XCTAssertEqual(try engine.getStyle(layerId: earlier), earlierStyle)

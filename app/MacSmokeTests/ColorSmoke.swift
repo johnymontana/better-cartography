@@ -14,7 +14,7 @@ extension Journey {
     /// Run the same scripted SDK calls as the CLI, with a fresh native
     /// Assistant conversation. Only the fixture layer ID differs between hosts.
     func colorConversation(_ task: String, document: MapDocument, aliases: [String: String],
-                           artwork: [String: String] = [:], replies: [String] = [], allowing operation: String? = nil,
+                           artwork: [String: String] = [:], replies: [String] = [], approvingLayer: String? = nil,
                            review: (PendingQuestion) -> Void = { _ in }) async throws -> [AgentChatRow] {
         let input = try JSONValue.parse(String(contentsOf: skillTasks.appending(path: task + ".yaml"), encoding: .utf8))
         let prompt = try XCTUnwrap(input["turns"]?.arrayValue?.last?["text"]?.stringValue)
@@ -55,14 +55,20 @@ extension Journey {
             review(question)
             AgentQuestionOptions(model: chat, question: question).choose(reply)
         }
-        if let operation {
+        if let approvingLayer {
             let revision = document.engine.revision()
             try await wait("Exact approval") { chat.approval != nil || !chat.busy }
             let approval = try XCTUnwrap(chat.approval, chat.rows.last?.text ?? "No exact approval")
-            XCTAssertEqual(approval.operationID, operation)
+            XCTAssertEqual(approval.operationID, "style.thematic.apply")
+            XCTAssertEqual(approval.arguments["layer_id"]?.stringValue, approvingLayer)
             XCTAssertEqual(approval.expectedRevision, revision)
             XCTAssertEqual(document.engine.revision(), revision, "Nothing may change before Allow")
-            chat.allow()
+            XCTAssertEqual(UInt64(clamping: document.state.revision), revision)
+            try await captureColorReview("comparison-approval") {
+                StudioPermissionDecision(document: document, model: chat, request: approval)
+                    .padding().frame(width: 460)
+            }
+            chat.respond(to: approval, decision: .allow)
         }
         try await wait("Color preview") { !chat.busy }
         XCTAssertEqual(chat.stage, .completed, "\(task) · \(chat.rows.last?.text ?? "no result")")
