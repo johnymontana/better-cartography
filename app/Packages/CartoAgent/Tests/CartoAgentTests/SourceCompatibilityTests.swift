@@ -33,6 +33,13 @@ struct SourceCompatibilityTests {
         }
         let first = try read(source)
         #expect(first.blockers.isEmpty)
+        // Each delivery fully covers its own request, but the second one
+        // cannot support any part of the first county.
+        let elsewhere = try read(source.replacingOccurrences(of: #""west":1"#, with: #""west":11"#)
+            .replacingOccurrences(of: #""east":5"#, with: #""east":15"#))
+        #expect(elsewhere.blockers.isEmpty)
+        #expect(SourceCompatibility.conflicts(first, first).isEmpty)
+        #expect(SourceCompatibility.conflicts(first, elsewhere).contains { $0.contains("do not overlap") })
         for fact in ["R1", "2024-01-03", "2025-01-03", "2025-02-02", "complete", "delivered 1.0, 2.0 to 5.0, 6.0"] {
             #expect(first.report.contains(fact))
         }
