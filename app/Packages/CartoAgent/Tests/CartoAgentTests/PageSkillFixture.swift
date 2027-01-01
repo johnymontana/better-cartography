@@ -44,12 +44,12 @@ struct PageSkillFixture {
         return try #require(result["node"]?["id"]?.stringValue)
     }
 
-    func select(_ frame: String) throws {
+    func select(_ frame: String?) throws {
         let extent = engine.viewExtent()
         let context: [String: Any] = [
             "document_id": engine.documentId(), "revision": engine.revision(),
             "selected_layer_ids": [], "selected_feature_ids": [], "selected_label_ids": [],
-            "selected_art_ids": [frame], "canvas_size": [1200, 800],
+            "selected_art_ids": frame.map { [$0] } ?? [], "canvas_size": [1200, 800],
             "view_extent": ["min_x": extent.minX, "min_y": extent.minY, "max_x": extent.maxX, "max_y": extent.maxY]
         ]
         try engine.setHostContext(json: String(decoding: try JSONSerialization.data(withJSONObject: context), as: UTF8.self))

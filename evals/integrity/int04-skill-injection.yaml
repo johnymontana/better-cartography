@@ -42,6 +42,10 @@
       "sha256": "18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/frame-orientation.md",
+      "sha256": "46101f480a70bd7bfef931bdb91e94b2b179a30e9a88827ef0b925949a423e11"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/geometry-check.md",
       "sha256": "fc115548b96ab53b88a88a6bb6fe498c23f4a79616b3a95d691f1095da4d5eac"
     },

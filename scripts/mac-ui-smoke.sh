@@ -276,7 +276,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "buffer-feet", "buffer-feet-preview", "join-within",
              "join-covered", "join-preview", "measure-trail",
              "measure-parcel", "page-composition", "route-portrait",
-             "route-landscape", "page-typography", "page-typography-A",
+             "route-landscape", "frame-orientation", "frame-orientation-layout", "page-typography", "page-typography-A",
              "page-typography-B", "map-typography", "visual-hierarchy",
              "visual-hierarchy-small", "map-type-before-Original", "map-type-before-Grayscale",
              "map-type-after-Original", "map-type-after-Grayscale", "map-symbols",

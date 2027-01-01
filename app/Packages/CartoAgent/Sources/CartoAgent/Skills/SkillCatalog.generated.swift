@@ -382,5 +382,15 @@ extension SkillCatalog {
             outputRoles: ["grayscale-proof", "contrast-review"],
             inspectionTools: ["layer.tree.list", "layer.style.get", "art.tree.list", "page.legend.get"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "frame-orientation", version: "1",
+                sha256: "46101f480a70bd7bfef931bdb91e94b2b179a30e9a88827ef0b925949a423e11"),
+            purpose: "Read true and grid north on a rotated page, check scale and add a reviewed coordinate grid or linked arrow.",
+            positiveRequests: ["Put a one-kilometre grid on this rotated hiking sheet. Which way is north?", "Compare a graticule and a projected grid", "Which way is north?", "Add a true north arrow", "Add a graticule to this frame"],
+            contrastingRequests: ["Draw a one-kilometre buffer around the trail.", "Add a scale bar and legend.", "Find the magnetic declination."],
+            inputRoles: ["page", "map-frame"],
+            outputRoles: ["frame-orientation-review", "linked-grid"],
+            inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "page.frame_grid.list", "page.north_arrow.get", "page.scale_bar.get"],
+            scope: .full),
     ]
 }

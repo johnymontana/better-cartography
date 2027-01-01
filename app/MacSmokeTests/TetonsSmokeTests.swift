@@ -86,7 +86,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowVisitorPage() async throws {
-        try await exercise("Page setup and delivery") { try await $0.visitorPage() }
+        try await exercise("Page setup and delivery") { journey in
+            try await journey.visitorPage()
+            try await journey.orientationPage()
+        }
     }
 
     @MainActor
@@ -3667,7 +3670,7 @@ private extension Journey {
     }
 }
 
-private extension Journey {
+extension Journey {
     /// The scripted model may only request its bundled playbook. All
     /// diagnostics and changes use the live document's native backend.
     func checkChat(_ document: MapDocument, skill: String) throws -> AgentChatModel {

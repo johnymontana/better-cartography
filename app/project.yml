@@ -97,6 +97,7 @@ targets:
           - $(SRCROOT)/../skills/map-color.md
           - $(SRCROOT)/../skills/map-comparison.md
           - $(SRCROOT)/../skills/color-accessibility.md
+          - $(SRCROOT)/../skills/frame-orientation.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -136,6 +137,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/map-color.md
           - $(TARGET_BUILD_DIR)/skills/map-comparison.md
           - $(TARGET_BUILD_DIR)/skills/color-accessibility.md
+          - $(TARGET_BUILD_DIR)/skills/frame-orientation.md
         # End generated skills
     dependencies:
       - package: CartoEngine
