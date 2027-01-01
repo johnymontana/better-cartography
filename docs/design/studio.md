@@ -4,6 +4,8 @@
 
 **Owner direction, 2026-12-28.** Implement the full replacement in milestone 20. Work already in the execution sequence continues in its existing order. The design handoff ships no change to the application.
 
+For the milestone 21 design study, see the [proposed scene contract](#proposed-scene-contract). ST-01 through ST-17 and the milestone 20 acceptance matrix retain their original scope.
+
 ## Adoption
 
 **ST-01 · One application.** The delivered product is Better Cartography. Workbench, Drawing Board and Proof Room are three ways to work on the same open document. Completion requires a single interface in both Debug and Release. No separate product, opt-in pilot, Classic setting, legacy escape path or sample-powered controls. Temporary internal routing must be removed before acceptance. Keep the ability to show or hide Layout under the existing availability contract.
@@ -118,3 +120,17 @@ Investigate the previous native Debug failures in [page comparison](../../app/Te
 | Parity and retirement | Resolve every baseline and intervening route. Validate older packages, preferences and relaunch with clean and upgraded profiles. Zero legacy-only destinations, selector conflicts, alternate shell flags or study dependencies. Verify production Debug and Release builds. |
 
 Use `make app-test` and the appropriate targeted native tests, Rust and bridge checks, local-only guard, scene and label budgets and applicable CI workflows per [AGENTS.md](../../AGENTS.md). Mark any missing evidence as outstanding. Keep owner acceptance open until [#1218](https://github.com/johnymontana/better-cartography/issues/1218) records the candidate, result and explicit review. No automatic closure from the planning PR, a screenshot, a mock response or a release qualification in a different milestone.
+
+## Proposed scene contract
+
+**Milestone 21 · design handoff v1.** The [Tetons walkthrough](../../design/studio-v1/SCENES.md) demonstrates the interaction direction. Its Map and 3D Scene studies have separate in-memory histories, a fixed terrain sample and simulated scene publishing. The following requirements describe the proposed product. See [scene routes](studio-routes.md#proposed-scene-routes) for ownership and the [implementation backlog](studio-scenes.md) for dependencies and decisions.
+
+**SC-01 · One document, three modes (ST-03, ST-07).** Put named scenes alongside Map and available Layouts in the project navigator. Keep the mode, editing target and return from a task separate in each window. A scene owns its terrain references, layers and saved views. A frame or publishing profile can refer to a scene. Creating a scene, inspecting it and reviewing a model must work with Layout hidden, zero pages and local inference off. Until a renderer or destination is available, show the scene summary and explain the limitation. Never substitute map review.
+
+**SC-02 · Exploring and saving (ST-06, ST-08).** Orbit, pan, zoom and compare in a temporary window view without changing document history or published results. Show exact target, heading from grid north, tilt below horizontal, view width in metres and height multiplier. A new camera fits the surface facing north at 35° and 1×. The study's 2× compositions are examples. Preserve physical elevations, grid lighting and the plan view. Reset recalls the selected view. Save View creates a new identity. Update lists linked frames and profiles before committing one undoable change.
+
+**SC-03 · Placing a view (ST-10, ST-11).** Place a scene and saved view in a Terrain Frame. Distinguish page placement, terrain contents and pinned type in the selection and inspector. Resizing preserves camera target and width. The first local camera edit leaves the page box fixed and breaks only that frame's camera link. Reset restores inheritance. Preserve sibling frames, shared view, lettering and leaders. Hold unresolved anchors for review with their previous wording and offsets.
+
+**SC-04 · Reviewing and delivering (ST-14, ST-15).** Name the scene, applicable view or page, profile and revision. Compare the saved source with what the recipient will receive. Show retained, baked, approximated, separately packaged and omitted content. Block missing rights and unresolved required items. Reviewing losses grants no permission to write. Recheck the inputs and destination before delivery. Keep prior receipts and files on failure or Stop. A page-only camera edit invalidates its proof. A shared shoreline change invalidates every output that consumes that geometry. Rebuild only on request.
+
+**SC-05 · Native checks still required (ST-05, ST-06, ST-16).** Run the [walkthrough](../../design/studio-v1/SCENES.md#moderator-guide) with keyboard and VoiceOver at 800 × 500 and across both panel breakpoints. Preserve typed values, units, focus, comparison and access to Stop. Open two windows, leave a camera field pending in one and change the same saved view in the other. Show the conflict and offer refresh or discard. Check that a late result cannot change selection or publish. Save a copy and reopen offline to verify scene identity and links. At output resolution inspect fine type and tile boundaries. If the requested quality exceeds the available memory or disk, explain which setting to change and require a fresh proof.

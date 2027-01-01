@@ -11,44 +11,76 @@ import SwiftUI
     .windowToolbarStyle(.unified)
     .commands {
       CommandGroup(replacing: .newItem) {
-        Button("Reset Tetons Sample…") { model.showReset = true }
-        Button("Export Page Image…") { exportPage(model) }.keyboardShortcut("e")
+        if model.scene.presented {
+          Group {
+            Button("New Scene") { model.scene.send(.new) }.keyboardShortcut("n")
+            Button("Publish") { model.scene.send(.publish) }.keyboardShortcut("e")
+            Button("Reset 3D Scene Sample…") { model.scene.confirmingReset = true }
+          }.disabled(!model.scene.available)
+        } else {
+          Button("Reset Tetons Sample…") { model.showReset = true }
+          Button("Export Page Image…") { exportPage(model) }.keyboardShortcut("e")
+        }
       }
       CommandGroup(replacing: .undoRedo) {
-        Button("Undo " + (model.history.last?.name ?? "")) { model.reverse() }.disabled(
-          model.history.isEmpty
-        ).keyboardShortcut("z")
-        Button("Redo " + (model.undone.last?.name ?? "")) { model.reverse(true) }.disabled(
-          model.undone.isEmpty
-        ).keyboardShortcut("z", modifiers: [.command, .shift])
+        if model.scene.presented {
+          Button("Undo") { model.scene.send(.undo) }.keyboardShortcut("z")
+            .disabled(!model.scene.available)
+          Button("Redo") { model.scene.send(.redo) }.keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(!model.scene.available)
+        } else {
+          Button("Undo " + (model.history.last?.name ?? "")) { model.reverse() }.disabled(
+            model.history.isEmpty
+          ).keyboardShortcut("z")
+          Button("Redo " + (model.undone.last?.name ?? "")) { model.reverse(true) }.disabled(
+            model.undone.isEmpty
+          ).keyboardShortcut("z", modifiers: [.command, .shift])
+        }
       }
       CommandMenu("Studio") {
-        Button("Workbench") { model.jump(.workbench) }.keyboardShortcut("1")
-        Button("Drawing Board") { model.jump(.drawing) }.keyboardShortcut("2")
-        Button("Proof Room") { model.jump(.proof) }.keyboardShortcut("3")
+        Button("Map") { model.selectScene(false) }
+          .disabled(!model.scene.presented || !model.canChangeSubject)
+        Button("3D Scene") { model.selectScene(true) }
+          .disabled(model.scene.presented || !model.canChangeSubject)
         Divider()
-        Button("Show or Hide Layers") {
-          model.jump(.workbench)
-          model.showLayers.toggle()
-        }.keyboardShortcut("l", modifiers: [.command, .option])
-        Button("Show or Hide Inspector") {
-          model.jump(.workbench)
-          model.showInspector.toggle()
-        }.keyboardShortcut("i", modifiers: [.command, .option])
-        Button("River Table") {
-          model.jump(.workbench)
-          model.showTable.toggle()
-        }.keyboardShortcut("t", modifiers: [.command, .option])
+        Group {
+          Button("Workbench") { model.jump(.workbench) }.keyboardShortcut("1")
+          Button("Drawing Board") { model.jump(.drawing) }.keyboardShortcut("2")
+          Button("Proof Room") { model.jump(.proof) }.keyboardShortcut("3")
+        }.disabled(model.scene.presented && !model.scene.available)
         Divider()
-        Button("Zoom In") { model.zoom(1.25) }.keyboardShortcut("=")
-        Button("Zoom Out") { model.zoom(0.8) }.keyboardShortcut("-")
-        Button("Reset View") { model.home() }.keyboardShortcut("0")
-        Divider()
-        Button("Ask or Resume Preview") { model.askHere() }.keyboardShortcut("k").disabled(
-          model.running)
-        Button("Stop Request") { model.stop() }.keyboardShortcut(".").disabled(!model.running)
-        Button("Apply Preview") { model.apply() }.keyboardShortcut(.return, modifiers: .command)
-          .disabled(!model.activeReview || model.stale || model.compare?.before == true)
+        if model.scene.presented {
+          Group {
+            Button("Zoom In") { model.scene.send(.zoomIn) }.keyboardShortcut("=")
+            Button("Zoom Out") { model.scene.send(.zoomOut) }.keyboardShortcut("-")
+            Button("Reset View") { model.scene.send(.fit) }.keyboardShortcut("0")
+            Button("Stop") { model.scene.send(.stop) }.keyboardShortcut(".")
+            Button("Dismiss") { model.scene.send(.escape) }.keyboardShortcut(.escape, modifiers: [])
+          }.disabled(!model.scene.available)
+        } else {
+          Button("Show or Hide Layers") {
+            model.jump(.workbench)
+            model.showLayers.toggle()
+          }.keyboardShortcut("l", modifiers: [.command, .option])
+          Button("Show or Hide Inspector") {
+            model.jump(.workbench)
+            model.showInspector.toggle()
+          }.keyboardShortcut("i", modifiers: [.command, .option])
+          Button("River Table") {
+            model.jump(.workbench)
+            model.showTable.toggle()
+          }.keyboardShortcut("t", modifiers: [.command, .option])
+          Divider()
+          Button("Zoom In") { model.zoom(1.25) }.keyboardShortcut("=")
+          Button("Zoom Out") { model.zoom(0.8) }.keyboardShortcut("-")
+          Button("Reset View") { model.home() }.keyboardShortcut("0")
+          Divider()
+          Button("Ask or Resume Preview") { model.askHere() }.keyboardShortcut("k").disabled(
+            model.running)
+          Button("Stop Request") { model.stop() }.keyboardShortcut(".").disabled(!model.running)
+          Button("Apply Preview") { model.apply() }.keyboardShortcut(.return, modifiers: .command)
+            .disabled(!model.activeReview || model.stale || model.compare?.before == true)
+        }
       }
       CommandGroup(replacing: .help) {
         Button("Explore the Prototype") { model.showGuide = true }.keyboardShortcut(
@@ -60,7 +92,7 @@ import SwiftUI
 struct StudioRoot: View {
   @Bindable var s: Studio
   @State private var layerPopover = false
-  var body: some View {
+  private var mapEditor: some View {
     VStack(spacing: 0) {
       ZStack {
         switch s.room {
@@ -68,7 +100,7 @@ struct StudioRoot: View {
         case .drawing: DrawingBoard(s: s)
         case .proof: ProofRoom(s: s)
         }
-        if let subject = s.ask, subject.room == s.room {
+        if !s.scene.presented, let subject = s.ask, subject.room == s.room {
           VStack {
             Spacer()
             Composer(s: s, item: subject).id(subject.name)
@@ -83,63 +115,103 @@ struct StudioRoot: View {
       Divider()
       Footer(s: s)
     }
+  }
+
+  var body: some View {
+    ZStack {
+      mapEditor
+        .opacity(s.scene.presented ? 0 : 1)
+        .disabled(s.scene.presented)
+        .allowsHitTesting(!s.scene.presented)
+        .accessibilityHidden(s.scene.presented)
+      if s.scene.presented { SceneCanvas(study: s.scene) }
+    }
+    .onChange(of: s.scene.presented) { _, _ in layerPopover = false }
     .frame(minWidth: 800, minHeight: 500)
     .background(Color(nsColor: .windowBackgroundColor))
-    .preferredColorScheme(s.room == .drawing ? .dark : nil)
+    .preferredColorScheme(s.currentRoom == .drawing ? .dark : nil)
     .toolbar {
       ToolbarItem(placement: .navigation) {
-        if s.room == .workbench {
-          Button("Layers", systemImage: "sidebar.left") { s.showLayers.toggle() }.help(
-            "Toggle layers · ⌥⌘L")
-        } else {
-          Button("Layers", systemImage: "square.3.layers.3d") { layerPopover.toggle() }
-            .popover(isPresented: $layerPopover, arrowEdge: .top) {
-              LayerList(s: s, simple: true).frame(width: 246, height: 545)
-            }
+        Picker("Subject", selection: Binding(get: { s.scene.presented }, set: { s.selectScene($0) })) {
+          Text("Map").tag(false)
+          Text("3D Scene").tag(true)
+        }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!s.canChangeSubject)
+          .help("Switch between the map and the 3D scene study")
+      }
+      if !s.scene.presented {
+        ToolbarItem(placement: .navigation) {
+          if s.room == .workbench {
+            Button("Layers", systemImage: "sidebar.left") { s.showLayers.toggle() }.help(
+              "Toggle layers · ⌥⌘L")
+          } else {
+            Button("Layers", systemImage: "square.3.layers.3d") { layerPopover.toggle() }
+              .popover(isPresented: $layerPopover, arrowEdge: .top) {
+                LayerList(s: s, simple: true).frame(width: 246, height: 545)
+              }
+          }
         }
       }
       ToolbarItem(placement: .principal) {
-        Picker("Workspace", selection: Binding(get: { s.room }, set: { s.jump($0) })) {
+        Picker("Workspace", selection: Binding(get: { s.currentRoom }, set: { s.jump($0) })) {
           ForEach(Room.allCases) { r in Text(r.rawValue).tag(r) }
         }.pickerStyle(.segmented).labelsHidden().fixedSize().help("Switch workspace · ⌘1, ⌘2, ⌘3")
+          .disabled(s.scene.presented && !s.scene.available)
       }
-      ToolbarItemGroup(placement: .primaryAction) {
-        if s.running {
-          Button("Stop", systemImage: "stop.fill") { s.stop() }.help("Stop · ⌘.")
-        } else if s.compare != nil && !s.activeReview {
-          Button("Resume", systemImage: "play.fill") { s.askHere() }.help(
-            "Resume the parked preview")
-        } else {
-          Button("Ask", systemImage: "sparkles") {
-            if s.ask != nil && s.ask?.room == s.room { s.ask = nil } else { s.askHere() }
-          }.disabled(s.activeReview).help("Ask about the current edit · ⌘K · Scripted")
+      if s.scene.presented {
+        ToolbarItemGroup(placement: .primaryAction) {
+          Button("New Scene", systemImage: "plus") { s.scene.send(.new) }
+            .disabled(!s.scene.available).help("New Scene · ⌘N")
+          Button("Publish", systemImage: "square.and.arrow.up") { s.scene.send(.publish) }
+            .disabled(!s.scene.available).help("Review scene deliveries · ⌘E")
         }
-        if s.room == .workbench {
-          Button("Inspector", systemImage: "sidebar.right") { s.showInspector.toggle() }.help(
-            "Toggle inspector · ⌥⌘I")
-        } else if s.room == .proof {
-          Button("Export Page Image", systemImage: "square.and.arrow.up") { exportPage(s) }.help(
-            "Export the committed page as a PNG · ⌘E")
-        } else {
-          Button("Fit Map", systemImage: "arrow.down.right.and.arrow.up.left") { s.home() }.help(
-            "Reset view · ⌘0")
-        }
-      }
-      ToolbarItem(placement: .automatic) {
-        Menu("Options", systemImage: "ellipsis.circle") {
-          Button("Explore the prototype…") { s.showGuide = true }
-          Button("Edit document brief") {
-            s.jump(.workbench)
-            s.showInspector = true
-            s.tab = .brief
+        ToolbarItem(placement: .automatic) {
+          Menu("Options", systemImage: "ellipsis.circle") {
+            Button("Explore the prototype…") { s.showGuide = true }
+            Button("Reset 3D Scene Sample…") { s.scene.confirmingReset = true }
+              .disabled(!s.scene.available)
           }
-          Button("Export page image…") { exportPage(s) }
-          Divider()
-          Button("Reset Tetons sample…") { s.showReset = true }
+        }
+      } else {
+        ToolbarItemGroup(placement: .primaryAction) {
+          if s.running {
+            Button("Stop", systemImage: "stop.fill") { s.stop() }.help("Stop · ⌘.")
+          } else if s.compare != nil && !s.activeReview {
+            Button("Resume", systemImage: "play.fill") { s.askHere() }.help(
+              "Resume the parked preview")
+          } else {
+            Button("Ask", systemImage: "sparkles") {
+              if s.ask != nil && s.ask?.room == s.room { s.ask = nil } else { s.askHere() }
+            }.disabled(s.activeReview).help("Ask about the current edit · ⌘K · Scripted")
+          }
+          if s.room == .workbench {
+            Button("Inspector", systemImage: "sidebar.right") { s.showInspector.toggle() }.help(
+              "Toggle inspector · ⌥⌘I")
+          } else if s.room == .proof {
+            Button("Export Page Image", systemImage: "square.and.arrow.up") { exportPage(s) }.help(
+              "Export the committed page as a PNG · ⌘E")
+          } else {
+            Button("Fit Map", systemImage: "arrow.down.right.and.arrow.up.left") { s.home() }.help(
+              "Reset view · ⌘0")
+          }
+        }
+        ToolbarItem(placement: .automatic) {
+          Menu("Options", systemImage: "ellipsis.circle") {
+            Button("Explore the prototype…") { s.showGuide = true }
+            Button("Edit document brief") {
+              s.jump(.workbench)
+              s.showInspector = true
+              s.tab = .brief
+            }
+            Button("Export page image…") { exportPage(s) }
+            Divider()
+            Button("Reset Tetons sample…") { s.showReset = true }
+          }
         }
       }
     }
-    .onExitCommand { s.escape() }
+    .onExitCommand {
+      if s.scene.presented { s.scene.send(.escape) } else { s.escape() }
+    }
     .sheet(isPresented: $s.showGuide) { Guide(s: s) }
     .confirmationDialog(
       "Start over with the original Tetons map?", isPresented: $s.showReset,
@@ -148,7 +220,7 @@ struct StudioRoot: View {
       Button("Reset sample", role: .destructive) { s.reset() }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This clears the changes, history and suggestions in this prototype session.")
+      Text("This clears the map study’s changes, history and suggestions. The 3D scene stays intact.")
     }
   }
 }
@@ -233,7 +305,8 @@ struct Guide: View {
         Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 60, height: 60)
         VStack(alignment: .leading, spacing: 3) {
           Text("A studio for the Tetons").font(.system(size: 25, weight: .medium, design: .serif))
-          Text("One editable map   ·   Three workspaces").foregroundStyle(.secondary)
+          Text(s.scene.presented ? "3D Scene   ·   Three workspaces" : "Map   ·   Three workspaces")
+            .foregroundStyle(.secondary)
         }
       }
       ForEach(Array(Room.allCases.enumerated()), id: \.offset) { i, item in
@@ -246,7 +319,11 @@ struct Guide: View {
             VStack(alignment: .leading, spacing: 4) {
               Text(item.rawValue).bold()
               Text(
-                [
+                s.scene.presented ? [
+                  "Inspect the terrain and save a camera view. The scene works without a page.",
+                  "Place a saved view on the page. Adjust the frame camera and inspect hidden names.",
+                  "Review a delivery, inspect its warnings and compare the result with the scene.",
+                ][i] : [
                   "Choose the Snake River stroke, try a new width, then Ask for a preview. Edit the color to test recovery.",
                   "Drag Jenny Lake, rotate it or pin it. Sketch a route and move the sun over the relief.",
                   "Compare two titles at the same scale. Apply one, review the credit and export your page.",
@@ -260,7 +337,9 @@ struct Guide: View {
       }
       Divider()
       Text(
-        "Ask is a scripted demonstration. No model or network is used. Changes last until you quit or reset. Export saves a PNG of the committed page."
+        s.scene.presented
+          ? "Use Map or 3D Scene in the toolbar to switch studies. Their edits and history stay separate. Scene publishing is simulated and creates no files."
+          : "Ask is a scripted demonstration. No model or network is used. Changes last until you quit or reset. Export saves a PNG of the committed page."
       ).font(.callout)
       Text("USGS 3DEP, NHD and GNIS · Illustrative route and lettering. For design review only.")
         .font(.caption).foregroundStyle(.secondary)
@@ -306,7 +385,7 @@ struct Composer: View {
     ).shadow(color: .black.opacity(0.13), radius: 12, y: 6)
       .task {
         await Task.yield()
-        focus = true
+        if !Task.isCancelled && !s.scene.presented { focus = true }
       }.onExitCommand { s.ask = nil }
   }
   var hint: String {

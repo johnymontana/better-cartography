@@ -2,6 +2,12 @@
 
 **A standalone SwiftUI design prototype for Apple silicon and macOS 27.** Run `./run.sh` from the studio-v1 folder. Choose the question mark in the lower-right corner for an in-app tour. The sample starts with two matching reaches of the Snake River. The accompanying PNG shows one possible finish.
 
+## Try a 3D scene
+
+Choose **3D Scene**. Select **Valley approach**, then **Insert Terrain Frame…**. Double-click the terrain on the page, choose **Reverse**, and switch to **Proof Room**. Two lakes are behind the ridge. Choose **Edit this frame** and **Reset**. Return to Proof Room and compare the corrected page with the saved view.
+
+The [scene tour](SCENES.md) also covers creating a scene, reviewing a model before making a page, and simulating a delivery. Choose **Map** to resume the original tour.
+
 ## What to try in three minutes
 
 1. **Workbench · ⌘1**
@@ -48,5 +54,8 @@ The Studio folder contains a self-contained Swift package. Open Studio/Package.s
 | Workbench.swift | Layers, inspector, data table and brief |
 | Drawing.swift | Viewport, gestures, handles, light and route controls |
 | Proof.swift | Page, linked views, simulation and native save panel |
+| SceneStudy.swift | Retained WebKit view and the Mac command bridge for 3D Scene |
+| Resources/scenes.html, scenes.css and scenes.js | Scene controls, local history, frames and simulated publishing shared with the browser |
+| Resources/terrain3d.js and terrain-data.js | Orthographic illustration and the fixed, reduced Tetons sample |
 
 Treat this code as disposable. For production, keep the production app’s document, command history, rendering and local inference architecture.

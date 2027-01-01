@@ -8,6 +8,8 @@ Specifications and review status live in [docs/design](../docs/design/README.md)
 
 [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is active. It targets one interface for all workflows. Existing in-flight work keeps its current reference. Marketing concepts and release screenshots below retain their original provenance.
 
+The [3D scene study](studio-v1/SCENES.md) extends the same three modes for [milestone 21](../docs/design/studio-scenes.md). Try the saved views, linked Terrain Frames and simulated delivery, then use the [revision study](studio-v1/REVISION-STUDY.md) to evaluate the proposed scope.
+
 ## Existing implementation reference
 
 [native-v0.2](native-v0.2/README.md) is the owner-adopted design basis (2026-10-16): a runnable SwiftUI concept with annotated boards. It supersedes the v0.1 HTML fixtures below as the visual reference. The fixtures remain for history and their specifications keep their requirement IDs.

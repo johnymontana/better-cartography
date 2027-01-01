@@ -12,6 +12,10 @@ Read [experience principles](experience-principles.md), [shell](application-shel
 
 The [combined native design](../../design/studio-v1/README.md) is the target for a full UI replacement. [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is active. Follow its [production requirements](studio.md), [execution map](studio-roadmap.md), [route inventory](studio-routes.md) and [owner acceptance](https://github.com/johnymontana/better-cartography/issues/1218). The combined native study governs mode switching. The numbered boards clarify visual states. The original behavioral contracts and current engineering obligations continue.
 
+### Studio extension study · milestone 21
+
+Use the [interactive Tetons walkthrough](../../design/studio-v1/SCENES.md), [proposed scene requirements](studio.md#proposed-scene-contract), [route additions](studio-routes.md#proposed-scene-routes) and [3D implementation backlog](studio-scenes.md) alongside [proposal PR #1273](https://github.com/johnymontana/better-cartography/pull/1273). The owner endorsed the design direction and, on 2026-12-31, selected milestone 21 for implementation in full. Native verification of SC-01–05 and the owner's gate [#1267](https://github.com/johnymontana/better-cartography/issues/1267) remain open.
+
 ## Existing implementation reference · native concept v0.2
 
 On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts. M5 decision D-6 on [#68](https://github.com/johnymontana/better-cartography/issues/68) uses boards 18–23 as the M5 reference.

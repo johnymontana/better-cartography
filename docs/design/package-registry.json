@@ -236,5 +236,26 @@
     "implementation_status": "design_kit_only",
     "native_validation": "production_outstanding",
     "production_qualification": false
+  },
+  "studio_scenes": {
+    "key": "studio-scenes-v1",
+    "milestone": 21,
+    "execution_index": 1229,
+    "source_baseline": "51a9587e5b7e9fa7f2208b1fbc4e037f423fb635",
+    "proposal_pr": 1273,
+    "proposal_revision": "8f3384016852ce6cc0d5603afafa31930fee1d55",
+    "study": "design/studio-v1/studies.html",
+    "walkthrough": "design/studio-v1/SCENES.md",
+    "discovery": "design/studio-v1/REVISION-STUDY.md",
+    "spec_path": "docs/design/studio.md",
+    "routes": "docs/design/studio-routes.md",
+    "dependencies": "docs/design/studio-scenes.md",
+    "requirement_families": ["SC-01", "SC-02", "SC-03", "SC-04", "SC-05"],
+    "design_status": "proposed",
+    "feedback": "Owner endorsed the three-mode prototype direction on 2026-12-30 and selected milestone 21 for implementation in full on 2026-12-31",
+    "scheduled": true,
+    "implementation_status": "prototype_only",
+    "native_validation": "outstanding",
+    "production_qualification": false
   }
 }

@@ -261,6 +261,28 @@ struct Change: Identifiable {
   let old, new: Art
 }
 @MainActor @Observable final class Studio {
+  let scene = SceneStudy()
+  var currentRoom: Room { scene.presented ? scene.room : room }
+  var canChangeSubject: Bool {
+    !running && batch == nil && !showGuide && !showReset && !scene.confirmingReset
+  }
+
+  func selectScene(_ selected: Bool) {
+    guard selected != scene.presented, canChangeSubject, let window = NSApp.keyWindow,
+      window.attachedSheet == nil else { return }
+    if (window.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true {
+      NSSound.beep()
+      return
+    }
+    if selected {
+      guard window.makeFirstResponder(nil) else { return }
+      if activeReview { parkPreview() }
+      scene.open()
+    } else {
+      scene.requestMap()
+    }
+  }
+
   var art = Art()
   var room: Room = .workbench
   var layer: Layer = .rivers
@@ -393,6 +415,7 @@ struct Change: Identifiable {
     message((redo ? "Redid " : "Undid ") + item.name)
   }
   func jump(_ dest: Room) {
+    if scene.presented { scene.select(dest); return }
     if dest != room {
       finish("Adjust map")
       if activeReview { parkPreview() }
