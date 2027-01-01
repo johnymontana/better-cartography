@@ -876,6 +876,14 @@ mod tests {
         let resources = Resources::discover(root, "v1.5.6", "osx_arm64", false).unwrap();
         std::fs::remove_file(resources.extension_files().0).unwrap();
         let conn = Connection::open_in_memory_with_flags(offline_config().unwrap()).unwrap();
+        // A DuckDB with spatial linked in (iOS) has loaded it by now and
+        // answers `LOAD` of any spatial file, present or not, as already done:
+        // there is no file whose absence it could notice, and nothing it
+        // could install. Such a build never uses the bundled-files mode
+        // (`extensions_linked`), which is what this test is about.
+        if require_linked_extension(&conn, "spatial").is_ok() {
+            return;
+        }
         let error = resources.load_spatial(&conn).unwrap_err().to_string();
         assert!(
             error.contains("bundled DuckDB spatial extension"),

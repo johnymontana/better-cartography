@@ -279,6 +279,33 @@ fn main() {
             ),
         ),
     );
+    // What the reader makes of geometries that are absent or empty depends on
+    // the GDAL the extension was built with: the Mac's extension file carries
+    // its own, the iOS build reads through the engine's.
+    let odd = directory.path().join("odd.geojson");
+    let written = std::fs::write(
+        &odd,
+        r#"{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"n":1},"geometry":null},
+{"type":"Feature","properties":{"n":2},"geometry":{"type":"Polygon","coordinates":[]}},
+{"type":"Feature","properties":{"n":3},"geometry":{"type":"Point","coordinates":[1,1]}}]}"#,
+    );
+    if let Err(error) = written {
+        println!("tempdir.write = FAILED: {error}");
+        std::process::exit(1);
+    }
+    probe.required(
+        "st_read.null_and_empty",
+        text(
+            conn,
+            &format!(
+                "SELECT string_agg(n::VARCHAR || ' ' || CASE WHEN geom IS NULL THEN 'NULL' \
+                 WHEN ST_IsEmpty(geom) THEN 'EMPTY ' || ST_GeometryType(geom)::VARCHAR \
+                 ELSE ST_AsText(geom) END, '; ' ORDER BY n) FROM ST_Read('{}')",
+                odd.to_string_lossy().replace('\'', "''")
+            ),
+        ),
+    );
     probe.required(
         "engine.import_vector",
         db.import_vector(&geojson, "points")

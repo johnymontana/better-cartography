@@ -25,14 +25,21 @@ in-memory SQLite VFS, and points PROJ's **default context** at it when the
 extension loads. With a shared PROJ that would redirect the engine's own PROJ
 use to a database of the wrong version. With the option off:
 
-- `proj_db.c` and `memvfs.c` are not compiled (the archive is about 9 MB
-  smaller) and the extension never touches PROJ's default context.
+- `proj_db.c` and `memvfs.c` are not compiled (the embedded database is
+  8.3 MB) and the extension never touches PROJ's default context.
 - The extension's contexts come from `proj_context_create`, so they use the
   application's PROJ configuration: the default context's search path, else
   `PROJ_DATA`, else PROJ's compiled-in default. The engine sets the default
   context's search path in `initialize_bundled_runtime`
   (`engine/crates/carto-data/src/runtime.rs`).
-- `ST_Transform` runs PROJ 9.9.0 with its own database, not 9.1.1.
+- `ST_Transform` runs the engine's PROJ (9.9.0) with the engine's `proj.db`,
+  not a private 9.1.1. Without any PROJ configuration it fails with "Could
+  not create projection", as the engine's own reprojection does.
+- In the simulator, eight transforms of one point gave bit-identical results
+  through `ST_Transform` and through the engine's GDAL. Against the Mac's
+  extension file (PROJ 9.1.1) seven were bit-identical and one (EPSG:5070,
+  Albers) differed by 7e-10 m and 4e-9 m
+  (`engine/crates/carto-data/examples/spatial_probe.rs`).
 
 ## What sharing GDAL changes, patch or no patch
 
@@ -48,6 +55,14 @@ use to a database of the wrong version. With the option off:
   precedence on their thread.
 - The extension registers one `/vsiduckdb-<uuid>/` file system handler per
   connection in the shared GDAL.
+- Readers behave as GDAL 3.13.1 does, not 3.8.5. Seen in the simulator: a
+  GeoJSON feature with `{"type":"Polygon","coordinates":[]}` is read as an
+  empty polygon, where the official extension returns NULL
+  (`st_read.null_and_empty` in the probe). The `carto-session` test
+  `geometry_diagnostics_report_retained_invalid_null_and_empty_observations`
+  pins the NULL and fails on iOS.
+- The prefix's GDAL has no curl, so `ST_Read` of an `http(s)://` path fails
+  ("Could not open GDAL dataset") where the official extension fetches it.
 
 ## Changing a patch
 
