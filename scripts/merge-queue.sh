@@ -34,7 +34,7 @@ LOCK=$ROOT/.claude/merge-queue.lock
 mkdir "$LOCK" 2>/dev/null || { say "another merge queue is running (or $LOCK is stale)"; exit 0; }
 trap 'rmdir "$LOCK"' EXIT
 
-prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 50 \
+prs=$(gh pr list --repo "$REPO" --label approved --state open --limit 1000 \
   --json number --jq 'sort_by(.number)[].number')
 [ -n "$prs" ] || { say "nothing approved"; exit 0; }
 
@@ -61,9 +61,14 @@ for stamp in "$HELD"/*; do
 done
 path_check() { jq -j '.[] + "\u0000"' <<<"$paths" | python3 "$PLAN_TOOL" "$1" --null; }
 hold=
+window_loaded=
 for pr in $prs; do
   view=$(gh pr view "$pr" --repo "$REPO" \
-    --json number,isDraft,mergeable,headRefOid,headRefName,labels,files,changedFiles,updatedAt)
+    --json number,isDraft,mergeable,headRefOid,headRefName,baseRefName,labels,files,changedFiles,updatedAt)
+  if ! jq -e '.baseRefName == "main" and any(.labels[]; .name == "approved")' <<<"$view" >/dev/null; then
+    say "#$pr: waiting for main as base and current approval"
+    continue
+  fi
   # Only slices (issue-* branches) conflict with each other on the registration files: only
   # a slice sets the hold, and only a slice waits for it. Tooling and documentation pull
   # requests merge when green.
@@ -87,7 +92,7 @@ for pr in $prs; do
     CONFLICTING)
       say "#$pr: does not merge cleanly into main; labelled ci-failed"
       act gh pr edit "$pr" --repo "$REPO" --add-label ci-failed
-      act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: this pull request conflicts with main. Rebase, push, and remove the \`ci-failed\` label."
+      act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: this pull request conflicts with main. Merge main into the approved branch, push, and remove the \`ci-failed\` label."
       continue;;
     MERGEABLE) ;;
     *) say "#$pr: mergeability unknown yet; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue;;
@@ -133,11 +138,14 @@ for pr in $prs; do
     run_id=$(jq -r .databaseId <<<"$run")
     # Re-read status and jobs together: the selected run may have been rerun
     # since listing. A different head or incomplete result cannot authorize merge.
-    run=$(gh run view "$run_id" --repo "$REPO" --json headSha,status,conclusion,url,jobs)
+    run=$(gh run view "$run_id" --repo "$REPO" --json headSha,status,conclusion,url,jobs,createdAt)
     if [ "$(jq -r .headSha <<<"$run")" != "$head" ]; then
       say "#$pr: CI head does not match $head; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue
     fi
     if [ "$(jq -r .status <<<"$run")" != completed ]; then
+      if jq -e '.status == "queued" and .createdAt and (.createdAt | fromdateiso8601) < (now - 7200)' <<<"$run" >/dev/null; then
+        say "#$pr: CI queued over two hours. Check runner capacity or test a local train. Keeping the gate."
+      fi
       say "#$pr: CI running ($(jq -r .url <<<"$run")); next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue
     fi
     if [ "$(jq -r .conclusion <<<"$run")" != success ]; then
@@ -157,6 +165,27 @@ for pr in $prs; do
       continue
     fi
     if [ -n "$pending" ]; then say "#$pr: CI running ($(echo "$pending" | paste -sd, -)); next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue; fi
+    # Never promote a generic skipped run. Require the explicit Guard marker,
+    # both skipped Mac jobs and a live slot for this exact head. Re-run the
+    # whole gate so its existing pull_request identity is preserved.
+    if jq -e 'any(.[]; .name == "Guard (Linux)" and .conclusion == "success" and
+         any(.steps[]?; .name == "Defer Mac jobs" and .conclusion == "success")) and
+         any(.[]; .name == "Engine (Rust)" and .conclusion == "skipped") and
+         any(.[]; .name == "App (Xcode)" and .conclusion == "skipped")' <<<"$ci" >/dev/null; then
+      if [ -z "$window_loaded" ]; then
+        window=$(CARTO_REPO="$REPO" python3 "$(dirname "$0")/ci_window.py" list)
+        window_loaded=1
+      fi
+      if grep -Fxq "$pr $head" <<<"$window"; then
+        say "#$pr: rechecking deferred CI in an available slot"
+        act gh run rerun "$run_id" --repo "$REPO" ||
+          say "#$pr: could not resume run $run_id. Check its age and Actions permissions."
+      else
+        say "#$pr: Mac jobs deferred until an older PR leaves the queue"
+      fi
+      [ -n "$slice" ] && hold=${hold:-$pr}
+      continue
+    fi
     if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed" ||
        { [ "$app_needed" = yes ] && ! grep -qx 'App (Xcode)' <<<"$passed"; } ||
        ! jq -e 'any(.[]; .name == "App (Xcode)" and .status == "completed" and

@@ -236,9 +236,9 @@ public struct SwitchPhaseTool: Tool, Sendable {
         // (`ToolBridge.generationTools(for:)`, #564).
         let request = RoutingRequest(text: reason)
         turn.requireProposal(for: request, ranking: ranking)
-        if let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
+        if turn.sourceInspection != .seamless, let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
         let domain: [ManifestTool]
-        if let inspections = turn.catalogRightsTools(ranking) {
+        if let inspections = turn.sourceInspectionTools(ranking) {
             domain = inspections
         } else if turn.inspectionOnly {
             domain = ranking.domainTools(for: phase, request: request).filter { $0.row.kind == "inspect" }
