@@ -2,7 +2,7 @@
 //! Reader without depending on a project, font installation or local clock.
 use crate::{Reader, Writer, pixels, spatial::geographic_fixture};
 use anyhow::{Result, ensure};
-use carto_core::schema::published::{
+use carto_core::published::{
     idgrid,
     manifest::*,
     schema,

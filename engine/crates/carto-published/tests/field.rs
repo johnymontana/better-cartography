@@ -1,5 +1,5 @@
 use anyhow::Result;
-use carto_core::schema::published::field::{APPLICATION_ID, Anchor, FieldManifest, MAX_BYTES};
+use carto_core::published::field::{APPLICATION_ID, Anchor, FieldManifest, MAX_BYTES};
 use carto_published::field::{describe, make_fixture, read, write};
 use rusqlite::Connection;
 use std::path::Path;
@@ -172,13 +172,13 @@ fn sheet_only_return_keeps_the_edition_without_inventing_geography() -> Result<(
     page.deleted = false;
     manifest.time_range = Some([page.created_at.clone(), page.updated_at.clone()]);
     manifest.bounds = None;
-    manifest.counts = carto_core::schema::published::field::Counts {
+    manifest.counts = carto_core::published::field::Counts {
         notes: 1,
         ..Default::default()
     };
     manifest.optional.push("future.annotation".into());
     manifest.format.minor += 1;
-    let data = carto_core::schema::published::field::Records {
+    let data = carto_core::published::field::Records {
         notes: vec![page],
         ..Default::default()
     };

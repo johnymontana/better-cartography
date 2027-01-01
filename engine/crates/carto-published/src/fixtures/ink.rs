@@ -124,7 +124,7 @@ pub(super) fn swatch() -> Result<Vec<u8>> {
 /// Do not use the reference compositor to form the expected colour.
 #[test]
 fn direct_ink_matches_decoded_tiles_in_every_visibility_state() -> Result<()> {
-    use carto_core::schema::published::compose::check_lossless;
+    use carto_core::published::compose::check_lossless;
     use std::{collections::HashSet, io::Cursor, path::Path};
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/published-map/groups.bcmap");

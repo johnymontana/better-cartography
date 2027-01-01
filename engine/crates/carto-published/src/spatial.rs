@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, ensure};
-use carto_core::schema::published::{
+use carto_core::published::{
     idgrid,
     lattice::{
         self, Accuracy, Crs, Domain, Encoding, FrameGeoref, Georef, Lattice, LatticeRef, Operation,
@@ -474,7 +474,7 @@ mod tests {
     /// Exercise the reader against real rows independently of the conformance
     /// files. The two picks overlap. Only the upper one belongs to a group.
     fn sample() -> Result<Reader> {
-        use carto_core::schema::published::schema;
+        use carto_core::published::schema;
         use serde_json::json;
         let db = rusqlite::Connection::open_in_memory()?;
         db.execute_batch(schema::DDL)?;

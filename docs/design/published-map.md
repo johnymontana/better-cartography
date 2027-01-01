@@ -12,11 +12,9 @@ and compatibility*. The Mac prototypes measure specific fixtures and link config
 They do not implement the production writer or qualify the Reader. The original design cited
 code paths on main at `5434f1fc8`. The measurements name their own revisions and limits.
 
-**Trying the draft.** From `engine/`, run `cargo build -p carto-cli --example carto`.
-Use `target/debug/examples/carto` for the conformance commands below. The draft exposes
-the core module at `carto_core::schema::published` and the capabilities generator writes
-both extra schemas alongside the existing 24. The intended public module, CLI and
-`capabilities::files()` registrations still depend on the shared-file rule in PD-04.
+**Trying the draft.** From `engine/`, run `cargo build -p carto-cli --bin carto`.
+Use `target/debug/carto publish make-fixtures ../testdata/published-map` to generate
+the conformance files. The reference algorithms live in `carto_core::published`.
 
 **Scope.** Two file formats and the engine work that writes, checks and imports them: `.bcmap`,
 the published map, and `.bcfield`, the notes and tracks that return from the reader. This
@@ -942,6 +940,12 @@ carto field make-fixture NEW.bcfield
 
 ### Capability rows
 
+For the R05 draft the owner authorized a narrow exception to ADR 0012 for seven CLI-only
+conformance commands. The coverage test names each one and rejects stale paths or agent bindings.
+These are `publish inspect`, `publish render`, `publish locate`, `publish identify`,
+`publish make-fixtures`, `field describe` and `field make-fixture`. Move `publish inspect`
+to its capability row in #1552 and `field describe` to its row in #1559.
+
 Nine rows, in the shape of
 [ADR 0012](../adr/0012-capability-registry-and-operation-contract.md). `schemas/capabilities.json`
 has 497 rows on main at `5434f1fc8`. A new `Domain::Publish` is added. None of the rows is in the
@@ -963,14 +967,12 @@ added to the agent preview subset.
 
 ### Schemas
 
-`make schemas` runs two generators: `cargo run -p carto-core --example schemas`, which writes the
-files of `carto_core::schema::FILES` (11 on main), and `cargo run -p carto-session --example
-capabilities`, which writes `schemas/capabilities.json` and the other entries of
-`capabilities::files()` (24 on main). The design adds `schemas/published-map.schema.json` (from
-`Manifest`) and `schemas/field-data.schema.json` (from `FieldManifest`) to `capabilities::files()`,
-making 26, and `schemas/project.schema.json` gains `publish_profiles`. `cargo test` fails while a
-committed schema differs from the generated one, so run `make schemas` in the same pull request
-as a type change.
+`make schemas` runs two generators. `cargo run -p carto-core --example schemas` writes
+the files in `carto_core::schema::FILES`. `cargo run -p carto-session --example capabilities`
+writes the 26 entries in `capabilities::files()`, including `schemas/published-map.schema.json`
+from `Manifest` and `schemas/field-data.schema.json` from `FieldManifest`. The later profile
+slice adds `publish_profiles` to `schemas/project.schema.json`. Run `make schemas` in the
+same pull request as a type change so the committed files pass the freshness test.
 
 ### Coordinate with unmerged work
 

@@ -1,7 +1,7 @@
 //! Typed insertions for the baker and verified, immutable map reads.
 use crate::{container, pixels};
 use anyhow::{Context, Result, ensure};
-use carto_core::schema::published::{
+use carto_core::published::{
     manifest::*,
     schema::{self, APPLICATION_ID, KNOWN_REQUIRES},
     tiles::TILE_PX,

@@ -15,6 +15,7 @@ anyhow = { workspace = true }
 carto-catalog = { workspace = true }
 carto-core = { workspace = true }
 carto-data = { workspace = true }
+carto-published = { path = "../carto-published" }
 # `offscreen`: `carto render --gpu` draws through the Metal backend.
 carto-session = { workspace = true, features = ["offscreen"] }
 clap = { version = "4", features = ["derive"] }
@@ -27,7 +28,6 @@ tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-carto-published = { path = "../carto-published" }
 # The same pinned loopback archives exercised by session and UniFFI tests.
 carto-session = { workspace = true, features = ["test-support"] }
 carto-terrain = { workspace = true }

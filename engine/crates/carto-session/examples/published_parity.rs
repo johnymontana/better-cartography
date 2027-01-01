@@ -5,7 +5,7 @@
 use carto_core::{
     Layer, LayerKind,
     display_list::{BlendMode, DisplayList, Group, ImageItem, Item, Path as Shape, PathItem},
-    schema::published::compose::{LOSSLESS_TOLERANCE, check_lossless, over},
+    published::compose::{LOSSLESS_TOLERANCE, check_lossless, over},
     style::Color,
     terrain::TerrainQuality,
 };

@@ -5,8 +5,8 @@ use std::io::Cursor;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
-use carto_core::schema::published::field::*;
-use carto_core::schema::published::manifest::{Format, IntegrityTable};
+use carto_core::published::field::*;
+use carto_core::published::manifest::{Format, IntegrityTable};
 use chrono::{DateTime, FixedOffset};
 use rusqlite::{Connection, Row, params};
 use uuid::Uuid;
@@ -656,7 +656,7 @@ pub fn write(path: &Path, manifest: &FieldManifest, data: &Records) -> Result<()
 
 /// A deterministic return bound to the River bend conformance map.
 pub fn make_fixture(path: &Path) -> Result<()> {
-    use carto_core::schema::published::{FORMAT_MAJOR, FORMAT_MINOR};
+    use carto_core::published::{FORMAT_MAJOR, FORMAT_MINOR};
     ensure!(
         path.extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("bcfield")),

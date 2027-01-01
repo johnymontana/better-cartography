@@ -1,7 +1,7 @@
 //! Bounded tile codecs and reference rendering for the draft Reader.
 use crate::Reader;
 use anyhow::{Context, Result, bail, ensure};
-use carto_core::schema::published::{
+use carto_core::published::{
     compose::{check_premultiplied, compose_tile},
     manifest::{PlaneRole, Sheet},
     tiles::{MAX_TILE_BYTES, TILE_PX, tile_size},
@@ -363,7 +363,7 @@ fn load_plane(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use carto_core::schema::published::{
+    use carto_core::published::{
         schema,
         tiles::{level_for, zoom_limits},
     };

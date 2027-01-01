@@ -3,7 +3,7 @@
 use super::{Path, Result, fs, json, pixels};
 use crate::{Reader, container};
 use anyhow::{bail, ensure};
-use carto_core::schema::published::{manifest::Integrity, schema::MAX_MANIFEST};
+use carto_core::published::{manifest::Integrity, schema::MAX_MANIFEST};
 use rusqlite::Connection;
 use serde_json::Value;
 

@@ -1,6 +1,6 @@
 //! Test the same committed bytes that the Swift package will consume.
 use anyhow::Result;
-use carto_core::schema::published::{schema, tiles::level_for};
+use carto_core::published::{schema, tiles::level_for};
 use carto_published::{Reader, Writer, fixtures, verify};
 use rusqlite::Connection;
 use serde_json::{Value, json};

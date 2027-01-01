@@ -4,7 +4,7 @@
 use std::{collections::HashSet, fs, io::Read, path::Path};
 
 use anyhow::{Context, Result, bail, ensure};
-use carto_core::schema::published::{
+use carto_core::published::{
     field,
     integrity::DigestWriter,
     manifest::{Format, Integrity, IntegrityTable},
