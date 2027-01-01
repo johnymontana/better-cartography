@@ -152,6 +152,8 @@ struct TerrainVectorRecipeTests {
         let source = try addElevation(to: document)
         manager.endUndoGrouping()
         let engine = document.engine
+        // The editor refuses an input that the document state does not list.
+        document.state.refresh(from: engine)
         let before = engine.revision()
         _ = try AgentClassReview.sourceDetail(source, engine: engine)
         for plan in [TerrainClassPlan.slope, .aspect] {
@@ -163,7 +165,7 @@ struct TerrainVectorRecipeTests {
                 #expect(editor.problem != nil)
                 editor.draft.boundaries = plan.boundaries
             }
-            let task = try #require(editor.start())
+            let task = try #require(editor.start(), "\(editor.problem ?? "No problem reported")")
             await task.value
             let count = try #require(editor.run.featureCount)
             #expect(count > 0)
