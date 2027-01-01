@@ -2,7 +2,7 @@
 
 [Milestone 21](https://github.com/johnymontana/better-cartography/milestone/21) · [Execution index #1229](https://github.com/johnymontana/better-cartography/issues/1229) · [Asset handoff #1223](https://github.com/johnymontana/better-cartography/issues/1223)
 
-This post-1.0 proposal supersedes the frame-only plan. A scene has durable identity without a page. A Terrain Frame references a scene view. Model, web and fabrication profiles consume the same verified scene revision. Each destination has independent fidelity and disclosure requirements.
+This proposal of 2026-12-28 supersedes the frame-only plan. Status on 2026-12-31: the owner selected milestone 21 for implementation in full; [#1267](https://github.com/johnymontana/better-cartography/issues/1267) stays open as the owner's gate. The plan and the PDFs keep their "For decision, unscheduled" wording as a dated snapshot. A scene has durable identity without a page. A Terrain Frame references a scene view. Model, web and fabrication profiles consume the same verified scene revision. Each destination has independent fidelity and disclosure requirements.
 
 - [Editable plan](plan.md) and [illustrated plan](plan.pdf) share section numbers. Pages 6, 8, 12, 13 and 15 show the proposed scene, drone intake, camera, visibility and proof screens.
 - [Research](research.pdf) covers competing tools, data formats and the USGS experiment. Its earlier frame-only scope is historical.
@@ -11,7 +11,7 @@ This post-1.0 proposal supersedes the frame-only plan. A scene has durable ident
 
 ## Handoff against main
 
-The two plan formats preserve the original c1c326a5 snapshot. At the planning handoff (43ad539b), [AGENTS.md](../../../AGENTS.md) places M5.2 (#1091) between M5 and M5.1. M5 sign-offs remain separate. [#420](https://github.com/johnymontana/better-cartography/issues/420) governs selection. Creating this backlog does not change sequencing. #88 is inspection research. #89 owns the portable MapLibre/PMTiles baseline. Coordinate with them without double-counting their evidence.
+The two plan formats preserve the original c1c326a5 snapshot. At the planning handoff (43ad539b), [AGENTS.md](../../../AGENTS.md) places M5.2 (#1091) between M5 and M5.1. M5 sign-offs remain separate. [#420](https://github.com/johnymontana/better-cartography/issues/420) governed selection, and creating this backlog did not change sequencing; for milestone 21 the owner's direction of 2026-12-31 supersedes both. #88 is inspection research. #89 owns the portable MapLibre/PMTiles baseline. Coordinate with them without double-counting their evidence.
 
 Use the active native shell when work begins. Coordinate [Studio UI #1218](https://github.com/johnymontana/better-cartography/issues/1218) surfaces as follows. Workbench owns sources, scenes and flights. Drawing Board owns placed frames and type. Proof Room owns review and export. Preserve the same operations, keyboard behavior, accessibility and IDs in whichever shell is then current. Do not maintain two UIs. The concepts are proposals, not screenshots of shipped features.
 
