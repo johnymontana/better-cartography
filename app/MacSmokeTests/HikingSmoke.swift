@@ -255,7 +255,10 @@ extension Journey {
         // The west shore's translucent relief needs an extra surface. Bound
         // the 2× drawable before import, keeping the full extent and Final render.
         if sample == .westShore && window.backingScaleFactor > 1 {
-            window.setContentSize(Self.retinaTerrainSize)
+            var frame = window.frame
+            frame.size = NSSize(width: MapShellLayout.inspectorCollapseWidth,
+                                height: MapShellLayout.minimumWindowHeight)
+            window.setFrame(frame, display: true)
         }
         try await run(.terrain)
         let source = repo.appending(path: sample.elevation)
@@ -343,11 +346,20 @@ extension Journey {
         try await confirm(.contours, lines)
         try await confirm(.trails, trail)
         try await confirm(.sites, sites)
+        // The layer checks can finish while relief is still rendering. Do
+        // not start both proposal previews on top of that first render.
+        try await wait("Final hiking relief before design") {
+            try engine.terrainRenderStatus().contains {
+                $0.layerId == elevation && $0.stage == .ready && $0.displayedQuality == .final
+                    && !$0.compatibleFallback
+            } && !engine.lastFrameWasStale()
+        }
         try await run(.design)
         let proposal = document.proposalModel
         try await wait("Trail and landmark comparison") { !proposal.isBusy }
-        XCTAssertTrue(proposal.canApply, proposal.message ?? chat.rows.last?.text ?? "Missing style review")
-        XCTAssertEqual(proposal.record?.targets, [trail, sites])
+        let comparison = try XCTUnwrap(proposal.canApply ? proposal.record : nil,
+                                       proposal.message ?? chat.rows.last?.text ?? "Missing style review")
+        XCTAssertEqual(comparison.targets, [trail, sites])
         XCTAssertTrue(chat.hike === guide)
         XCTAssertNil(chat.workflow, "The hiking design must not also offer a separate PNG workflow")
         try capture(window, "\(slug)-design")
