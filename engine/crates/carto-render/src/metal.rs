@@ -188,7 +188,7 @@ impl MetalRenderer {
                         budget
                             .control()
                             .with_resource_context(carto_terrain::NativeResourceContext::preview())
-                            .reserve_bytes(submission::CACHE_ALLOWANCE as u64)
+                            .reserve_bytes(carto_terrain::process_resources().skia_gpu_cache_bytes)
                     })
                     .map_err(submission::resource_error)?,
             );
@@ -211,7 +211,9 @@ impl MetalRenderer {
             .ok_or_else(|| RenderError::Gpu("could not create a Metal context".into()))?;
         // Pinned/in-flight resources may exceed this soft cache limit. Their
         // app-owned workload allowance is retained through native completion.
-        context.set_resource_cache_limit(submission::CACHE_ALLOWANCE);
+        context.set_resource_cache_limit(
+            carto_terrain::process_resources().skia_gpu_cache_bytes as usize,
+        );
         self.contexts_created += 1;
         Ok(context)
     }

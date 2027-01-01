@@ -14,11 +14,14 @@ fn xml(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// A stable package-relative cache directory for a tile URL.
+/// A stable cache directory for a tile URL. Keep the package-relative
+/// layout unless the host assigns a separate derived-cache root.
 pub fn tile_cache_path(package_dir: &Path, url: &str) -> PathBuf {
-    package_dir
-        .join("cache")
-        .join("tiles")
+    carto_terrain::process_resources()
+        .tile_cache_root
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| package_dir.join("cache").join("tiles"))
         .join(format!("{:x}", Sha1::digest(url.as_bytes())))
 }
 
