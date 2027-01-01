@@ -8,6 +8,16 @@ import XCTest
 /// A clean test process with its own preferences, sample copy and screenshot
 /// directory. Nothing here opens an existing package or drives another app.
 final class StudioSmokeTests: XCTestCase {
+    /// Journeys share a screenshot root, but may move or overwrite their own
+    /// sources and packages. Use the test name even inside shared setup helpers.
+    @MainActor
+    func fixtureDirectory(in root: URL) throws -> URL {
+        let folder = name.filter { $0.isLetter || $0.isNumber }
+        let directory = root.appending(path: folder, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        return directory
+    }
+
     @MainActor
     func testStudioFileIdentity() async throws {
         do { try await exerciseFileIdentity() }

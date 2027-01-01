@@ -133,6 +133,14 @@ pub(crate) fn inventory(project: &Project) -> Result<Vec<ManagedTerrainFile>, Se
     visit(&project.layers, &mut files)?;
     Ok(files.into_values().collect())
 }
+fn working_copy_root() -> PathBuf {
+    carto_terrain::process_resources()
+        .working_copy_root
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(tempfile::env::temp_dir)
+}
+
 fn control() -> TerrainReadControl {
     TerrainReadControl::new(128 * 1024 * 1024).expect("positive package I/O budget")
 }
@@ -219,7 +227,7 @@ impl PackageWriteSnapshot {
         let working = Arc::new(
             tempfile::Builder::new()
                 .prefix("carto-package-write-")
-                .tempdir()
+                .tempdir_in(working_copy_root())
                 .map_err(|e| fail(e.to_string()))?,
         );
         let database = if let Some(db) = self.database {
@@ -920,7 +928,7 @@ impl PreparedPackageRead {
         let working = Arc::new(
             tempfile::Builder::new()
                 .prefix("carto-package-read-")
-                .tempdir()
+                .tempdir_in(working_copy_root())
                 .map_err(|e| fail(e.to_string()))?,
         );
         let (database, fingerprint) = if let Some(source) = header.database_path(&original)? {

@@ -14,6 +14,7 @@ CHECKS=(
   'engine/.cargo/config.toml|s/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p|iOS'
   "app/Packages/CartoEngine/Package.swift|$swift_platforms"
   "app/Packages/CartoAgent/Package.swift|$swift_platforms"
+  'app/Packages/CartoResources/Package.swift|s/^[[:space:]]*platforms:[[:space:]]*\[\.macOS("\([0-9.]*\)"),[[:space:]]*\.iOS("\1")\].*/\1/p'
   'deps/triplets/arm64-osx-release.cmake|s/^[[:space:]]*set(VCPKG_OSX_DEPLOYMENT_TARGET[[:space:]]*"\([0-9.]*\)").*/\1/p'
   'app/iOS/project.yml|s/^[[:space:]]*iOS:[[:space:]]*"\([0-9.]*\)".*/\1/p'
 )
