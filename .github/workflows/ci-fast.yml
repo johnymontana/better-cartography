@@ -65,6 +65,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/linux-rust
+      - name: Probe the Linux SQLite writer link (R 03 draft)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft && github.head_ref == 'issue-1545-publish-measurements'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgdal-dev libproj-dev proj-data libsqlite3-dev pkg-config
+          prototypes/publish/sqlite/check.sh host
       - name: Format
         working-directory: engine
         run: cargo fmt --all --check

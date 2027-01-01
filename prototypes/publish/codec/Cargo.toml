@@ -1,0 +1,12 @@
+[package]
+name = "s10-codecs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+flate2 = "=1.1.10"
+jpeg-encoder = "=0.7.1"
+png = "=0.18.1"
+zune-core = "=0.5.3"
+zune-jpeg = "=0.5.15"
