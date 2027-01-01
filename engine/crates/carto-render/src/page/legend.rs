@@ -138,8 +138,8 @@ enum Sample {
         outside_pt: f64,
         source_label: String,
     },
-    /// A single discrete raster class.
-    Class(Color),
+    /// A class has a stable dataset key and a separate human-readable label.
+    Class { color: Color, source_label: String },
     /// A ramp bar.
     Bar(Vec<GradientStop>),
 }
@@ -421,6 +421,7 @@ fn candidates(
                     for (index, ((n, _, name), (_, color))) in
                         legend_data.classes.iter().zip(stops).enumerate()
                     {
+                        let source_label = format!("{n} · {name}");
                         out.push(Candidate {
                             id: LegendEntryId {
                                 layer_id: layer.id,
@@ -428,9 +429,12 @@ fn candidates(
                                 rule_name: format!("{}-{n}", legend_data.dataset_id),
                             },
                             layer_name: layer.name.clone(),
-                            label: format!("{n} · {name}"),
+                            label: source_label.clone(),
                             kind: SampleKind::Fill,
-                            sample: Sample::Class(*color),
+                            sample: Sample::Class {
+                                color: *color,
+                                source_label,
+                            },
                         });
                     }
                 }
@@ -624,7 +628,9 @@ pub fn override_list(
             if let Some(key) = id {
                 orphans.remove(&key);
             }
-            let source_label = if let Sample::Magnitude { source_label, .. } = &c.sample {
+            let source_label = if let Sample::Magnitude { source_label, .. }
+            | Sample::Class { source_label, .. } = &c.sample
+            {
                 source_label.clone()
             } else if c.id.rule_name.trim().is_empty() {
                 c.layer_name.clone()
@@ -921,7 +927,7 @@ pub(super) fn legend_group(
                     )
                 }
             }
-            Sample::Class(color) => legend_sample::ramp_bar(
+            Sample::Class { color, .. } => legend_sample::ramp_bar(
                 &ramp_stops(&[*color, *color]),
                 g.sample_w,
                 g.sample_h,

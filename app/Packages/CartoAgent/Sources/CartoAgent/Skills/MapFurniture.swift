@@ -9,6 +9,7 @@ extension PageComposition {
         let items: [Art]
         let frame: Frame
         let layers: [Layer]
+        private let selection: Selection
 
         struct Layer: Decodable, Sendable {
             let layerId, name, kind: String
@@ -71,7 +72,20 @@ extension PageComposition {
                 hiddenDepth = layer.frameVisible ? nil : layer.depth
                 if layer.frameVisible, layer.kind != "group" { visible.append(layer) }
             }
-            return Self(page: page, items: items.filter { $0.pageId == page.id }, frame: frame, layers: visible)
+            return Self(page: page, items: items.filter { $0.pageId == page.id }, frame: frame,
+                        layers: visible, selection: selection)
+        }
+
+        /// Changing or clearing the Layout selection does not advance the project revision.
+        func verifySelection(_ session: inout Dispatch) throws {
+            let current: Selection = try session.call("host.selection.get")
+            guard current.selectedArtIds == selection.selectedArtIds,
+                  current.activePageId == selection.activePageId,
+                  selection.stale?.isEmpty == true, current.stale?.isEmpty == true,
+                  current.selectedArtIds.isEmpty && current.activePageId == nil ||
+                    (selection.revision == session.revision && current.revision == session.revision) else {
+                throw Block("The selected page or frame changed. Review again.")
+            }
         }
 
         func verify(_ session: inout Dispatch) throws {
