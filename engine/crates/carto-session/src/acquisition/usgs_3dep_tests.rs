@@ -1296,3 +1296,238 @@ mod project {
         assert!(s.list_layers().is_empty());
     }
 }
+
+mod seamless {
+    use super::*;
+    use carto_catalog::{S1mKind, S1mTile};
+    use carto_testkit::catalog::usgs_seamless as fx;
+
+    fn query(s: &mut Session) -> carto_catalog::ElevationProductSearch {
+        s.catalog_query_elevation_products(ElevationProductQuery {
+            dataset_id: fx::DATASET.into(),
+            area: AreaKind::MapExtent,
+            accept: vec![],
+            project_id: None,
+            utm_zone: None,
+        })
+        .unwrap()
+    }
+
+    fn serve(server: &FaultServer, evidence: bool) -> (Session, String) {
+        let path = route(server, "3dep-s1m", fx::AREA, 0);
+        fx::serve(server, &path, evidence);
+        (session_at(server, fx::AREA), path)
+    }
+
+    #[test]
+    fn s1m_listed_length_is_only_an_estimate_and_coverage_does_not_substitute_a_survey() {
+        let server = FaultServer::start();
+        let (mut s, path) = serve(&server, true);
+        let p = plan_named(&s, fx::DATASET, None);
+        assert!(!p.acquirable && server.requests().is_empty());
+        let body = fx::json(&server, "products.json").replace("1048564", "447032905");
+        server.set_resource(
+            &path,
+            Resource::new(body.into_bytes(), "\"listing\"", "application/json"),
+        );
+        let first = fx::route(fx::TILES[0], "tif");
+        server.script(
+            &first,
+            vec![Fault::Status {
+                code: 206,
+                body: vec![73],
+                headers: vec![
+                    ("Content-Range".into(), "bytes 0-0/447032917".into()),
+                    ("ETag".into(), "\"verified-86\"".into()),
+                ],
+            }],
+        );
+        let search = query(&mut s);
+        assert!(search.stored, "{:?}", search.conflicts);
+        let selected = search.selection.unwrap();
+        let file = &selected.assets[0];
+        assert_eq!(file.bytes, Some(447032917));
+        assert_eq!(file.etag.as_deref(), Some("\"verified-86\""));
+        let record = file.item.as_ref().unwrap().seamless.as_ref().unwrap();
+        assert_eq!(record.listed_bytes, 447032905);
+        let count = server.requests().len();
+        let plan = plan_named(&s, fx::DATASET, None);
+        assert!(plan.acquirable && plan.estimates.download_bytes.value.is_none());
+        assert_eq!(count, server.requests().len());
+        server.set_resource(
+            &path,
+            Resource::new(
+                br#"{"total":0,"errors":[],"items":[]}"#.to_vec(),
+                "\"empty\"",
+                "application/json",
+            ),
+        );
+        let absent = query(&mut s);
+        assert!(!absent.stored && absent.selection.is_none());
+        assert!(absent.conflicts[0].reason.contains("usgs.3dep-1m"));
+        assert!(!plan_named(&s, fx::DATASET, None).acquirable);
+        assert!(s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn s1m_footprints_and_native_seam_survive_offline_reopen() {
+        let server = FaultServer::start();
+        let (mut s, _) = serve(&server, true);
+        let search = query(&mut s);
+        assert!(search.stored, "{:?}", search.conflicts);
+        let plan = plan_named(&s, fx::DATASET, None);
+        let result = add(&mut s, plan);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Florida.bcarto");
+        s.save_package(&path).unwrap();
+        drop(server);
+        let mut opened = Session::open_package(&path).unwrap();
+        let id = &result.layer.id;
+        let snapshot = opened.layer_source(id).unwrap().unwrap().snapshot;
+        assert_eq!(snapshot, result.snapshot);
+        let tiles: Vec<&S1mTile> = snapshot
+            .resolved_assets
+            .iter()
+            .filter_map(|a| a.item.as_ref()?.seamless.as_ref())
+            .collect();
+        assert_eq!(tiles.len(), 2);
+        // The assistant needs this saved generation, not a fresh lookup
+        // at the current view. No selection must never default to a layer.
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let revision = opened.revision();
+        let inspect = || {
+            crate::InvokeRequest::new(
+                "catalog.source.describe",
+                serde_json::json!({"layer_id": id, "selected_s1m_only": true}),
+            )
+        };
+        assert!(matches!(
+            opened.invoke(inspect()),
+            crate::Outcome::ValidationError { .. }
+        ));
+        opened
+            .set_host_context(crate::HostContext {
+                document_id: opened.document_id().to_string(),
+                revision,
+                selected_layer_ids: vec![id.clone()],
+                selected_feature_ids: vec![],
+                selected_label_ids: vec![],
+                selected_art_ids: vec![],
+                active_page_id: None,
+                selected_text_range: None,
+                view_extent: Bbox::new(-1., -1., 2., 2.),
+                canvas_size: (800, 600),
+            })
+            .unwrap();
+        let crate::Outcome::Success { result: saved, .. } = opened.invoke(inspect()) else {
+            panic!("Expected an offline inspection of the reopened grid");
+        };
+        assert_eq!(saved["release_id"], snapshot.release.id);
+        let lines = saved["seamless_evidence"].to_string();
+        for label in [
+            "EPSG:6350",
+            "survey (lidar)",
+            "backfill blend",
+            "coarser backfill",
+            "interpolated fill",
+            "unknown",
+            "example region",
+        ] {
+            assert!(lines.contains(label), "{lines}");
+        }
+        assert!(saved.to_string().len() <= 8192 && !saved.to_string().contains("http"));
+        assert_eq!(opened.revision(), revision);
+        let doc = opened.terrain_document(id).unwrap();
+        let control = TerrainReadControl::new(64 << 20).unwrap();
+        let store = opened
+            .terrain_assets
+            .materialize(&doc.managed_files, &control)
+            .unwrap();
+        let file = doc
+            .managed_files
+            .iter()
+            .find(|f| f.path.ends_with(".tif"))
+            .unwrap();
+        let raster = gdal::Dataset::open(store.root().unwrap().path().join(&file.path)).unwrap();
+        let gt = raster.geo_transform().unwrap();
+        assert_eq!(raster.spatial_ref().unwrap().auth_code().unwrap(), 6350);
+        assert_eq!([gt[1], gt[5]], [1., -1.]);
+        for (x, expected) in [
+            (1519995, S1mKind::Survey),
+            (1519997, S1mKind::BackfillBlend),
+            (1519999, S1mKind::Blend),
+            (1520000, S1mKind::Backfill),
+            (1520004, S1mKind::Interpolated),
+            (1520007, S1mKind::Survey),
+            (1520009, S1mKind::Unknown), // unsupported “non-lidar” record
+            (1520011, S1mKind::Unknown), // no polygon
+        ] {
+            let y = 445000;
+            let cell = tiles.iter().find_map(|t| t.cell(x, y)).unwrap();
+            assert_eq!(cell.centre, [x as f64 + 0.5, y as f64 + 0.5]);
+            assert_eq!(cell.kind, expected);
+            if expected == S1mKind::BackfillBlend {
+                assert_eq!(cell.secondary.as_deref(), Some("Example_coarse"));
+            }
+            if x == 1520009 {
+                assert_eq!(cell.workunit.as_deref(), Some("Unsupported"));
+            }
+            let read = |ds: &gdal::Dataset| {
+                let gt = ds.geo_transform().unwrap();
+                let offset = (x as isize - gt[0] as isize, gt[3] as isize - y as isize - 1);
+                assert_eq!(
+                    gdal::GeoTransformEx::apply(&gt, offset.0 as f64 + 0.5, offset.1 as f64 + 0.5),
+                    (cell.centre[0], cell.centre[1])
+                );
+                ds.rasterband(1)
+                    .unwrap()
+                    .read_as::<f32>(offset, (1, 1), (1, 1), None)
+                    .unwrap()
+                    .data()[0]
+            };
+            let original = gdal::Dataset::open(fx::path(&format!("{}.tif", cell.tile))).unwrap();
+            assert_eq!(read(&raster), read(&original));
+        }
+    }
+
+    #[test]
+    fn s1m_missing_footprint_is_unknown_and_changed_validator_refuses_checkpoint() {
+        let server = FaultServer::start();
+        let (mut s, _) = serve(&server, false);
+        let selection = query(&mut s).selection.unwrap();
+        let tile = selection.assets[0]
+            .item
+            .as_ref()
+            .unwrap()
+            .seamless
+            .as_ref()
+            .unwrap();
+        assert_eq!(tile.cell(1519995, 445000).unwrap().kind, S1mKind::Unknown);
+        let p = plan_named(&s, fx::DATASET, None);
+        let dir = tempfile::tempdir().unwrap();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        let first = fx::route(fx::TILES[0], "tif");
+        let last = fx::route(fx::TILES[1], "tif");
+        server.script(&last, vec![Fault::Reset]);
+        assert!(
+            s.run_acquisition(p.clone(), Default::default(), Default::default())
+                .is_err()
+        );
+        let prior = s.catalog_transfer_status(&p.plan_id).unwrap();
+        assert!(prior.can_resume && prior.delivery.is_none());
+        let mut changed = fx::file(fx::TILES[0]);
+        changed.etag = Some("\"replacement\"".into());
+        server.set_resource(&first, changed);
+        let before = server.requests_for(&first).len();
+        assert!(
+            s.resume_acquisition(p, &prior.attempt.unwrap().job_id, Default::default())
+                .is_err()
+        );
+        assert!(
+            server.requests_for(&first)[before..]
+                .iter()
+                .all(|r| r.method == "HEAD")
+        );
+        assert!(s.list_layers().is_empty());
+    }
+}

@@ -55,7 +55,7 @@ use carto_core::art::transform::{Affine, compose, rotation, translation};
 use carto_core::art::{ArtNode, FrameView, IDENTITY, frame};
 use carto_core::display_list::{Group, Item, Path};
 use carto_core::geo::Bbox;
-use carto_core::{LayerId, Project};
+use carto_core::{Layer, LayerId, LayerKind, Project};
 use carto_data::Database;
 
 use super::PageCompileError;
@@ -168,9 +168,19 @@ fn box_path(w: f64, h: f64) -> Path {
     p
 }
 
-/// The group of one visible, validated frame (see the module
-/// documentation). Without `db` the frame draws its fill and neatline and,
-/// when the project has layers, a warning saying the map was not drawn.
+// A terrain-only document has no vector database. Its empty scene groups
+// still carry clipping, opacity and transforms for page export to hydrate.
+fn terrain_only(layer: &Layer) -> bool {
+    match &layer.kind {
+        LayerKind::Terrain { .. } => true,
+        LayerKind::Group { children } => children.iter().all(terrain_only),
+        _ => false,
+    }
+}
+
+/// The group of one visible, validated frame (see the module documentation).
+/// If a map needs a database and none is open, keep its fill and neatline
+/// and warn about the missing map.
 pub(super) fn frame_group(
     f: &FrameNode<'_>,
     project: &Project,
@@ -189,7 +199,12 @@ pub(super) fn frame_group(
     } = *f;
     let mut items = frame::background_items(w, h, &node.appearance);
     match db {
-        Some(db) => {
+        None if project.layers.is_empty() => {}
+        None if !project.layers.iter().all(terrain_only) => warnings.push(format!(
+            "map frame “{}”: its map was not drawn because the project has no map data open",
+            node.name
+        )),
+        _ => {
             let (project, missing) = frame_project(project, view);
             warnings.extend(missing.into_iter().map(|id| {
                 format!(
@@ -214,12 +229,23 @@ pub(super) fn frame_group(
                     page_deg,
                 });
             }
-            let dl =
-                build_scene_with(db, &project, &vp, scene).map_err(|e| PageCompileError::Map {
-                    id: node.id,
-                    name: node.name.clone(),
-                    message: e.to_string(),
-                })?;
+            let dl = match db {
+                Some(db) => build_scene_with(db, &project, &vp, scene),
+                None => vp.validate().map(|()| {
+                    crate::scene::assemble(
+                        &project,
+                        &vp,
+                        scene.labels,
+                        scene.turn.as_ref(),
+                        &mut |_| None,
+                    )
+                }),
+            }
+            .map_err(|e| PageCompileError::Map {
+                id: node.id,
+                name: node.name.clone(),
+                message: e.to_string(),
+            })?;
             warnings.extend(
                 dl.warnings
                     .into_iter()
@@ -231,11 +257,6 @@ pub(super) fn frame_group(
             }
             items.push(Item::Group(map));
         }
-        None if !project.layers.is_empty() => warnings.push(format!(
-            "map frame “{}”: its map was not drawn because the project has no map data open",
-            node.name
-        )),
-        None => {}
     }
     items.extend(super::grid::grid_items(
         f,

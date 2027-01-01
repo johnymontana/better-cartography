@@ -1,0 +1,34 @@
+{
+  "total": 2,
+  "items": [
+    {
+      "sourceId": "000000000000000000170a70",
+      "title": "S1M n0450e1510 20260821",
+      "publicationDate": "2026-08-21",
+      "sizeInBytes": 1048564,
+      "format": "GeoTIFF",
+      "boundingBox": {
+        "minX": -81.01,
+        "maxX": -80.76,
+        "minY": 25.91,
+        "maxY": 26.03
+      },
+      "downloadURL": "{{base}}/StagedProducts/Elevation/S1M/n04e15/n0450e1510/S1M_n0450e1510_20260821.tif"
+    },
+    {
+      "sourceId": "000000000000000000173180",
+      "title": "S1M n0450e1520 20260821",
+      "publicationDate": "2026-08-21",
+      "sizeInBytes": 1048564,
+      "format": "GeoTIFF",
+      "boundingBox": {
+        "minX": -81.01,
+        "maxX": -80.76,
+        "minY": 25.91,
+        "maxY": 26.03
+      },
+      "downloadURL": "{{base}}/StagedProducts/Elevation/S1M/n04e15/n0450e1520/S1M_n0450e1520_20260821.tif"
+    }
+  ],
+  "errors": []
+}

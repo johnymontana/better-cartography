@@ -1,7 +1,155 @@
 {
   "schema_version": 1,
-  "cached_on": "2026-12-28",
+  "cached_on": "2026-12-29",
+  "include_census": true,
+  "include_hydrosheds": true,
   "descriptors": [
+    {
+      "id": "firms.viirs-noaa20-1d",
+      "provider_id": "firms",
+      "provider_name": "NASA FIRMS",
+      "product": "viirs-noaa20-1d",
+      "title": "FIRMS · Recent fires · Thermal detections · 1 day",
+      "summary": "VIIRS NOAA-20 near-real-time thermal detection points. A hot pixel need not be a wildfire. Cloud, smoke and overpass gaps can hide fires. Never use for life safety or route decisions.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "pinned": false,
+        "note": "Today (UTC) from VIIRS_NOAA20_NRT. Retrieved only on Add."
+      },
+      "licence": {
+        "status": "known",
+        "name": "NASA Earth Science Data and Information Policy",
+        "url": "https://www.earthdata.nasa.gov/data/tools/firms/citation",
+        "attribution": "NASA FIRMS, LANCE / EOSDIS, VIIRS NOAA-20 near-real-time active fire data. Science archive VJ114IMG.002, doi:10.5067/VIIRS/VJ114IMG.002.",
+        "restrictions": [
+          "Do not use for preservation of life or property."
+        ],
+        "note": "Near-real-time products may be revised. Use the standard science archive for research."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "observed_utc",
+          "data_type": "text",
+          "doc": "Observation time in UTC"
+        },
+        {
+          "name": "instrument",
+          "data_type": "text",
+          "doc": "Instrument and satellite"
+        },
+        {
+          "name": "confidence",
+          "data_type": "text",
+          "doc": "VIIRS detection confidence"
+        },
+        {
+          "name": "processing",
+          "data_type": "text",
+          "doc": "FIRMS processing version"
+        }
+      ],
+      "sample_rows": [],
+      "detail": "375 m nominal VIIRS fire pixel, point at its centre",
+      "source_location": "https://firms.modaps.eosdis.nasa.gov/api/area/",
+      "network": {
+        "destination_host": "firms.modaps.eosdis.nasa.gov",
+        "sends": "MAP_KEY in the HTTPS path, VIIRS_NOAA20_NRT, west/south/east/north and 1 day. NASA allows 5,000 transactions per 10 minutes. One request may use several.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "firms"
+        }
+      },
+      "keywords": [
+        "fires",
+        "fire",
+        "recent",
+        "hotspots",
+        "hazard",
+        "viirs",
+        "thermal",
+        "detections",
+        "wildfire"
+      ],
+      "estimate_basis": "One CSV request. Detection count is unknown. At most 2 MiB or 5,000 observations."
+    },
+    {
+      "id": "firms.viirs-noaa20-3d",
+      "provider_id": "firms",
+      "provider_name": "NASA FIRMS",
+      "product": "viirs-noaa20-3d",
+      "title": "FIRMS · Recent fires · Thermal detections · 3 days",
+      "summary": "VIIRS NOAA-20 near-real-time thermal detection points. A hot pixel need not be a wildfire. Cloud, smoke and overpass gaps can hide fires. Never use for life safety or route decisions.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "pinned": false,
+        "note": "Today and two preceding dates (UTC) from VIIRS_NOAA20_NRT. Retrieved only on Add."
+      },
+      "licence": {
+        "status": "known",
+        "name": "NASA Earth Science Data and Information Policy",
+        "url": "https://www.earthdata.nasa.gov/data/tools/firms/citation",
+        "attribution": "NASA FIRMS, LANCE / EOSDIS, VIIRS NOAA-20 near-real-time active fire data. Science archive VJ114IMG.002, doi:10.5067/VIIRS/VJ114IMG.002.",
+        "restrictions": [
+          "Do not use for preservation of life or property."
+        ],
+        "note": "Near-real-time products may be revised. Use the standard science archive for research."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "observed_utc",
+          "data_type": "text",
+          "doc": "Observation time in UTC"
+        },
+        {
+          "name": "instrument",
+          "data_type": "text",
+          "doc": "Instrument and satellite"
+        },
+        {
+          "name": "confidence",
+          "data_type": "text",
+          "doc": "VIIRS detection confidence"
+        },
+        {
+          "name": "processing",
+          "data_type": "text",
+          "doc": "FIRMS processing version"
+        }
+      ],
+      "sample_rows": [],
+      "detail": "375 m nominal VIIRS fire pixel, point at its centre",
+      "source_location": "https://firms.modaps.eosdis.nasa.gov/api/area/",
+      "network": {
+        "destination_host": "firms.modaps.eosdis.nasa.gov",
+        "sends": "MAP_KEY in the HTTPS path, VIIRS_NOAA20_NRT, west/south/east/north and 3 days. NASA allows 5,000 transactions per 10 minutes. One request may use several.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "firms"
+        }
+      },
+      "keywords": [
+        "fires",
+        "fire",
+        "recent",
+        "hotspots",
+        "hazard",
+        "viirs",
+        "thermal",
+        "detections",
+        "wildfire"
+      ],
+      "estimate_basis": "One CSV request. Detection count is unknown. At most 2 MiB or 5,000 observations."
+    },
     {
       "id": "ffla.montana-lookouts",
       "provider_id": "ffla",
@@ -489,6 +637,86 @@
         "surface model"
       ],
       "estimate_basis": "The local index counts available degree cells. The COG directory and compressed size of the native blocks are known only during Add.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "swisstopo.swissalti3d",
+      "provider_id": "swisstopo",
+      "provider_name": "Federal Office of Topography swisstopo",
+      "product": "swissalti3d",
+      "title": "swissALTI3D",
+      "summary": "Bare-earth Alpine terrain for Switzerland and Liechtenstein on the LV95 grid. Pick 0.5 m or 2 m spacing and a survey edition. Some cells are oversampled.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "bounds": {
+          "west": 5.9503666,
+          "south": 45.7213375,
+          "east": 10.4998461,
+          "north": 47.8216742
+        }
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-12-29",
+        "note": "STAC 1.0.0. Each reviewed survey pins the production item date, tile, spacing and published file checksum. An edition year is not a measurement date."
+      },
+      "licence": {
+        "status": "known",
+        "name": "swisstopo open government data (production only)",
+        "url": "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+        "attribution": "Federal Office of Topography swisstopo",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Use, adaptation and commercial distribution require credit. Only production COGs from data.geo.admin.ch are accepted. The product page’s demonstration files are for tests only and may not be included in products."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Terrain height in LN02 metres (EPSG:5728)."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "LN02 (EPSG:5728)",
+        "native_resolution_m": null,
+        "nodata": "-9999"
+      },
+      "detail": "0.5 m or 2 m posting · LV95 / LN02 metres",
+      "source_location": "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissalti3d",
+      "network": {
+        "destination_host": "data.geo.admin.ch",
+        "sends": "HTTPS STAC search sends the area including a two-cell halo. Add rechecks metadata and reads conditional GeoTIFF ranges.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "swissALTI3D",
+        "swisstopo",
+        "elevation",
+        "switzerland",
+        "alpine",
+        "alps",
+        "matterhorn",
+        "half-metre",
+        "dem",
+        "dtm",
+        "lv95",
+        "ln02",
+        "terrain"
+      ],
+      "estimate_basis": "Review the matching 1 km tiles, then read only the native resolution windows needed by the analysis and its two-cell halo.",
       "pinned_assets": [],
       "feature_count": null
     },
@@ -1054,6 +1282,7 @@
         "borders",
         "states",
         "nations",
+        "national",
         "political",
         "world",
         "basemap"
@@ -1551,6 +1780,7 @@
         "borders",
         "states",
         "nations",
+        "national",
         "political",
         "world",
         "basemap"
@@ -4279,6 +4509,187 @@
       }
     },
     {
+      "id": "overture.addresses",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "addresses",
+      "title": "Addresses",
+      "summary": "Address points with street, number, postal city and country where available. Local use only.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Permissive licences by address source",
+        "url": "https://docs.overturemaps.org/attribution/#addresses",
+        "attribution": "Overture Maps Foundation and contributing address sources",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "For local inspection and processing only in this build.",
+          "Printing, embedding and redistribution require separate source review and are blocked."
+        ],
+        "note": "This edition combines national, state and municipal sources with different credit and use terms, including Australia G-NAF, Statistics Canada and US NAD. Check https://docs.overturemaps.org/attribution/#addresses before use. Do not use for mailing or identification."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "street",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "number",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "postcode",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "postal_city",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "country",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=addresses/type=address/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture address id",
+        "stability": "match within this release only, subject to source changes"
+      },
+      "keywords": [
+        "address",
+        "postcode",
+        "postal",
+        "street"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.building_parts",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "building_parts",
+      "title": "Building parts",
+      "summary": "Individual sections of a structure, linked to their parent building.",
+      "geometry": "polygons",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#buildings."
+        ],
+        "note": "https://docs.overturemaps.org/attribution/#buildings lists OpenStreetMap contributors and Microsoft Global ML Building Footprints (ODbL), Esri Community Maps contributors, Google Open Buildings, Qian Shi et al. (doi:10.5281/zenodo.8174931) and BTN 2024 ign.es (CC BY 4.0), USGS 3DEP and the City of Vancouver (Open Government Licence – Vancouver)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "building_id",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "height",
+          "data_type": "DOUBLE",
+          "doc": null
+        },
+        {
+          "name": "min_height",
+          "data_type": "DOUBLE",
+          "doc": null
+        },
+        {
+          "name": "num_floors",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=buildings/type=building_part/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "sections",
+        "roofs",
+        "height"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "overture.buildings",
       "provider_id": "overture",
       "provider_name": "Overture Maps Foundation",
@@ -4366,6 +4777,171 @@
       "feature_count": null
     },
     {
+      "id": "overture.connectors",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "connectors",
+      "title": "Transportation connectors",
+      "summary": "Junction points connecting transportation segments.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL."
+        ],
+        "note": "https://docs.overturemaps.org/attribution/#transportation lists OpenStreetMap contributors and TomTom under the ODbL theme."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "version",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=transportation/type=connector/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "junctions",
+        "nodes",
+        "network"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.divisions",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "divisions",
+      "title": "Division areas",
+      "summary": "Administrative divisions as areas. Includes territorial and land boundaries.",
+      "geometry": "polygons",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation, geoBoundaries, Esri Community Maps contributors, Land Information New Zealand, © Microsoft – Maps Entity Variant Names",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#divisions."
+        ],
+        "note": "https://docs.overturemaps.org/attribution/#divisions lists OSM and Microsoft (ODbL), geoBoundaries, Esri Community Maps contributors and LINZ (CC BY 4.0)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "division_id",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "admin_level",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "country",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "is_land",
+          "data_type": "BOOLEAN",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=divisions/type=division_area/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "divisions",
+        "administration",
+        "regions",
+        "boundaries"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "overture.land_cover",
       "provider_id": "overture",
       "provider_name": "Overture Maps Foundation",
@@ -4425,6 +5001,91 @@
         "vegetation",
         "forest",
         "base"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.land_use",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "land_use",
+      "title": "Land use",
+      "summary": "Land use areas and lines by subtype, class and surface.",
+      "geometry": "mixed",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation, Daylight Map Distribution",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#base."
+        ],
+        "note": "Overture Base (ODbL). See https://docs.overturemaps.org/attribution/#base for sources, including © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium (CC BY 4.0), ETOPO1 (PDDL) and GLOBathy (CC0 assumed by Overture)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "class",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "surface",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=base/type=land_use/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "landuse",
+        "land",
+        "usage"
       ],
       "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],
@@ -4595,6 +5256,718 @@
         "network"
       ],
       "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.water",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "water",
+      "title": "Water",
+      "summary": "Water bodies, courses and points, including intermittent features.",
+      "geometry": "mixed",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation, Daylight Map Distribution",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#base."
+        ],
+        "note": "Overture Base (ODbL). See https://docs.overturemaps.org/attribution/#base for sources, including © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium (CC BY 4.0), ETOPO1 (PDDL) and GLOBathy (CC0 assumed by Overture)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "class",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "is_intermittent",
+          "data_type": "BOOLEAN",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=base/type=water/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "water",
+        "rivers",
+        "lakes",
+        "streams",
+        "hydrology"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "opentopography.usgs-1m",
+      "provider_id": "opentopography",
+      "provider_name": "OpenTopography",
+      "product": "usgs-1m",
+      "title": "OpenTopography · USGS 1 m",
+      "summary": "Review eligibility for a USGS 3DEP elevation subset via OpenTopography. Commercial integration and access to the restricted 1 m product are unconfirmed.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "USGS 3DEP project areas. Gaps and current availability are unknown."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "The USGS1m API option does not identify the upstream survey edition, a job or a pinned asset. No raster has been acquired."
+      },
+      "licence": {
+        "status": "check",
+        "name": "OpenTopography API Agreement",
+        "url": "https://opentopography.org/usageterms",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program. This work is based on API services provided by the OpenTopography Facility with support from the National Science Foundation under NSF Award Numbers 2410799, 2410800 & 2410801.",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "The data and API have separate terms. Enterprise permission and USGS 1 m eligibility require owner confirmation. No shared or embedded personal keys."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "unverified",
+          "doc": "Nominal 1 m terrain. Validate CRS, height datum, units and NoData on an authorized asset before use."
+        }
+      ],
+      "sample_rows": [],
+      "detail": "1 m nominal (USGS1m)",
+      "source_location": "https://portal.opentopography.org/API/usgsdem",
+      "network": {
+        "destination_host": "portal.opentopography.org",
+        "sends": "Nothing. Eligibility review is offline. A future authorized request would disclose the WGS 84 bounding box, dataset, format and API credential.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "terrain",
+        "usgs",
+        "3dep",
+        "1 meter",
+        "1 m",
+        "opentopography",
+        "usgs1m"
+      ],
+      "estimate_basis": "One uncompressed Float32 sample per square metre of the envelope, for comparison only.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "unavailable": "Review eligibility. Restricted to academic users. Commercial access needs Enterprise authorization for USGS 1 m."
+    },
+    {
+      "id": "usgs-water.monitoring-locations",
+      "provider_id": "usgs-water",
+      "provider_name": "USGS Water Data",
+      "product": "monitoring-locations",
+      "title": "Monitoring locations",
+      "summary": "USGS station identifiers and time zones. Distinct sites may share coordinates. Add locations before choosing a measurement.",
+      "geometry": "points",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, Water Data for the Nation, Monitoring locations",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "station_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "location_name",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "huc12",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "time_zone",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/monitoring-locations/items",
+      "network": {
+        "destination_host": "api.waterdata.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "station_id",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "monitoring locations",
+        "usgs water data"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-water.continuous",
+      "provider_id": "usgs-water",
+      "provider_name": "USGS Water Data",
+      "product": "continuous",
+      "title": "Streamflow and gage height",
+      "summary": "Choose confirmed stations and up to 31 UTC days of continuous measurements. Preserve source units, provisional readings and gaps. Missing values do not indicate zero flow.",
+      "geometry": "points",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, Water Data for the Nation, Streamflow and gage height",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "water_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "observation_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "station_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "time_series_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "parameter_code",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "observed_time",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "utc_offset",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "time_zone",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "unit_of_measure",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "value",
+          "data_type": "number",
+          "doc": null
+        },
+        {
+          "name": "approval_status",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "qualifier",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/continuous/items",
+      "network": {
+        "destination_host": "api.waterdata.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits. Observation requests also disclose confirmed station IDs, the parameter code and UTC dates.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "water_id",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "continuous",
+        "usgs water data"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-hydro.wbd",
+      "provider_id": "usgs-hydro",
+      "provider_name": "USGS National Hydrography",
+      "product": "wbd",
+      "title": "Watershed boundaries · HUC12",
+      "summary": "Watershed Boundary Dataset (WBD) subwatersheds. Keep original HUC12 codes, names and identifiers after clipping.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, The National Map, Watershed boundaries · HUC12",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "huc12",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "tnmid",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://hydro.nationalmap.gov/arcgis/rest/services/wbd/MapServer/6/query",
+      "network": {
+        "destination_host": "hydro.nationalmap.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "huc12",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "wbd",
+        "usgs national hydrography"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-hydro.flowlines",
+      "provider_id": "usgs-hydro",
+      "provider_name": "USGS National Hydrography",
+      "product": "flowlines",
+      "title": "3DHP · current project flowlines",
+      "summary": "Mapped project features only. Current 3D Hydrography Program coverage has gaps. NHD work units are excluded. Review retired hydrography separately.",
+      "geometry": "lines",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, The National Map, 3DHP · current project flowlines",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id3dhp",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "gnisidlabel",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "workunitid",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "featuretypelabel",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer/50/query",
+      "network": {
+        "destination_host": "hydro.nationalmap.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id3dhp",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "flowlines",
+        "usgs national hydrography"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-hydro.legacy-nhd",
+      "provider_id": "usgs-hydro",
+      "provider_name": "USGS National Hydrography",
+      "product": "legacy-nhd",
+      "title": "Retired NHD · legacy flowlines",
+      "summary": "Only legacy NHD work units exposed by 3DHP. These retired National Hydrography Dataset features may be outdated. Never used as automatic gap fill.",
+      "geometry": "lines",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, The National Map, Retired NHD · legacy flowlines",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id3dhp",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "gnisidlabel",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "workunitid",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "featuretypelabel",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer/50/query",
+      "network": {
+        "destination_host": "hydro.nationalmap.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id3dhp",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "legacy nhd",
+        "usgs national hydrography"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "fws-nwi.wetlands",
+      "provider_id": "fws-nwi",
+      "provider_name": "National Wetlands Inventory",
+      "product": "wetlands",
+      "title": "Wetland polygons · NWI",
+      "summary": "National Wetlands Inventory classifications from interpreted imagery. Review image dates separately. Coverage varies. Field verification is needed for boundaries and regulatory use.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.fws.gov/program/national-wetlands-inventory",
+        "attribution": "U.S. Fish and Wildlife Service, National Wetlands Inventory, Wetland polygons · NWI",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "GlobalID",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "ATTRIBUTE",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "WETLAND_TYPE",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer/0/query",
+      "network": {
+        "destination_host": "fwspublicservices.wim.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "GlobalID",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "wetlands",
+        "national wetlands inventory"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "fws-nwi.image-dates",
+      "provider_id": "fws-nwi",
+      "provider_name": "National Wetlands Inventory",
+      "product": "image-dates",
+      "title": "Wetland survey image dates",
+      "summary": "Most recent source imagery by mapping project. Check original image year and date, including partial or unknown dates. Imagery dates are not field survey dates.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.fws.gov/program/national-wetlands-inventory",
+        "attribution": "U.S. Fish and Wildlife Service, National Wetlands Inventory, Wetland survey image dates",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "OBJECTID",
+          "data_type": "number",
+          "doc": null
+        },
+        {
+          "name": "PROJECT_NAME",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "IMAGE_YR",
+          "data_type": "number",
+          "doc": null
+        },
+        {
+          "name": "IMAGE_DATE",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "SOURCE_TYPE",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Data_Source/MapServer/3/query",
+      "network": {
+        "destination_host": "fwspublicservices.wim.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "OBJECTID",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "image dates",
+        "national wetlands inventory"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
       "pinned_assets": [],
       "feature_count": null
     },
@@ -4827,6 +6200,87 @@
       "feature_count": null
     },
     {
+      "id": "usgs.3dep-s1m",
+      "provider_id": "usgs",
+      "provider_name": "U.S. Geological Survey (3DEP)",
+      "product": "3dep-s1m",
+      "title": "USGS Seamless 1 m (limited coverage)",
+      "summary": "Inspect source footprints on the 1 m Albers grid. Check survey dates, blends, interpolated gaps and coarser backfill. Posting interval alone does not establish measured detail or accuracy.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "Limited coverage in the conterminous United States. Check the current USGS tile index for this area."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-12-29",
+        "note": "Show source footprints to check coverage and pin each tile’s current processing generation."
+      },
+      "licence": {
+        "status": "known",
+        "name": "U.S. Public Domain (USGS-authored data)",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program",
+        "checked_on": "2026-10-22",
+        "restrictions": [],
+        "note": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain; USGS asks that proper credit be given (copyrights-and-credits page, read 2026-10-22). Attribution is requested, not required. Owner review of this wording is pending (#354)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Elevation in metres. NAVD88 (GEOID18), NoData −999999."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "NAVD88 (EPSG:5703), GEOID18",
+        "native_resolution_m": 1.0,
+        "nodata": "-999999"
+      },
+      "detail": "1 m postings · NAD83(2011) Conus Albers · EPSG:6350",
+      "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/S1M/",
+      "network": {
+        "destination_host": "prd-tnm.s3.amazonaws.com",
+        "sends": "Show source footprints sends area bounds to tnmaccess.nationalmap.gov, tile names to index.nationalmap.gov and requests source metadata and one byte per GeoTIFF from prd-tnm.s3.amazonaws.com. Add reads verified GeoTIFF windows.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dtm",
+        "terrain",
+        "heights",
+        "relief",
+        "bare earth",
+        "usgs",
+        "3dep",
+        "national map",
+        "ned",
+        "1 meter",
+        "1 m",
+        "one-metre",
+        "seamless",
+        "s1m",
+        "source footprints",
+        "backfill",
+        "blend"
+      ],
+      "estimate_basis": "USGS listing sizes are estimates. Show source footprints verifies the object length and validator with a one-byte probe. Add reads only validated COG windows, up to 256 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "usgs.3dep-1as-tetons",
       "provider_id": "usgs",
       "provider_name": "U.S. Geological Survey (3DEP)",
@@ -4930,6 +6384,241 @@
         }
       ],
       "feature_count": null
+    },
+    {
+      "id": "stac.sentinel-2-c1-l2a-a7f9cdcd",
+      "provider_id": "stac",
+      "provider_name": "Earth Search by Element 84 (earth-search.aws.element84.com)",
+      "product": "sentinel-2-c1-l2a-a7f9cdcd",
+      "title": "Sentinel-2 Collection 1 Level-2A",
+      "summary": "Sentinel-2 Collection 1 surface reflectance. Find scenes by date, compare local clear coverage from the 20 m classification mask and preview 10 m colour bands before adding a styled RGB composite.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-12-29",
+        "note": "The Collection 1 recipe was checked against Earth Search collection and item metadata on 2026-12-29. Each composite records the scenes and assets read."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Copernicus Sentinel data terms",
+        "url": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+        "attribution": "Contains modified Copernicus Sentinel data",
+        "checked_on": null,
+        "restrictions": [],
+        "note": "The wording shipped with #347 (PR #821), accepted by the owner on 2026-10-25; the URL is the collection's rel=license link. The legal notice was not re-read live."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "red",
+          "data_type": "uint16",
+          "doc": "Red (band 4), reflectance × 0.0001 − 0.1, nodata 0"
+        },
+        {
+          "name": "green",
+          "data_type": "uint16",
+          "doc": "Green (band 3), reflectance × 0.0001 − 0.1, nodata 0"
+        },
+        {
+          "name": "blue",
+          "data_type": "uint16",
+          "doc": "Blue (band 2), reflectance × 0.0001 − 0.1, nodata 0"
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "10 m native (recipe)",
+      "source_location": "https://earth-search.aws.element84.com/v1",
+      "network": {
+        "destination_host": "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
+        "sends": "Find Scenes sends bounds and dates to earth-search.aws.element84.com. Comparing masks, previewing bands and adding imagery each read separately approved byte ranges from e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "stac",
+        "imagery",
+        "satellite",
+        "satellite imagery",
+        "true colour",
+        "true color",
+        "sentinel",
+        "sentinel-2",
+        "copernicus",
+        "msi",
+        "earth search",
+        "surface reflectance",
+        "sentinel-2-c1-l2a",
+        "collection 1",
+        "scene classification",
+        "SCL"
+      ],
+      "estimate_basis": "unknown until scenes are chosen: the composite's pixels come from the area at the collection's 10 m native resolution once Find Scenes has listed the area's scenes",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null,
+      "service": {
+        "kind": "stac",
+        "service_url": "https://earth-search.aws.element84.com/v1",
+        "version": "1.0.0",
+        "collection": "sentinel-2-c1-l2a",
+        "output_format": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "srs_name": null,
+        "bbox_crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
+        "bbox_axis_order": "lon_lat",
+        "paging": true,
+        "page_size": 100,
+        "conformance": [
+          "https://api.stacspec.org/v1.0.0/core",
+          "https://api.stacspec.org/v1.0.0/item-search"
+        ],
+        "number_matched": null,
+        "capabilities": {
+          "location": "https://earth-search.aws.element84.com/v1",
+          "bytes": null,
+          "sha256": null,
+          "etag": null,
+          "last_modified": null
+        },
+        "stac": {
+          "mode": "api",
+          "collection_id": "sentinel-2-c1-l2a",
+          "stac_version": "1.0.0",
+          "item_assets": [
+            {
+              "key": "blue",
+              "title": "Blue (band 2) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "B02",
+                  "common_name": "blue",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": -0.1,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "green",
+              "title": "Green (band 3) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "B03",
+                  "common_name": "green",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": -0.1,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "red",
+              "title": "Red (band 4) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "B04",
+                  "common_name": "red",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": -0.1,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "scl",
+              "title": "Scene classification map (SCL)",
+              "roles": [
+                "data"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": null,
+                  "common_name": null,
+                  "data_type": "uint8",
+                  "nodata": 0.0,
+                  "scale": null,
+                  "offset": null,
+                  "unit": null
+                }
+              ]
+            }
+          ],
+          "red": {
+            "asset_key": "red",
+            "band_index": 1,
+            "eo_name": "B04",
+            "common_name": "red",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": -0.1
+          },
+          "green": {
+            "asset_key": "green",
+            "band_index": 1,
+            "eo_name": "B03",
+            "common_name": "green",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": -0.1
+          },
+          "blue": {
+            "asset_key": "blue",
+            "band_index": 1,
+            "eo_name": "B02",
+            "common_name": "blue",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": -0.1
+          },
+          "info_assets": [
+            "scl"
+          ],
+          "resolution_m": 10.0,
+          "cloud_cover_property": "eo:cloud_cover",
+          "datetime_extent": [
+            "2015-06-27T10:25:31.456000Z",
+            null
+          ],
+          "processing_level": "L2A",
+          "asset_host": "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
+          "recipe_id": "earth-search-sentinel-2-c1-l2a",
+          "recipe_verified_on": "2026-12-29",
+          "scenes_required": true
+        }
+      }
     },
     {
       "id": "stac.sentinel-2-l2a-01fccd95",
@@ -5150,7 +6839,7 @@
       "provider_name": "Earth Search by Element 84 (earth-search.aws.element84.com)",
       "product": "landsat-c2-l2-4f81f7d4",
       "title": "Landsat Collection 2 Level-2",
-      "summary": "Global Landsat 4–9 surface reflectance in Earth Search's STAC API. Listed for discovery only: its band files are requester-pays objects on s3://usgs-landsat, which this build does not read.",
+      "summary": "Landsat 8 and 9 surface reflectance. Find Scenes reads public Earth Search metadata. Adding imagery bills your AWS account for S3 requests and data transfer.",
       "geometry": {
         "raster": {
           "bands": 4
@@ -5161,17 +6850,17 @@
         "id": "unpinned",
         "date": null,
         "pinned": false,
-        "verified_on": "2026-10-22",
-        "note": "a live STAC API has no release: the collection's recipe was verified against its collection JSON on 2026-10-22; each composite records the items and assets it read"
+        "verified_on": "2026-12-29",
+        "note": "Live STAC API. The Landsat 9 RGB and QA_PIXEL distribution was checked against USGS LandsatLook on 2026-12-29. Each composite records its scene and processing edition."
       },
       "licence": {
-        "status": "varies",
-        "name": null,
-        "url": null,
-        "attribution": null,
-        "checked_on": null,
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://registry.opendata.aws/usgs-landsat/",
+        "attribution": "Landsat Collection 2 imagery courtesy of the U.S. Geological Survey",
+        "checked_on": "2026-12-29",
         "restrictions": [],
-        "note": "license: proprietary; licence link: Public Domain (https://www.usgs.gov/core-science-systems/hdds/data-policy)"
+        "note": "USGS requests citation. The data are unrestricted. AWS Requester Pays charges are separate."
       },
       "attribution_required": false,
       "columns": [
@@ -5196,11 +6885,15 @@
       "detail": "30 m native (recipe)",
       "source_location": "https://earth-search.aws.element84.com/v1",
       "network": {
-        "destination_host": "earth-search.aws.element84.com",
-        "sends": "HTTPS GET item searches to earth-search.aws.element84.com with the area's bounding box and date filter; its band files are requester-pays s3://usgs-landsat objects this build does not read",
+        "destination_host": "usgs-landsat.s3.us-west-2.amazonaws.com",
+        "sends": "Public scene search sends area and dates to earth-search.aws.element84.com. Add rechecks the selected item there. AWS Requester Pays charges the selected AWS account for signed HEAD and ranged GET requests and transfer of RGB and QA_PIXEL windows in us-west-2. No previews. Rates depend on the AWS account.",
         "can_reveal_area": true
       },
-      "credential": "none",
+      "credential": {
+        "api_key": {
+          "provider_profile": "landsat-aws"
+        }
+      },
       "feature_key": null,
       "keywords": [
         "stac",
@@ -5215,7 +6908,7 @@
         "earth search",
         "surface reflectance"
       ],
-      "estimate_basis": "not addable in this build: bands are requester-pays on s3://usgs-landsat; see #834",
+      "estimate_basis": "Four 30 m COG windows per scene. Compressed transfer and AWS charges depend on the selected blocks and account.",
       "pinned_assets": [],
       "feature_count": null,
       "xyz": null,
@@ -5345,13 +7038,1026 @@
             null
           ],
           "processing_level": "L2SP",
-          "asset_host": "",
+          "asset_host": "usgs-landsat.s3.us-west-2.amazonaws.com",
           "recipe_id": "earth-search-landsat-c2-l2",
-          "recipe_verified_on": "2026-10-22",
+          "recipe_verified_on": "2026-12-29",
           "scenes_required": true
         }
+      }
+    },
+    {
+      "id": "worldcover.map-2020-v100",
+      "provider_id": "worldcover",
+      "provider_name": "ESA WorldCover",
+      "product": "map-2020-v100",
+      "title": "WorldCover 2020 · v100",
+      "summary": "Land cover at 10 m with 11 native classes. Different processing methods in 2020 and 2021 can mimic change. Review the legend before comparing.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
       },
-      "unavailable": "bands are requester-pays on s3://usgs-landsat; see #834"
+      "coverage": "global",
+      "release": {
+        "id": "2020-v100",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Checked tile N39W108 header, palette and edition paths. Each Add records the actual tile revisions."
+      },
+      "licence": {
+        "status": "known",
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "© ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the edition. Cite the dataset and study for publications. https://esa-worldcover.org/en/data-access"
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "10 m nominal · 1/12000° · native class codes",
+      "source_location": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v100/2020/map",
+      "network": {
+        "destination_host": "esa-worldcover.s3.eu-central-1.amazonaws.com",
+        "sends": "Add requests GeoTIFF tile names and byte ranges for the selected extent. These can reveal the area.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "land cover",
+        "forest",
+        "trees",
+        "crop",
+        "wetland",
+        "vegetation",
+        "categorical",
+        "2020",
+        "v100"
+      ],
+      "estimate_basis": "Native grid dimensions are known. Compressed blocks and bytes depend on the mapped area.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "worldcover.map-2021-v200",
+      "provider_id": "worldcover",
+      "provider_name": "ESA WorldCover",
+      "product": "map-2021-v200",
+      "title": "WorldCover 2021 · v200",
+      "summary": "Land cover at 10 m with 11 native classes. Different processing methods in 2020 and 2021 can mimic change. Review the legend before comparing.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "2021-v200",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Checked tile N39W108 header, palette and edition paths. Each Add records the actual tile revisions."
+      },
+      "licence": {
+        "status": "known",
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the edition. Cite the dataset and study for publications. https://esa-worldcover.org/en/data-access"
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "10 m nominal · 1/12000° · native class codes",
+      "source_location": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map",
+      "network": {
+        "destination_host": "esa-worldcover.s3.eu-central-1.amazonaws.com",
+        "sends": "Add requests GeoTIFF tile names and byte ranges for the selected extent. These can reveal the area.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "land cover",
+        "forest",
+        "trees",
+        "crop",
+        "wetland",
+        "vegetation",
+        "categorical",
+        "2021",
+        "v200"
+      ],
+      "estimate_basis": "Native grid dimensions are known. Compressed blocks and bytes depend on the mapped area.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "osm.liechtenstein-trails",
+      "provider_id": "osm",
+      "provider_name": "OpenStreetMap · Geofabrik",
+      "product": "liechtenstein-trails",
+      "title": "Liechtenstein · Trails",
+      "summary": "Editable paths, footways, tracks, cycleways and hiking or bicycle routes. The complete regional PBF is verified before filtering. Border relations can be incomplete. GeoPackage has reduced fields.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": 9.471078,
+          "south": 47.04774,
+          "east": 9.636217,
+          "north": 47.27128
+        }
+      },
+      "release": {
+        "id": "liechtenstein-260101",
+        "date": "2026-01-01",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Geofabrik annual snapshot at 21:21:30 UTC. OSM schema 0.6. No replication. Border coverage and relation membership may be incomplete."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Open Database License (ODbL) 1.0",
+        "url": "https://www.openstreetmap.org/copyright",
+        "attribution": "© OpenStreetMap contributors · openstreetmap.org/copyright",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit OpenStreetMap on published maps. Redistributing a derivative database may require share-alike and an offer of the data."
+        ],
+        "note": "Review ODbL requirements separately for maps and for sharing an edited database."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "osm_key",
+          "data_type": "VARCHAR",
+          "doc": "OSM type and numeric ID."
+        },
+        {
+          "name": "osm_type",
+          "data_type": "VARCHAR",
+          "doc": "way or relation."
+        },
+        {
+          "name": "osm_id",
+          "data_type": "VARCHAR",
+          "doc": "Exact decimal OSM identifier."
+        },
+        {
+          "name": "osm_version",
+          "data_type": "INTEGER",
+          "doc": "OSM object version, if supplied."
+        },
+        {
+          "name": "version_conflict",
+          "data_type": "BOOLEAN",
+          "doc": "An overlap supplied different versions. Highest version retained."
+        },
+        {
+          "name": "style_role",
+          "data_type": "VARCHAR",
+          "doc": "Normalized map role."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": "Name tag when present."
+        },
+        {
+          "name": "tags_json",
+          "data_type": "VARCHAR",
+          "doc": "Original tags of the emitted way or relation."
+        },
+        {
+          "name": "missing_members",
+          "data_type": "INTEGER",
+          "doc": "Absent, invalid or unsupported relation members."
+        },
+        {
+          "name": "incomplete",
+          "data_type": "BOOLEAN",
+          "doc": "Only complete member lines are drawn."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "OSM v0.6 linework, original tags and object versions",
+      "source_location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+      "network": {
+        "destination_host": "download.geofabrik.de",
+        "sends": "HEAD and byte ranges for the whole Liechtenstein PBF. No map coordinates or local data.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "osm_key",
+        "scope": "OSM object type and ID",
+        "stability": "OSM IDs persist across versions. Edits can split or replace a way."
+      },
+      "keywords": [
+        "OpenStreetMap",
+        "osm",
+        "Geofabrik",
+        "PBF",
+        "editable",
+        "Liechtenstein",
+        "trails",
+        "paths",
+        "footways",
+        "tracks",
+        "cycleways",
+        "and",
+        "hiking",
+        "or",
+        "bicycle",
+        "routes"
+      ],
+      "estimate_basis": "The entire 3,255,783-byte extract is downloaded regardless of clipping. Parsing uses up to 256 MiB of additional scratch storage.",
+      "pinned_assets": [
+        {
+          "location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+          "bytes": 3255783,
+          "sha256": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "osm.liechtenstein-streets",
+      "provider_id": "osm",
+      "provider_name": "OpenStreetMap · Geofabrik",
+      "product": "liechtenstein-streets",
+      "title": "Liechtenstein · Streets",
+      "summary": "Editable streets, roads and service ways. The complete regional PBF is verified before filtering. Border relations can be incomplete. GeoPackage has reduced fields.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": 9.471078,
+          "south": 47.04774,
+          "east": 9.636217,
+          "north": 47.27128
+        }
+      },
+      "release": {
+        "id": "liechtenstein-260101",
+        "date": "2026-01-01",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Geofabrik annual snapshot at 21:21:30 UTC. OSM schema 0.6. No replication. Border coverage and relation membership may be incomplete."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Open Database License (ODbL) 1.0",
+        "url": "https://www.openstreetmap.org/copyright",
+        "attribution": "© OpenStreetMap contributors · openstreetmap.org/copyright",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit OpenStreetMap on published maps. Redistributing a derivative database may require share-alike and an offer of the data."
+        ],
+        "note": "Review ODbL requirements separately for maps and for sharing an edited database."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "osm_key",
+          "data_type": "VARCHAR",
+          "doc": "OSM type and numeric ID."
+        },
+        {
+          "name": "osm_type",
+          "data_type": "VARCHAR",
+          "doc": "way or relation."
+        },
+        {
+          "name": "osm_id",
+          "data_type": "VARCHAR",
+          "doc": "Exact decimal OSM identifier."
+        },
+        {
+          "name": "osm_version",
+          "data_type": "INTEGER",
+          "doc": "OSM object version, if supplied."
+        },
+        {
+          "name": "version_conflict",
+          "data_type": "BOOLEAN",
+          "doc": "An overlap supplied different versions. Highest version retained."
+        },
+        {
+          "name": "style_role",
+          "data_type": "VARCHAR",
+          "doc": "Normalized map role."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": "Name tag when present."
+        },
+        {
+          "name": "tags_json",
+          "data_type": "VARCHAR",
+          "doc": "Original tags of the emitted way or relation."
+        },
+        {
+          "name": "missing_members",
+          "data_type": "INTEGER",
+          "doc": "Absent, invalid or unsupported relation members."
+        },
+        {
+          "name": "incomplete",
+          "data_type": "BOOLEAN",
+          "doc": "Only complete member lines are drawn."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "OSM v0.6 linework, original tags and object versions",
+      "source_location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+      "network": {
+        "destination_host": "download.geofabrik.de",
+        "sends": "HEAD and byte ranges for the whole Liechtenstein PBF. No map coordinates or local data.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "osm_key",
+        "scope": "OSM object type and ID",
+        "stability": "OSM IDs persist across versions. Edits can split or replace a way."
+      },
+      "keywords": [
+        "OpenStreetMap",
+        "osm",
+        "Geofabrik",
+        "PBF",
+        "editable",
+        "Liechtenstein",
+        "streets",
+        "streets",
+        "roads",
+        "and",
+        "service",
+        "ways"
+      ],
+      "estimate_basis": "The entire 3,255,783-byte extract is downloaded regardless of clipping. Parsing uses up to 256 MiB of additional scratch storage.",
+      "pinned_assets": [
+        {
+          "location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+          "bytes": 3255783,
+          "sha256": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "osm.liechtenstein-water",
+      "provider_id": "osm",
+      "provider_name": "OpenStreetMap · Geofabrik",
+      "product": "liechtenstein-water",
+      "title": "Liechtenstein · Water",
+      "summary": "Editable waterways and shorelines. The complete regional PBF is verified before filtering. Border relations can be incomplete. GeoPackage has reduced fields.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": 9.471078,
+          "south": 47.04774,
+          "east": 9.636217,
+          "north": 47.27128
+        }
+      },
+      "release": {
+        "id": "liechtenstein-260101",
+        "date": "2026-01-01",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Geofabrik annual snapshot at 21:21:30 UTC. OSM schema 0.6. No replication. Border coverage and relation membership may be incomplete."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Open Database License (ODbL) 1.0",
+        "url": "https://www.openstreetmap.org/copyright",
+        "attribution": "© OpenStreetMap contributors · openstreetmap.org/copyright",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit OpenStreetMap on published maps. Redistributing a derivative database may require share-alike and an offer of the data."
+        ],
+        "note": "Review ODbL requirements separately for maps and for sharing an edited database."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "osm_key",
+          "data_type": "VARCHAR",
+          "doc": "OSM type and numeric ID."
+        },
+        {
+          "name": "osm_type",
+          "data_type": "VARCHAR",
+          "doc": "way or relation."
+        },
+        {
+          "name": "osm_id",
+          "data_type": "VARCHAR",
+          "doc": "Exact decimal OSM identifier."
+        },
+        {
+          "name": "osm_version",
+          "data_type": "INTEGER",
+          "doc": "OSM object version, if supplied."
+        },
+        {
+          "name": "version_conflict",
+          "data_type": "BOOLEAN",
+          "doc": "An overlap supplied different versions. Highest version retained."
+        },
+        {
+          "name": "style_role",
+          "data_type": "VARCHAR",
+          "doc": "Normalized map role."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": "Name tag when present."
+        },
+        {
+          "name": "tags_json",
+          "data_type": "VARCHAR",
+          "doc": "Original tags of the emitted way or relation."
+        },
+        {
+          "name": "missing_members",
+          "data_type": "INTEGER",
+          "doc": "Absent, invalid or unsupported relation members."
+        },
+        {
+          "name": "incomplete",
+          "data_type": "BOOLEAN",
+          "doc": "Only complete member lines are drawn."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "OSM v0.6 linework, original tags and object versions",
+      "source_location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+      "network": {
+        "destination_host": "download.geofabrik.de",
+        "sends": "HEAD and byte ranges for the whole Liechtenstein PBF. No map coordinates or local data.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "osm_key",
+        "scope": "OSM object type and ID",
+        "stability": "OSM IDs persist across versions. Edits can split or replace a way."
+      },
+      "keywords": [
+        "OpenStreetMap",
+        "osm",
+        "Geofabrik",
+        "PBF",
+        "editable",
+        "Liechtenstein",
+        "water",
+        "waterways",
+        "rivers",
+        "streams",
+        "and",
+        "shorelines"
+      ],
+      "estimate_basis": "The entire 3,255,783-byte extract is downloaded regardless of clipping. Parsing uses up to 256 MiB of additional scratch storage.",
+      "pinned_assets": [
+        {
+          "location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+          "bytes": 3255783,
+          "sha256": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "gbopen.usa-adm1-full",
+      "provider_id": "gbopen",
+      "provider_name": "geoBoundaries gbOpen",
+      "product": "usa-adm1-full",
+      "title": "US states and territories · full",
+      "summary": "56 units including DC and five territories. The 2018 Census Bureau boundaries retain the source’s treatment of disputed areas.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -179.148924267,
+          "south": -14.548692022,
+          "east": 179.778454745,
+          "north": 71.36516174
+        }
+      },
+      "boundary": {
+        "country": "USA",
+        "level": "ADM1",
+        "source": "United States Census Bureau",
+        "year": 2018,
+        "build_date": "2026-11-06",
+        "viewpoint": "census",
+        "geometry": "full",
+        "identity": "shapeID",
+        "parent": "shapeGroup",
+        "name": "shapeName",
+        "credit": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)"
+      },
+      "release": {
+        "id": "USA-ADM1-70603926",
+        "date": "2026-11-06",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "2018 reference year. Build and source evidence checked at https://www.geoboundaries.org/api/current/gbOpen/USA/ADM1/. File pinned separately by SHA-256."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain source · geoBoundaries credit required",
+        "url": "https://www.geoboundaries.org/#usage",
+        "attribution": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit geoBoundaries with the website address."
+        ],
+        "note": "The USA ADM1 record identifies the Census Bureau source as Public Domain. geoBoundaries requires attribution. Review the specific asset before redistribution."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "shapeName",
+          "data_type": "VARCHAR",
+          "doc": "Source name."
+        },
+        {
+          "name": "shapeISO",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-2 code."
+        },
+        {
+          "name": "shapeID",
+          "data_type": "VARCHAR",
+          "doc": "Unit ID scoped to this release."
+        },
+        {
+          "name": "shapeGroup",
+          "data_type": "VARCHAR",
+          "doc": "Parent country code."
+        },
+        {
+          "name": "shapeType",
+          "data_type": "VARCHAR",
+          "doc": "Administrative level."
+        }
+      ],
+      "sample_rows": [
+        {
+          "shapeName": "Mississippi",
+          "shapeISO": "US-MS",
+          "shapeID": "70603926B69138566591314",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        },
+        {
+          "shapeName": "North Carolina",
+          "shapeISO": "US-NC",
+          "shapeID": "70603926B6801956407400",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        }
+      ],
+      "elevation": null,
+      "detail": "USA ADM1 · 2018 · Census Bureau as published · full",
+      "source_location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1.geojson",
+      "network": {
+        "destination_host": "www.geoboundaries.org",
+        "sends": "HTTPS HEAD and GET of one USA ADM1 GeoJSON. The file reveals the country, level and detail. Clipping is local.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "shapeID",
+        "scope": "USA-ADM1-70603926",
+        "stability": "Unique within the pinned level. Review IDs and hierarchy for each new release."
+      },
+      "keywords": [
+        "us",
+        "usa",
+        "united",
+        "states",
+        "state",
+        "boundaries",
+        "administrative",
+        "adm1",
+        "territories",
+        "2018",
+        "commercial",
+        "publication",
+        "gbopen",
+        "full"
+      ],
+      "estimate_basis": "Count and bytes measured from the entire pinned GeoJSON. Area selection and clipping are local.",
+      "pinned_assets": [
+        {
+          "location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1.geojson",
+          "bytes": 13282771,
+          "sha256": "f5d9cf7cde922cec0b6dd7e6b64be497a744497096388ff7871da46700f7df88",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 56
+    },
+    {
+      "id": "gbopen.usa-adm1-simplified",
+      "provider_id": "gbopen",
+      "provider_name": "geoBoundaries gbOpen",
+      "product": "usa-adm1-simplified",
+      "title": "US states and territories · simplified",
+      "summary": "56 units including DC and five territories. The 2018 Census Bureau boundaries retain the source’s treatment of disputed areas.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -179.148924267,
+          "south": -14.548692022,
+          "east": 179.778454745,
+          "north": 71.36516174
+        }
+      },
+      "boundary": {
+        "country": "USA",
+        "level": "ADM1",
+        "source": "United States Census Bureau",
+        "year": 2018,
+        "build_date": "2026-11-06",
+        "viewpoint": "census",
+        "geometry": "simplified",
+        "identity": "shapeID",
+        "parent": "shapeGroup",
+        "name": "shapeName",
+        "credit": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)"
+      },
+      "release": {
+        "id": "USA-ADM1-70603926",
+        "date": "2026-11-06",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "2018 reference year. Build and source evidence checked at https://www.geoboundaries.org/api/current/gbOpen/USA/ADM1/. File pinned separately by SHA-256."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain source · geoBoundaries credit required",
+        "url": "https://www.geoboundaries.org/#usage",
+        "attribution": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit geoBoundaries with the website address."
+        ],
+        "note": "The USA ADM1 record identifies the Census Bureau source as Public Domain. geoBoundaries requires attribution. Review the specific asset before redistribution."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "shapeName",
+          "data_type": "VARCHAR",
+          "doc": "Source name."
+        },
+        {
+          "name": "shapeISO",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-2 code."
+        },
+        {
+          "name": "shapeID",
+          "data_type": "VARCHAR",
+          "doc": "Unit ID scoped to this release."
+        },
+        {
+          "name": "shapeGroup",
+          "data_type": "VARCHAR",
+          "doc": "Parent country code."
+        },
+        {
+          "name": "shapeType",
+          "data_type": "VARCHAR",
+          "doc": "Administrative level."
+        }
+      ],
+      "sample_rows": [
+        {
+          "shapeName": "Mississippi",
+          "shapeISO": "US-MS",
+          "shapeID": "70603926B69138566591314",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        },
+        {
+          "shapeName": "North Carolina",
+          "shapeISO": "US-NC",
+          "shapeID": "70603926B6801956407400",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        }
+      ],
+      "elevation": null,
+      "detail": "USA ADM1 · 2018 · Census Bureau as published · simplified",
+      "source_location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1_simplified.geojson",
+      "network": {
+        "destination_host": "www.geoboundaries.org",
+        "sends": "HTTPS HEAD and GET of one USA ADM1 GeoJSON. The file reveals the country, level and detail. Clipping is local.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "shapeID",
+        "scope": "USA-ADM1-70603926",
+        "stability": "Unique within the pinned level. Review IDs and hierarchy for each new release."
+      },
+      "keywords": [
+        "us",
+        "usa",
+        "united",
+        "states",
+        "state",
+        "boundaries",
+        "administrative",
+        "adm1",
+        "territories",
+        "2018",
+        "commercial",
+        "publication",
+        "gbopen",
+        "simplified"
+      ],
+      "estimate_basis": "Count and bytes measured from the entire pinned GeoJSON. Area selection and clipping are local.",
+      "pinned_assets": [
+        {
+          "location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1_simplified.geojson",
+          "bytes": 5469897,
+          "sha256": "146574003b8ea80bdf0d535af50a0348af5027d6532d153ddb690673ef86723d",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 56
+    },
+    {
+      "id": "gadm.usa-adm1",
+      "provider_id": "gadm",
+      "provider_name": "GADM",
+      "product": "usa-adm1",
+      "title": "US states · GADM 4.1",
+      "summary": "Academic and other non-commercial use is permitted under GADM terms. This listing is for comparison only.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "United States (USA), first-level administrative units"
+      },
+      "boundary": {
+        "country": "USA",
+        "level": "ADM1",
+        "source": "GADM 4.1",
+        "year": null,
+        "build_date": null,
+        "viewpoint": "gadm",
+        "geometry": "unspecified",
+        "identity": "GID_1",
+        "parent": "GID_0",
+        "name": "NAME_1",
+        "credit": null
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "GADM 4.1 country download listing. Reference year and build date unverified. No data file bundled."
+      },
+      "licence": {
+        "status": "check",
+        "name": "GADM · restricted",
+        "url": "https://gadm.org/license.html",
+        "attribution": null,
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Prior permission required for commercial use or redistribution."
+        ],
+        "note": "No verified use basis for this edition."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "GID_1",
+          "data_type": "VARCHAR",
+          "doc": "Versioned unit ID."
+        },
+        {
+          "name": "GID_0",
+          "data_type": "VARCHAR",
+          "doc": "Parent country code."
+        },
+        {
+          "name": "NAME_1",
+          "data_type": "VARCHAR",
+          "doc": "Source name."
+        },
+        {
+          "name": "VARNAME_1",
+          "data_type": "VARCHAR",
+          "doc": "Alternate names."
+        },
+        {
+          "name": "TYPE_1",
+          "data_type": "VARCHAR",
+          "doc": "Local administrative type."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "USA ADM1 · GADM 4.1 as published · year unknown",
+      "source_location": "https://gadm.org/download_country.html",
+      "network": {
+        "destination_host": "gadm.org",
+        "sends": "Listing only. No file is requested.",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "GID_1",
+        "scope": "GADM 4.1 USA ADM1",
+        "stability": "Versioned within the parent. Review ID and parent changes."
+      },
+      "keywords": [
+        "us",
+        "usa",
+        "united",
+        "states",
+        "state",
+        "boundaries",
+        "administrative",
+        "adm1",
+        "gadm"
+      ],
+      "estimate_basis": "No permitted download was measured.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "unavailable": "Commercial use and redistribution require prior GADM permission. This build has no verified use basis. Choose gbOpen with credit."
+    },
+    {
+      "id": "naip.co-2021-60cm",
+      "provider_id": "naip",
+      "provider_name": "USDA National Agriculture Imagery Program",
+      "product": "co-2021-60cm",
+      "title": "NAIP · Colorado · 2021 · 60 cm",
+      "summary": "Two Boulder aerial survey tiles. Red, green, blue and near infrared. Northern tile wins the overlap. AWS Requester Pays on Add. No NAIP Plus or commercial substitutions.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": {
+        "bounds": {
+          "west": -105.315151,
+          "south": 39.935538,
+          "east": -105.247426,
+          "north": 40.064468
+        }
+      },
+      "release": {
+        "id": "co-2021-60cm",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched two USDA NAIP item IDs, acquisition dates and projected grids on Earth Search and Planetary Computer. Add pins each exact object revision."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public Domain with Attribution",
+        "url": "https://registry.opendata.aws/naip/",
+        "attribution": "USDA Farm Service Agency, NAIP 2021, Colorado. RGBIR COGs processed by Esri.",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Keep the source credit. This review covers only the identified USDA NAIP analytic tiles on AWS."
+        ],
+        "note": "The STAC collections use a proprietary placeholder. The AWS Open Data Registry gives product-specific terms. Review partner imagery separately."
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "60 cm native GSD · RGB + near infrared · NAD83 / UTM 13N",
+      "source_location": "s3://naip-analytic/co/2021/60cm/rgbir_cog",
+      "network": {
+        "destination_host": "naip-analytic.s3.us-west-2.amazonaws.com",
+        "sends": "Only a separately approved Add sends signed S3 requests for selected tile keys and byte ranges, revealing the area. AWS charges the named payer.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "naip-aws"
+        }
+      },
+      "feature_key": null,
+      "keywords": [
+        "aerial",
+        "air photo",
+        "naip",
+        "near infrared",
+        "NIR",
+        "Boulder",
+        "survey",
+        "2021"
+      ],
+      "estimate_basis": "Compressed window bytes depend on the selected area. Two overlapping survey footprints are recorded.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "naip.co-2023-30cm",
+      "provider_id": "naip",
+      "provider_name": "USDA National Agriculture Imagery Program",
+      "product": "co-2023-30cm",
+      "title": "NAIP · Colorado · 2023 · 30 cm",
+      "summary": "Two Boulder aerial survey tiles. Red, green, blue and near infrared. Northern tile wins the overlap. AWS Requester Pays on Add. No NAIP Plus or commercial substitutions.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": {
+        "bounds": {
+          "west": -105.316316,
+          "south": 39.934637,
+          "east": -105.246246,
+          "north": 40.065363
+        }
+      },
+      "release": {
+        "id": "co-2023-30cm",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched two USDA NAIP item IDs, acquisition dates and projected grids on Earth Search and Planetary Computer. Add pins each exact object revision."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public Domain with Attribution",
+        "url": "https://registry.opendata.aws/naip/",
+        "attribution": "USDA Farm Service Agency, NAIP 2023, Colorado. RGBIR COGs processed by Esri.",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Keep the source credit. This review covers only the identified USDA NAIP analytic tiles on AWS."
+        ],
+        "note": "The STAC collections use a proprietary placeholder. The AWS Open Data Registry gives product-specific terms. Review partner imagery separately."
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "30 cm native GSD · RGB + near infrared · NAD83 / UTM 13N",
+      "source_location": "s3://naip-analytic/co/2023/30cm/rgbir_cog",
+      "network": {
+        "destination_host": "naip-analytic.s3.us-west-2.amazonaws.com",
+        "sends": "Only a separately approved Add sends signed S3 requests for selected tile keys and byte ranges, revealing the area. AWS charges the named payer.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "naip-aws"
+        }
+      },
+      "feature_key": null,
+      "keywords": [
+        "aerial",
+        "air photo",
+        "naip",
+        "near infrared",
+        "NIR",
+        "Boulder",
+        "survey",
+        "2023"
+      ],
+      "estimate_basis": "Compressed window bytes depend on the selected area. Two overlapping survey footprints are recorded.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
     }
   ]
 }

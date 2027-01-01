@@ -58,6 +58,9 @@ pub struct RecipeBundle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BasemapRecipe {
+    /// Intended output denominator, independent of canvas zoom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_denominator: Option<u32>,
     /// `^[a-z0-9-]+$`.
     pub id: String,
     pub version: u32,
@@ -75,6 +78,11 @@ pub struct BasemapRecipe {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeRole {
+    #[serde(default = "default_true")]
+    pub required: bool,
+    /// Explicit alternatives, never selected by a failed download.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<String>,
     /// `^[a-z_]+$`, unique in its recipe.
     pub role: String,
     pub title: String,
@@ -94,6 +102,7 @@ pub struct RecipeRole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeSummary {
+    pub scale_denominator: Option<u32>,
     pub recipe_id: String,
     pub version: u32,
     pub title: String,
@@ -107,18 +116,63 @@ pub struct RecipeSummary {
     pub fits_reason: Option<String>,
 }
 
+/// The user’s source override for one role. An absent choice prefers an
+/// exact compatible local layer, then the preset's default edition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecipeChoice {
+    Download { dataset_id: String },
+    Existing { layer_id: String },
+    Omit,
+}
+
+/// A layer that can be moved into the group without acquiring another copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReusableLayer {
+    pub layer_id: String,
+    pub plan_id: String,
+    pub credit: Option<String>,
+    pub licence: Option<String>,
+    pub offline: bool,
+}
+
 /// One role of a recipe plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecipePlanRole {
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<RecipeChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<ReusableLayer>,
     pub role: String,
     pub title: String,
     pub dataset_id: String,
-    /// The role's acquisition plan; `None` only when the dataset is not in
-    /// this build's catalog.
+    /// Absent for local reuse, missing datasets and omitted roles.
     pub plan: Option<AcquisitionPlan>,
     /// Why the role cannot be acquired; `Some` puts it in `missing_roles`.
     pub missing: Option<String>,
+}
+
+impl RecipePlanRole {
+    pub fn omitted(&self) -> bool {
+        !self.required && self.choice == Some(RecipeChoice::Omit)
+    }
+    /// Old recipes with no override keep their stable plan ids.
+    fn identity(&self, area: &Area) -> (String, Option<String>) {
+        let id = self.plan.as_ref().map(|p| p.plan_id.clone());
+        if self.choice.is_none() && self.local.is_none() {
+            return (self.role.clone(), id);
+        }
+        let evidence =
+            serde_json::to_vec(&(&self.choice, &self.local, &self.dataset_id, &id, area))
+                .expect("role identity");
+        (
+            self.role.clone(),
+            Some(format!("{:x}", Sha256::digest(evidence))),
+        )
+    }
 }
 
 /// A role the recipe cannot acquire for this area, and why.
@@ -134,6 +188,7 @@ pub struct MissingRole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecipePlan {
+    pub scale_denominator: Option<u32>,
     /// [`recipe_plan_id`] of the recipe, `keep_completed` and the roles'
     /// plan ids; the recipe job binds to it.
     pub recipe_plan_id: String,
@@ -156,8 +211,8 @@ pub struct RecipePlan {
     pub stages: Vec<String>,
     /// Known only when every runnable role's download estimate is.
     pub total_download_bytes: Estimate<u64>,
-    /// `fits && (missing_roles.is_empty() || keep_completed)` and at least
-    /// one role can run.
+    /// Fits with no required gap, at least one included layer, and
+    /// no missing optional source unless keeping completed layers.
     pub acquirable: bool,
     /// The bundle date of the descriptors the role plans were made from.
     pub cached_on: String,
@@ -192,11 +247,8 @@ pub fn recipe_plan_id(
 impl RecipePlan {
     /// The id the plan's contents give ([`recipe_plan_id`]).
     pub fn expected_id(&self) -> String {
-        let roles: Vec<(String, Option<String>)> = self
-            .roles
-            .iter()
-            .map(|r| (r.role.clone(), r.plan.as_ref().map(|p| p.plan_id.clone())))
-            .collect();
+        let roles: Vec<(String, Option<String>)> =
+            self.roles.iter().map(|r| r.identity(&self.area)).collect();
         recipe_plan_id(
             &self.recipe_id,
             self.recipe_version,
@@ -213,6 +265,7 @@ impl BasemapRecipe {
     pub fn summary(&self, bounds: &GeographicBounds, unsupported: Option<&str>) -> RecipeSummary {
         let fits_reason = self.fits_reason(bounds, unsupported);
         RecipeSummary {
+            scale_denominator: self.scale_denominator,
             recipe_id: self.id.clone(),
             version: self.version,
             title: self.title.clone(),
@@ -289,13 +342,24 @@ impl BasemapRecipe {
                     self.id, role.dataset_id
                 ));
             }
+            let mut options = std::collections::BTreeSet::from([&role.dataset_id]);
+            if role
+                .alternatives
+                .iter()
+                .any(|id| !crate::is_dataset_id(id) || !options.insert(id))
+            {
+                return invalid(format!(
+                    "recipe {}: invalid or repeated alternative",
+                    self.id
+                ));
+            }
             if role.layer_name.trim().is_empty() {
                 return invalid(format!(
                     "recipe {}: role {} has no layer name",
                     self.id, role.role
                 ));
             }
-            if is_elevation(&role.dataset_id) {
+            if options.iter().any(|id| is_elevation(id)) {
                 elevation += 1;
             }
         }
@@ -336,6 +400,8 @@ pub(crate) fn bundled_recipes() -> Vec<BasemapRecipe> {
 /// real provider. Its coverage is the fixture's.
 pub fn fixture_recipe() -> BasemapRecipe {
     let role = |role: &str, title: &str, layer_name: &str| RecipeRole {
+        required: true,
+        alternatives: vec![],
         role: role.into(),
         title: title.into(),
         dataset_id: crate::FIXTURE_DATASET_ID.into(),
@@ -344,6 +410,7 @@ pub fn fixture_recipe() -> BasemapRecipe {
         zoom: None,
     };
     BasemapRecipe {
+        scale_denominator: None,
         id: FIXTURE_RECIPE_ID.into(),
         version: 1,
         title: "Fixture basemap".into(),
@@ -388,6 +455,12 @@ mod tests {
                 let d = catalog
                     .describe(&role.dataset_id)
                     .unwrap_or_else(|| panic!("{} names {}", recipe.id, role.dataset_id));
+                for id in &role.alternatives {
+                    let alt = catalog
+                        .describe(id)
+                        .unwrap_or_else(|| panic!("{} names {}", recipe.id, id));
+                    assert_eq!(alt.elevation.is_some(), d.elevation.is_some());
+                }
                 elevation += usize::from(d.elevation.is_some());
             }
             assert!(elevation <= 1, "{}", recipe.id);
@@ -458,6 +531,8 @@ mod tests {
         let mut two = tetons.clone();
         two.id = "two-dems".into();
         two.roles.push(RecipeRole {
+            required: true,
+            alternatives: vec![],
             role: "relief_again".into(),
             ..tetons.roles[0].clone()
         });

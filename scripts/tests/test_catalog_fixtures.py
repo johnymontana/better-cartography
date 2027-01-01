@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import struct
@@ -32,6 +33,52 @@ class CatalogFixtures(unittest.TestCase):
                                      hashlib.sha256(committed).hexdigest())
                     self.assertEqual(generated, committed)
         self.assertEqual(fixtures.check(PACK), [])
+
+    def test_regional_metadata_must_be_complete_and_bounded(self):
+        spec = importlib.util.spec_from_file_location(
+            "regional", ROOT / "scripts/catalog/check_regional_source.py"
+        )
+        regional = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(regional)
+        for status, headers, body, valid in [
+            (200, {"Content-Length": "4"}, b"data", True),
+            (200, {}, b"data", True),
+            (206, {}, b"data", False),
+            (200, {"Content-Range": "bytes 0-3/5"}, b"data", False),
+            (200, {"Content-Length": "4"}, b"dat", False),
+            (200, {"Content-Length": "3"}, b"data", False),
+            (200, {"Content-Length": "unknown"}, b"data", False),
+            (200, {}, b"extra", False),
+        ]:
+            with self.subTest(status=status, headers=headers, body=body):
+                response = io.BytesIO(body)
+                response.status = status
+                response.headers = headers
+                if valid:
+                    self.assertEqual(regional.read_metadata(response, 4), body)
+                else:
+                    with self.assertRaises(ValueError):
+                        regional.read_metadata(response, 4)
+
+    def test_regional_smoke_grids_preserve_signed_counts_and_distinct_crs(self):
+        files = fixtures.regional_smoke_grids()
+        for name, sample, epsg, layout, values in [
+            ("synthetic-mapbiomas.tif", 1, 4326, "<4H", (3, 33, 3, 33)),
+            ("synthetic-deafrica.tif", 2, 6933, "<4h", (0, 9, 32767, -999)),
+        ]:
+            with self.subTest(name=name):
+                data = files[name]
+                offset, = struct.unpack_from("<I", data, 4)
+                count, = struct.unpack_from("<H", data, offset)
+                entries = [struct.unpack_from("<HHII", data, offset + 2 + 12 * i) for i in range(count)]
+                tags = {tag: val for tag, _, _, val in entries}
+                self.assertEqual((tags[256], tags[257], tags[258], tags[339]), (2, 2, 16, sample))
+                self.assertEqual(struct.unpack_from("<16H", data, tags[34735])[-1], epsg)
+                self.assertEqual(struct.unpack_from(layout, data, tags[273]), values)
+                if sample == 2:
+                    self.assertEqual(data[tags[42113]:tags[42113] + 5], b"-999\0")
+                else:
+                    self.assertNotIn(42113, tags)
 
     def test_generation_is_deterministic(self):
         self.assertEqual(fixtures.generate(), fixtures.generate())

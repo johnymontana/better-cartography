@@ -1,0 +1,1 @@
+- Compare USFS trails, BLM surface management and USGS PAD-US designations in Catalog. Inspect one public service at a time, keep hiking and motor restrictions separate, and retain overlapping designations with source credits.

@@ -147,6 +147,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerPresentation.onAsk = { [weak self] in self?.askAssistant(nil) }
         composerPresentation.onGoToPlace = { [weak self] in self?.goToPlace(nil) }
         composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) ?? false }
+        composerPresentation.onOpenDirectory = { [weak self] terms in
+            guard let self, self.window?.attachedSheet == nil else { return false }
+            self.showCatalog()
+            guard self.isCatalogVisible, let model = self.catalogWorkspace?.model else { return false }
+            model.openDirectory(terms: terms)
+            return true
+        }
         composerPresentation.onAddSource = { [weak self] url in
             guard let self, self.window?.attachedSheet == nil else { return false }
             self.showCatalog()

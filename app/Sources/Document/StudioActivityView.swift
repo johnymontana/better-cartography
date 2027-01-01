@@ -39,13 +39,12 @@ extension MapWindowController {
                     catalogWorkspace?.model.review(inputs)
                     presentCatalogInspector()
                 }
-            case .recipe(let area, let keep):
+            case .recipe(let request):
                 showCatalog()
                 guard isCatalogVisible, let workspace = catalogWorkspace else { return }
                 workspace.model.browse(.suggested)
-                workspace.model.chooseArea(area)
-                workspace.recipes.keepCompleted = keep
-                workspace.recipes.refresh(area: area)
+                workspace.model.chooseArea(request.area)
+                workspace.recipes.restore(request)
                 workspace.recipes.reviewing = true
             }
             return
