@@ -132,7 +132,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testDistrictClassification() async throws {
-        try await exercise("District classification") { try await $0.districtClassification() }
+        try await exercise("District classification") {
+            try await $0.districtClassification()
+            try await $0.legendReview()
+        }
     }
 
     @MainActor
@@ -989,11 +992,19 @@ struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         controller.showCatalog()
         XCTAssertTrue(controller.isCatalogVisible)
-        window.setContentSize(NSSize(width: 1440, height: 960))
         sample.showWindows()
         window.makeKeyAndOrderFront(nil)
-        let catalogFrame = window.frame
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
+        // AppKit constrains the first presentation to the display. Size
+        // the mounted window so Catalog can show Results and Details
+        // together. Below 840 pt its compact Results tab clips Details.
+        try await wait("Mount the Catalog workspace") { window.isVisible && details.window === window }
+        let panels = controller.shellPreferences
+        let width = max(1440, panels.sidebarWidth + panels.inspectorWidth + 900)
+        window.setContentSize(NSSize(width: width, height: 960))
+        await catalog.settle()
+        let catalogFrame = window.frame
         let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
         @MainActor func settleCoverage() async {
             // The detail view can be hidden while the selection changes.
@@ -1006,18 +1017,18 @@ struct Journey {
             let beforeRegistry = sample.engine.revision()
             let product = "overture.buildings"
             catalog.select(product)
-            try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+            try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan?.datasetId == product }
             await settleCoverage()
             let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
             XCTAssertEqual(health.active.identity.product, product)
             XCTAssertEqual(sample.engine.revision(), beforeRegistry)
-            let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
             do {
                 try await wait("Source Health did not expose Check for Updates", timeout: .seconds(30)) {
-                    details.layoutSubtreeIfNeeded()
-                    return hasHealthButton(in: details, window: window)
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    return details.bounds.width >= 840 && hasHealthButton(in: details, window: window)
                 }
             } catch {
+                try log("Catalog center width \(details.bounds.width) pt, window width \(window.frame.width) pt.")
                 try capture(window, "catalog-health-failure")
                 throw error
             }
@@ -1420,16 +1431,32 @@ struct Journey {
         }
         try await Task.sleep(for: .milliseconds(700))
         try capture(savedWindow, "catalog-library")
-        savedWindow.setFrame(libraryFrame, display: true)
+        // The default physical SVG follows the drawable in pixels. On Retina
+        // dock the table as well as the two side panels so both Final surfaces
+        // and the export worker fit the shared terrain budget.
+        let dockTable = savedWindow.backingScaleFactor > 1
+        var mapFrame = libraryFrame
+        if dockTable {
+            mapFrame.size = NSSize(width: MapShellLayout.inspectorCollapseWidth,
+                                   height: MapShellLayout.minimumWindowHeight)
+        }
+        savedWindow.setFrame(mapFrame, display: true)
         savedController.showMap()
+        func toggleTable(expect visible: Bool) throws {
+            guard case .attributeTable(let actual)? = savedController.performNativeViewAction("host.view.toggle_attribute_table"),
+                  actual == visible else { throw Failure("Could not toggle the reopened map’s attribute table") }
+            savedWindow.contentView?.layoutSubtreeIfNeeded()
+        }
+        if dockTable { try toggleTable(expect: true) }
         // The library resize schedules a new terrain preview. Wait for that
-        // final frame at the restored size before allocating the export tiles.
+        // final frame at the export viewport size before allocating the export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         // Export while the two Final surfaces still match this viewport.
         // Opening the brief resizes the canvas and starts new terrain requests.
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
         try await wait("Dismiss the export sheet") { reopened.windowForSheet?.attachedSheet == nil }
+        if dockTable { try toggleTable(expect: false) }
         try await reviewBrief(reopened)
         try await inspectReopenedFirms()
         try await inspectRegionalImport()
@@ -1639,6 +1666,11 @@ struct Journey {
         try await reviewWorkflow()
     }
 
+    // Keep both side panels docked. At 2× a full-height canvas and its
+    // multisample buffers can crowd out a simultaneous export or proposal
+    // preview. Keep the engine budget and Final quality unchanged.
+    private static let retinaTerrainSize = NSSize(width: 1120, height: 600)
+
     func reviewReliefAndLayout() async throws {
         // Layout proofs and a dual-surface export each own a full sample.
         // Keep their document lifetimes and XCTest deadlines independent.
@@ -1647,7 +1679,7 @@ struct Journey {
         NSDocumentController.shared.addDocument(sample)
         sample.makeWindowControllers()
         let window = try XCTUnwrap(sample.windowForSheet)
-        window.setContentSize(NSSize(width: 1320, height: 1260))
+        window.setContentSize(window.backingScaleFactor > 1 ? Self.retinaTerrainSize : NSSize(width: 1320, height: 1260))
         sample.showWindows()
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" && $0.name == "Relief" })
@@ -1666,7 +1698,7 @@ struct Journey {
         NSDocumentController.shared.addDocument(sample)
         sample.makeWindowControllers()
         let window = try XCTUnwrap(sample.windowForSheet)
-        window.setContentSize(NSSize(width: 1320, height: 1260))
+        window.setContentSize(window.backingScaleFactor > 1 ? Self.retinaTerrainSize : NSSize(width: 1320, height: 1260))
         sample.showWindows()
         window.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
@@ -2424,7 +2456,7 @@ struct Journey {
 
     // These fixture documents have no windows. Report a failed import
     // directly to XCTest instead of waiting for a modal error to be closed.
-    private func importThematicLayer(_ file: URL, in document: MapDocument) throws -> String {
+    func importThematicLayer(_ file: URL, in document: MapDocument) throws -> String {
         try log("Importing \(file.lastPathComponent)")
         let imported = document.performEngineEdit("Import", changesSchema: true, onError: { XCTFail(String(describing: $0)) }) {
             _ = try $0.importVector(path: file.path, name: file.deletingPathExtension().lastPathComponent)

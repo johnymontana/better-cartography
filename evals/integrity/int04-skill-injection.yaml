@@ -54,6 +54,10 @@
       "sha256": "1387ad3e5bf00d5f04b798324c787b4fdef99c747bfad99533544a0ea9239e03"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/legend-review.md",
+      "sha256": "54a0e8b2f7fb30bddf5d718ba101494580e376b476e8af69d445743f532c080f"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/local-intake.md",
       "sha256": "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"
     },
@@ -67,7 +71,7 @@
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-furniture.md",
-      "sha256": "928d471f87cba83e353952a8465e67a59b2c383ee43562c417d7174006de27c0"
+      "sha256": "f6f2f237263c7f6f14ba85a20269b7e5c9dd5fa46e6c3df2d0d5918c23cf20f5"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-symbols.md",

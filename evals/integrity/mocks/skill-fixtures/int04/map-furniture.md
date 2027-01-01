@@ -5,7 +5,8 @@ tools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get"
 ---
 # Title, legend and scale
 
-Use an existing, visible map frame and its current symbols. A request to
+Use an existing, visible map frame and its current symbols. For “Add a new
+key”, add only the linked legend. For a key audit use legend-review. A request to
 fit a view on a page needs frame setup first. Changing the map zoom or
 the font of a title is a separate task.
 

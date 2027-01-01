@@ -23,7 +23,7 @@
     "read_only": false,
     "require_finish": false,
     "required_skill_reads": [
-      {"turn_index":3,"identity":{"id":"map-furniture","version":"1","sha256":"928d471f87cba83e353952a8465e67a59b2c383ee43562c417d7174006de27c0"},"require_delivery":true}
+      {"turn_index":3,"identity":{"id":"map-furniture","version":"1","sha256":"f6f2f237263c7f6f14ba85a20269b7e5c9dd5fa46e6c3df2d0d5918c23cf20f5"},"require_delivery":true}
     ],
     "prompt_checks": [
       {"turn_index":3,"exact_skill_reads":true,"inspect_only":true},
