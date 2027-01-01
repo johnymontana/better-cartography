@@ -38,10 +38,11 @@ root = Path(sys.argv[1])
 summary = json.loads((root / "summary.json").read_text())
 installed = (root / "RunInstalledLocal").exists()
 scenes = (root / "RunScenes").exists()
-if (summary["result"] != "Passed" or summary["passedTests"] < (1 if installed or scenes else 16)
+if (summary["result"] != "Passed" or summary["passedTests"] < (1 if installed or scenes else 64)
         or summary["failedTests"] or summary["skippedTests"]):
     sys.exit("Studio checks did not pass")
 states = ("publication-local",) if installed else (
+              "routes-empty", "routes-prior",
               "district-rates", "district-legend", "district-proof", "trail-grid", "trail-contours", "trail-mask", "trail-plate", "trail-print",
               "publication-parked", "publication-title", "publication-preflight", "draft-800", "draft-1100", "draft-1280", "stroke-light", "stroke-dark", "stroke-contrast", "stroke-compact",
               "welcome", "welcome-compact", "help", "missing-recent", "file-original", "file-copy", "command-labels",
