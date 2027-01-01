@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
+import CartoResources
 import Foundation
 
 /// What the coordinator did, in order. This is the feedback contract: the chat UI
