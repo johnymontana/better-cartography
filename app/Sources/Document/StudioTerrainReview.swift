@@ -109,12 +109,12 @@ struct StudioTerrainProofView: View {
             }
             Button("Stop") { proof.stop() }.help("Stop reading this draft and release temporary storage.")
             Button {
-                StudioTerrainPNG.present(in: model, session: session, page: page)
-            } label: { Text(wide ? "Export PNG…" : "PNG…") }
+                StudioTerrainExport.present(in: model, session: session, page: page)
+            } label: { Text(wide ? "Export Page…" : "Export…") }
             .fixedSize()
-            .accessibilityLabel("Export PNG")
+            .accessibilityLabel("Export page as PNG or SVG")
             .disabled(proof.displayed == nil)
-            .help("Save the entire trim area as a 300 ppi PNG. Choose a white or transparent background.")
+            .help("Export the whole trim area as a PNG or an SVG with embedded terrain. Choose a white or transparent background.")
         }
         .padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
     }
@@ -231,7 +231,7 @@ struct StudioTerrainProofView: View {
             Divider()
             Label("Screen colors", systemImage: "display").font(.headline)
             Text("Trim area in sRGB. No bleed, press simulation or separations. Text and linework remain editable in the project.")
-            Text("PNG export renders the full page again. Check Final and PDF/X blockers in Preflight.").foregroundStyle(.secondary)
+            Text("Export renders the full page again. Check Final and PDF/X blockers in Preflight.").foregroundStyle(.secondary)
         }
         .monospacedDigit().fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading).padding(16)

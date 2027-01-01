@@ -1,4 +1,6 @@
 use super::*;
+use crate::terrain_proof::export::output;
+use crate::{FindingCode, FindingSeverity};
 use crate::{
     JobState, PageSpec, terrain::test_support::terrain_session, terrain_frame::TerrainFrameSpec,
 };
@@ -8,12 +10,13 @@ use carto_core::{
     scene_view::{ScenePose, ViewEdit},
 };
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::{
     fs::{self, File},
     io::{self, Cursor, Write},
 };
 
-fn fixture() -> (tempfile::TempDir, Session, String, String) {
+pub(crate) fn fixture() -> (tempfile::TempDir, Session, String, String) {
     let (dir, mut s, terrain) = terrain_session();
     let terrain_id = s.existing_layer(&terrain).unwrap();
     let LayerKind::Terrain { document } = &mut s.project.layer_mut(terrain_id).unwrap().kind else {
@@ -78,7 +81,7 @@ fn fixture() -> (tempfile::TempDir, Session, String, String) {
     (dir, s, page, terrain)
 }
 
-fn control() -> TerrainReadControl {
+pub(crate) fn control() -> TerrainReadControl {
     TerrainReadControl::new(PROOF_MEMORY_BYTES).unwrap()
 }
 
@@ -112,7 +115,7 @@ fn decode(data: &[u8], color: png::ColorType) -> Vec<u8> {
     pixels
 }
 
-fn no_stage(dir: &Path) {
+pub(crate) fn no_stage(dir: &Path) {
     assert!(fs::read_dir(dir).unwrap().all(|entry| {
         !entry
             .unwrap()
@@ -225,9 +228,9 @@ fn short_write_or_halfway_stop_releases_everything_and_retry_can_publish() {
         let budget = control();
         let snapshot = capture(&s, &page, draft(), &budget);
         let id = snapshot.job_id().as_str().to_owned();
-        let result = snapshot.prepare_with(&path, |proof, _, file, options| {
+        let result = snapshot.prepare_with(&path, |proof, _, file, options, format| {
             if short {
-                output::encode(proof, |_, _| {}, Short(file), options)
+                output::encode(proof, |_, _| {}, Short(file), options, format)
             } else {
                 output::encode(
                     proof,
@@ -237,6 +240,7 @@ fn short_write_or_halfway_stop_releases_everything_and_retry_can_publish() {
                     },
                     file,
                     options,
+                    format,
                 )
             }
         });

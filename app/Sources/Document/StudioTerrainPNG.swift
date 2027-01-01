@@ -4,24 +4,46 @@ import CartoEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct TerrainPNGSettings: Equatable, Sendable {
+struct TerrainExportSettings: Equatable, Sendable {
+    enum Format: String, Sendable {
+        case png = "PNG", svg = "SVG"
+        var pageFormat: PageExportFormat { self == .svg ? .svg : .png }
+    }
+    var format = Format.png
+    var outlineText = false
     var background = TerrainPngBackground.white
     var finalOutput = false
 
     var intent: String { finalOutput ? "Final" : "Draft" }
     var paper: String { background == .white ? "White" : "Transparent" }
+    var fileType: String { format.pageFormat.fileExtension }
+    var typePolicy: String { outlineText ? "Outlines" : "Editable text" }
+    var summary: String {
+        switch format {
+        case .png: "Trim only · Embedded sRGB · One raster image"
+        case .svg: "Trim only · sRGB · Embedded terrain at 300 ppi"
+        }
+    }
+
+    func matches(_ preset: PagePrintSettings) -> Bool {
+        guard preset.format == fileType, !preset.bleed, preset.pdfx == nil else { return false }
+        switch format {
+        case .png: return preset.dpi == 300
+        case .svg: return preset.dpi == nil && preset.svg_unit == "pt" && preset.pages.type == "selected"
+        }
+    }
 
     func filename(_ page: String) -> String {
         let name = page.components(separatedBy: CharacterSet(charactersIn: "/:").union(.newlines))
             .joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        return "\(name.isEmpty ? "Page" : name) · \(intent).png"
+        return "\(name.isEmpty ? "Page" : name) · \(intent).\(fileType)"
     }
 }
 
 /// The displayed crop determines neither the export bounds nor the quality.
 /// Keep only the reviewed dimensions and identity, never a cached proof object.
 @MainActor @Observable
-final class StudioTerrainPNG {
+final class StudioTerrainExport {
     let page: LayoutPageSummary
     let size: TerrainProofUsage
     private let key: LayoutPageTerrain.Key
@@ -35,7 +57,7 @@ final class StudioTerrainPNG {
     @ObservationIgnored private var dismissed = false
     private var retired = false
 
-    var settings = TerrainPNGSettings() {
+    var settings = TerrainExportSettings() {
         didSet { if settings != oldValue { message = nil } }
     }
     private(set) var checking = false
@@ -58,16 +80,20 @@ final class StudioTerrainPNG {
 
     @discardableResult
     static func present(in model: LayoutWorkspaceModel, session: StudioProofSession,
-                        page: LayoutPageSummary) -> StudioTerrainPNG? {
+                        page: LayoutPageSummary) -> StudioTerrainExport? {
         let proof = session.terrainProof
         guard let window = model.studioPrintWindow, window.studio.review === session,
               window.canChangeStudioPresentation(), let presenter = window.window?.contentViewController,
               let key = proof.key, let usage = proof.usage, proof.displayed != nil,
               key.page == page.id, usage.revision == key.revision, usage.dpi == 300 else { return nil }
-        let runner = StudioTerrainPNG(model: model, session: session, page: page, key: key, usage: usage)
+        let runner = StudioTerrainExport(model: model, session: session, page: page, key: key, usage: usage)
+        if let pending = session.pendingTerrainExport, pending.key == key {
+            runner.settings = pending.settings
+        }
+        session.pendingTerrainExport = nil
         runner.preflight = session.check
         runner.preflight?.delivering = true
-        let sheet = NSHostingController(rootView: StudioTerrainPNGSheet(runner: runner))
+        let sheet = NSHostingController(rootView: StudioTerrainExportSheet(runner: runner))
         sheet.sizingOptions = .preferredContentSize
         runner.host = sheet
         presenter.presentAsSheet(sheet)
@@ -99,25 +125,25 @@ final class StudioTerrainPNG {
     /// Pass the original report, including evidence hashes and accepted
     /// warnings, only while its revision, sources and page still match.
     private var pageReport: PagePrintReport? {
-        guard settings.finalOutput, let preflight, preflight === session?.check,
+        guard let preflight, preflight === session?.check,
               let report = preflight.report, report.preflight.revision == key.revision,
-              report.settings.preset.format == "png", report.settings.preset.dpi == 300, !report.settings.preset.bleed,
-              report.settings.preset.pdfx == nil, report.page_ids == [key.page] else { return nil }
+              settings.matches(report.settings.preset), report.page_ids == [key.page] else { return nil }
         return report
     }
 
-    private var currentReview: String? { pageReport == nil ? nil : preflight?.review.raw }
+    private var currentReview: String? { settings.finalOutput && pageReport != nil ? preflight?.review.raw : nil }
     var needsReview: Bool { settings.finalOutput && currentReview == nil }
 
     func reviewPage() {
         guard !busy, saved == nil, unavailable == nil, let model, let session else { return }
-        if needsReview {
+        if pageReport == nil {
             let check = StudioPreflight(document: model.document)
             check.review.selected = nil
-            check.choices = PageExportChoices(format: .png, pages: page.id, dpi: 300)
+            check.choices = PageExportChoices(format: settings.format.pageFormat, pages: page.id, dpi: 300, svgUnit: .pt)
             session.check = check
         }
-        session.check?.previewNotice = "Review warnings for this page. Choose Prepare 300 ppi, then Export PNG… to return. PNG checks the full page again before saving."
+        session.pendingTerrainExport = (key, settings)
+        session.check?.previewNotice = "Review warnings for this \(settings.format.rawValue) page. Choose Prepare 300 ppi, then Export Page… to return. Export checks the full page again before saving."
         session.showPreflight = true
         session.printReview = true
         session.terrainProof.close()
@@ -130,9 +156,11 @@ final class StudioTerrainPNG {
         let options = settings
         let review = currentReview
         let panel = NSSavePanel()
-        panel.title = "Export \(options.intent) PNG"
-        panel.message = "\(size.width.formatted()) × \(size.height.formatted()) px · 300 ppi · sRGB · \(options.paper)"
-        panel.allowedContentTypes = [.png]
+        panel.title = "Export \(options.intent) \(options.format.rawValue)"
+        let detail = options.format == .svg ? "\(page.dimensions(in: .inches)) · \(options.typePolicy)"
+            : "\(size.width.formatted()) × \(size.height.formatted()) px"
+        panel.message = "\(detail) · 300 ppi · sRGB · \(options.paper)"
+        panel.allowedContentTypes = [options.format.pageFormat.contentType]
         panel.nameFieldStringValue = options.filename(page.name)
         panel.canCreateDirectories = true
         panel.directoryURL = model?.document.fileURL?.deletingLastPathComponent()
@@ -146,11 +174,11 @@ final class StudioTerrainPNG {
     }
 
     @discardableResult
-    func export(to url: URL, replacing: Bool, confirming options: TerrainPNGSettings, review: String?) -> Task<Void, Never>? {
+    func export(to url: URL, replacing: Bool, confirming options: TerrainExportSettings, review: String?) -> Task<Void, Never>? {
         guard !busy, saved == nil, !dismissed, let model else { return nil }
         guard unavailable == nil, !needsReview, options == settings, review == currentReview,
-              url.isFileURL, url.pathExtension.lowercased() == "png" else {
-            message = unavailable ?? "Review the settings and choose a PNG file again."
+              url.isFileURL, url.pathExtension.lowercased() == options.fileType else {
+            message = unavailable ?? "Review the settings and choose a .\(settings.fileType) file again."
             return nil
         }
         message = nil
@@ -192,10 +220,18 @@ final class StudioTerrainPNG {
                 checking = false
                 let engine = document.engine
                 let result = try await Task.detached(priority: .userInitiated) { [key, owner] in
-                    try engine.exportTerrainPng(pageId: key.page, owner: owner, expectedRevision: key.revision,
-                                                path: url.path, background: options.background,
-                                                finalOutput: options.finalOutput, replaceExisting: replacing,
-                                                reviewJson: review, control: operation)
+                    switch options.format {
+                    case .png:
+                        return try engine.exportTerrainPng(pageId: key.page, owner: owner, expectedRevision: key.revision,
+                                                           path: url.path, background: options.background,
+                                                           finalOutput: options.finalOutput, replaceExisting: replacing,
+                                                           reviewJson: review, control: operation)
+                    case .svg:
+                        return try engine.exportTerrainSvg(pageId: key.page, owner: owner, expectedRevision: key.revision,
+                                                           path: url.path, background: options.background,
+                                                           outlineText: options.outlineText, finalOutput: options.finalOutput,
+                                                           replaceExisting: replacing, reviewJson: review, control: operation)
+                    }
                 }.value
                 // Stop can arrive after the atomic publish. The engine's
                 // successful result is authoritative even in that race.
@@ -230,19 +266,24 @@ final class StudioTerrainPNG {
     }
 }
 
-private struct StudioTerrainPNGSheet: View {
-    @Bindable var runner: StudioTerrainPNG
+private struct StudioTerrainExportSheet: View {
+    @Bindable var runner: StudioTerrainExport
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(runner.saved == nil ? "Export PNG" : "\(runner.settings.intent) PNG saved",
+            Label(runner.saved == nil ? "Export Page" : "\(runner.settings.intent) \(runner.settings.format.rawValue) saved",
                   systemImage: runner.saved == nil ? "photo" : "checkmark.circle")
                 .font(.title2.weight(.semibold))
             VStack(alignment: .leading, spacing: 4) {
                 Text(runner.page.name).font(.headline).lineLimit(2).truncationMode(.middle)
-                Text("\(runner.page.dimensions(in: .inches)) · \(runner.size.width) × \(runner.size.height) px · 300 ppi")
-                    .monospacedDigit()
-                Text("Trim only · Embedded sRGB · One raster image").foregroundStyle(.secondary)
+                Group {
+                    if runner.settings.format == .png {
+                        Text("\(runner.page.dimensions(in: .inches)) · \(runner.size.width) × \(runner.size.height) px · 300 ppi")
+                    } else {
+                        Text("\(runner.page.dimensions(in: .inches)) · \(runner.page.dimensions(in: .points))")
+                    }
+                }.monospacedDigit()
+                Text(runner.settings.summary).foregroundStyle(.secondary)
             }
             Divider()
             if let saved = runner.saved {
@@ -253,13 +294,20 @@ private struct StudioTerrainPNGSheet: View {
                 settings
             }
         }
-        .padding(20).frame(width: 466).controlSize(.regular)
+        .padding(20).frame(width: 494).controlSize(.regular)
         .onDisappear { runner.close() }
     }
 
     private var settings: some View {
         Group {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 12) {
+                GridRow {
+                    Text("Format")
+                    Picker("File format", selection: $runner.settings.format) {
+                        Text("PNG").tag(TerrainExportSettings.Format.png)
+                        Text("SVG").tag(TerrainExportSettings.Format.svg)
+                    }
+                }
                 GridRow {
                     Text("Output")
                     Picker("Output", selection: $runner.settings.finalOutput) {
@@ -274,6 +322,15 @@ private struct StudioTerrainPNGSheet: View {
                         Text("Transparent").tag(TerrainPngBackground.transparent)
                     }
                 }
+                if runner.settings.format == .svg {
+                    GridRow {
+                        Text("Lettering")
+                        Picker("SVG lettering", selection: $runner.settings.outlineText) {
+                            Text("Editable text").tag(false)
+                            Text("Outlines").tag(true)
+                        }
+                    }
+                }
             }
             .pickerStyle(.segmented).labelsHidden()
             if runner.settings.finalOutput {
@@ -281,20 +338,35 @@ private struct StudioTerrainPNGSheet: View {
                      ? "Final requires a preflight for this page. Resolve blockers and accept each warning in Print Review."
                      : "This page has a current review. Export checks the full-resolution plate and all warning receipts again.")
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Review This Page…") { runner.reviewPage() }
-                    .disabled(runner.unavailable != nil)
             } else {
                 Text("The exported page has a visible DRAFT mark at the top left. Use it for review.")
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Export closes detail and renders the whole page again. Text and linework stay editable in the project.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Group {
+                if runner.settings.format == .svg {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Each frame embeds one terrain image. Supported routes and leaders stay as paths. Local effects may rasterize or vary by editor.")
+                        Text(runner.settings.outlineText
+                             ? "Outlines preserve glyph shapes and lose text editing. The original wording remains searchable."
+                             : "Fonts are not embedded. Other editors may substitute missing fonts and shift editable text.")
+                    }
+                } else {
+                    Text("Text and linework stay editable in the project.")
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Text("Export closes detail and renders the entire page again.").foregroundStyle(.secondary)
             if let message = runner.unavailable ?? runner.message {
                 warnings([message])
             } else if !runner.size.warnings.isEmpty {
                 warnings(runner.size.warnings)
             }
             HStack {
+                if runner.settings.finalOutput || runner.settings.format == .svg {
+                    Button("Review This Page…") { runner.reviewPage() }
+                        .help("Inspect effects, source rights and other warnings in Preflight.")
+                        .disabled(runner.unavailable != nil)
+                }
                 Spacer()
                 Button("Cancel") { runner.done() }.keyboardShortcut(.cancelAction)
                 Button("Export…") { runner.chooseDestination() }
@@ -308,9 +380,9 @@ private struct StudioTerrainPNGSheet: View {
             HStack {
                 ProgressView().controlSize(.small)
                 Text(runner.stopping ? "Stopping and releasing temporary storage…" :
-                     runner.checking ? "Checking linked sources…" : "Rendering and writing \(runner.settings.intent) PNG…")
+                     runner.checking ? "Checking linked sources…" : "Rendering and writing \(runner.settings.intent) \(runner.settings.format.rawValue)…")
             }
-            Text("The previous file stays in place until the new PNG is complete.").foregroundStyle(.secondary)
+            Text("The previous file stays in place until the new file is complete.").foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Stop") { runner.stop() }.disabled(runner.stopping).keyboardShortcut(.cancelAction)
@@ -323,9 +395,12 @@ private struct StudioTerrainPNGSheet: View {
             if beforeStop { Text("The file was saved before Stop took effect.") }
             Text(url.path).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
             LabeledContent("Background", value: runner.settings.paper)
+            if runner.settings.format == .svg {
+                LabeledContent("Lettering", value: runner.settings.typePolicy)
+            }
             let peak = (Double(usage.peakMemoryBytes) / 1_048_576).formatted(.number.precision(.fractionLength(1)))
             LabeledContent("Peak reserved", value: "\(peak) MiB")
-                .help("Memory reserved for this export, including PNG encoding. Other app memory is excluded.")
+                .help("Memory reserved for this export, including encoding. Other app memory is excluded.")
             if !usage.warnings.isEmpty { warnings(usage.warnings) }
             HStack {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }

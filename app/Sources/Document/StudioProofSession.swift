@@ -10,6 +10,9 @@ final class StudioProofSession {
     /// Do not invalidate the editor’s plate cache by navigating another sheet.
     let plates = LayoutSeparations()
     let terrainProof = StudioTerrainProof()
+    /// Resume the author's exact choices once after a trip to Preflight.
+    /// The destination and all approvals stay with their original owners.
+    var pendingTerrainExport: (key: LayoutPageTerrain.Key, settings: TerrainExportSettings)?
     let origin: StudioMode
     let entryPage: String?
     let frame: String?

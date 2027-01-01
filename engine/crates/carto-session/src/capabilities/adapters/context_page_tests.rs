@@ -550,6 +550,10 @@ const TABLE: &[(&str, Template)] = &[
     ),
     ("art.frame.get", |i| json!({"art_id": i.frame})),
     // The saved scene and view are prepared only for these rows.
+    (
+        "page.terrain_proof.export_svg",
+        |i| json!({"page_id":i.page}),
+    ),
     ("page.terrain_proof.preview", |i| json!({"page_id":i.page})),
     (
         "page.terrain_proof.export_png",

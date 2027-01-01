@@ -355,7 +355,10 @@ extension StudioSmokeTests {
             try await checkSceneProof(sample, scene: id, view: savedID, camera: camera)
         }
         if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunScenePNG").path) {
-            try await checkScenePNG(sample, terrain: created.layerId, camera: camera)
+            try await checkScenePageExport(sample, terrain: created.layerId, camera: camera, format: .png)
+        }
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneSVG").path) {
+            try await checkScenePageExport(sample, terrain: created.layerId, camera: camera, format: .svg)
         }
     }
 

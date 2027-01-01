@@ -20,37 +20,55 @@ use clap::{Subcommand, ValueEnum};
 
 use crate::{open_cli_session, save_cli_session};
 
+#[derive(clap::Args, Debug)]
+pub(crate) struct TerrainExportArgs {
+    package: PathBuf,
+    /// Page UUID or one-based page number.
+    #[arg(long)]
+    page: String,
+    #[arg(long)]
+    expected_revision: u64,
+    /// Print the exact format-specific preflight as JSON without publishing an image.
+    #[arg(long, conflicts_with_all = ["out", "replace", "transparent", "final_output", "review", "warnings"])]
+    preflight: bool,
+    #[arg(long, required_unless_present = "preflight")]
+    out: Option<PathBuf>,
+    /// Keep transparent pixels instead of compositing onto white.
+    #[arg(long)]
+    transparent: bool,
+    /// Permit atomic replacement of an existing file.
+    #[arg(long)]
+    replace: bool,
+    /// Require a current single-page Proof report and explicit warning receipts.
+    #[arg(long = "final", requires = "review")]
+    final_output: bool,
+    /// JSON from this command's --preflight or a matching preset review.
+    #[arg(long, requires = "final_output")]
+    review: Option<PathBuf>,
+    /// Acknowledge one warning by its 1-based row in that exact report. Repeat for more.
+    #[arg(long = "accept-warning", requires = "review", value_delimiter = ',')]
+    warnings: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum TerrainOutput {
+    Png,
+    Svg { outline_text: bool },
+}
+
 #[derive(Subcommand, Debug)]
 pub(crate) enum PageAction {
     /// Stream one 300 ppi sRGB trim sheet to PNG. Draft is visibly marked.
     /// Prints the completed export receipt as JSON.
-    TerrainPng {
-        package: PathBuf,
-        /// Page UUID or one-based page number.
-        #[arg(long)]
-        page: String,
-        #[arg(long)]
-        expected_revision: u64,
-        /// Print the exact PNG preflight as JSON without publishing an image.
-        #[arg(long, conflicts_with_all = ["out", "replace", "transparent", "final_output", "review", "warnings"])]
-        preflight: bool,
-        #[arg(long, required_unless_present = "preflight")]
-        out: Option<PathBuf>,
-        /// Keep transparent pixels instead of compositing onto white.
-        #[arg(long)]
-        transparent: bool,
-        /// Permit atomic replacement of an existing PNG.
-        #[arg(long)]
-        replace: bool,
-        /// Require a current single-page Proof report and explicit warning receipts.
-        #[arg(long = "final", requires = "review")]
-        final_output: bool,
-        /// JSON from this command's --preflight or a matching PNG preset review.
-        #[arg(long, requires = "final_output")]
-        review: Option<PathBuf>,
-        /// Acknowledge one warning by its 1-based row in that exact report. Repeat for more.
-        #[arg(long = "accept-warning", requires = "review", value_delimiter = ',')]
-        warnings: Vec<usize>,
+    TerrainPng(TerrainExportArgs),
+    /// Write a physical-size SVG with embedded 300 ppi terrain images and vector artwork.
+    /// Fonts are not embedded. Local effects may rasterize or vary by reader.
+    TerrainSvg {
+        #[command(flatten)]
+        options: TerrainExportArgs,
+        /// Convert glyphs to paths. Lettering loses text editing but retains searchable wording.
+        #[arg(long, conflicts_with = "preflight")]
+        outline_text: bool,
     },
     /// Prepare a private draft and inspect one crop. Reports usage and a PNG checksum.
     TerrainProof {
@@ -428,12 +446,109 @@ fn page_line(p: &PageSummary) -> String {
     )
 }
 
-fn terrain_png_review(
+impl TerrainExportArgs {
+    fn run(self, output: TerrainOutput) -> Result<()> {
+        use carto_session::terrain_proof as proof;
+        let s = open_cli_session(&self.package)?;
+        let id = resolve_page(&s, &self.page)?;
+        if self.preflight {
+            let report = match output {
+                TerrainOutput::Png => proof::terrain_png_preflight(&s, &id)?,
+                TerrainOutput::Svg { .. } => proof::terrain_svg_preflight(&s, &id)?,
+            };
+            if report.revision != self.expected_revision {
+                bail!("The document changed. Review the current revision before exporting.");
+            }
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(());
+        }
+        let out = self.out.context("Choose a destination with --out.")?;
+        let _signals = crate::interrupt::SignalGuard::install()?;
+        let review = self
+            .review
+            .as_deref()
+            .map(|path| {
+                let bytes = crate::print_delivery::read_bytes(path)?;
+                terrain_review(&s, output, std::str::from_utf8(&bytes)?, &self.warnings)
+            })
+            .transpose()?;
+        let control = |token| {
+            carto_session::terrain::TerrainReadControl::with_cancellation(
+                proof::PROOF_MEMORY_BYTES,
+                token,
+            )
+        };
+        // Only cancel preparation. Once publication has been issued, report
+        // the real outcome even if an interrupt arrives during the rename.
+        let json = match output {
+            TerrainOutput::Png => {
+                let options = proof::TerrainPngOptions {
+                    draft: !self.final_output,
+                    transparent: self.transparent,
+                    replace: self.replace,
+                    review,
+                };
+                let prepared = crate::derived::cancellable(|token| {
+                    let snapshot = s.snapshot_terrain_png(
+                        &id,
+                        self.expected_revision,
+                        options,
+                        control(token)?,
+                    )?;
+                    let [width, height] = snapshot.dimensions();
+                    eprintln!("{width} × {height} px · 300 ppi · sRGB");
+                    Ok(snapshot.prepare(&out)?)
+                })?;
+                let result = s
+                    .finish_terrain_png(prepared.with_stop_check(crate::interrupt::interrupted))?
+                    .publish()?;
+                serde_json::to_string_pretty(&result)?
+            }
+            TerrainOutput::Svg { outline_text } => {
+                let options = proof::TerrainSvgOptions {
+                    draft: !self.final_output,
+                    transparent: self.transparent,
+                    replace: self.replace,
+                    review,
+                    outline_text,
+                };
+                let prepared = crate::derived::cancellable(|token| {
+                    let snapshot = s.snapshot_terrain_svg(
+                        &id,
+                        self.expected_revision,
+                        options,
+                        control(token)?,
+                    )?;
+                    let [width, height] = snapshot.dimensions();
+                    let text = if outline_text {
+                        "outlined lettering"
+                    } else {
+                        "editable text with local fonts"
+                    };
+                    eprintln!("SVG · {width} × {height} px at 300 ppi · embedded terrain · {text}");
+                    Ok(snapshot.prepare(&out)?)
+                })?;
+                let result = s
+                    .finish_terrain_svg(prepared.with_stop_check(crate::interrupt::interrupted))?
+                    .publish()?;
+                serde_json::to_string_pretty(&result)?
+            }
+        };
+        println!("{json}");
+        Ok(())
+    }
+}
+
+fn terrain_review(
     s: &Session,
+    output: TerrainOutput,
     raw: &str,
     rows: &[usize],
 ) -> Result<carto_session::PreflightReport> {
-    let mut report = carto_session::terrain_proof::parse_terrain_png_review(raw)?;
+    let mut report = match output {
+        TerrainOutput::Png => carto_session::terrain_proof::parse_terrain_png_review(raw)?,
+        TerrainOutput::Svg { .. } => carto_session::terrain_proof::parse_terrain_svg_review(raw)?,
+    };
     if !report.is_current(s.document_id(), s.revision()) {
         bail!("This review is out of date. Run preflight again.");
     }
@@ -452,60 +567,11 @@ fn terrain_png_review(
 
 pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
     match action {
-        PageAction::TerrainPng {
-            package,
-            page,
-            expected_revision,
-            preflight,
-            out,
-            transparent,
-            replace,
-            final_output,
-            review,
-            warnings,
-        } => {
-            let s = open_cli_session(&package)?;
-            let id = resolve_page(&s, &page)?;
-            if preflight {
-                let report = carto_session::terrain_proof::terrain_png_preflight(&s, &id)?;
-                if report.revision != expected_revision {
-                    bail!("The document changed. Review the current revision before exporting.");
-                }
-                println!("{}", serde_json::to_string_pretty(&report)?);
-                return Ok(());
-            }
-            let out = out.context("Choose a PNG destination with --out.")?;
-            let _signals = crate::interrupt::SignalGuard::install()?;
-            let review = review
-                .as_deref()
-                .map(|path| {
-                    let bytes = crate::print_delivery::read_bytes(path)?;
-                    terrain_png_review(&s, std::str::from_utf8(&bytes)?, &warnings)
-                })
-                .transpose()?;
-            let options = carto_session::terrain_proof::TerrainPngOptions {
-                draft: !final_output,
-                transparent,
-                replace,
-                review,
-            };
-            // SIGINT/TERM cancel preparation. Once the engine admits the
-            // atomic publish, report the real outcome even if Stop arrives.
-            let prepared = crate::derived::cancellable(|token| {
-                let control = carto_session::terrain::TerrainReadControl::with_cancellation(
-                    carto_session::terrain_proof::PROOF_MEMORY_BYTES,
-                    token,
-                )?;
-                let snapshot = s.snapshot_terrain_png(&id, expected_revision, options, control)?;
-                let [width, height] = snapshot.dimensions();
-                eprintln!("{width} × {height} px · 300 ppi · sRGB");
-                Ok(snapshot.prepare(&out)?)
-            })?;
-            let result = s
-                .finish_terrain_png(prepared.with_stop_check(crate::interrupt::interrupted))?
-                .publish()?;
-            println!("{}", serde_json::to_string_pretty(&result)?);
-        }
+        PageAction::TerrainPng(options) => return options.run(TerrainOutput::Png),
+        PageAction::TerrainSvg {
+            options,
+            outline_text,
+        } => return options.run(TerrainOutput::Svg { outline_text }),
         PageAction::TerrainProof {
             package,
             page,
@@ -928,13 +994,13 @@ mod tests {
         assert!(matches!(
             draft.command,
             crate::Command::Page {
-                action: PageAction::TerrainPng {
+                action: PageAction::TerrainPng(TerrainExportArgs {
                     transparent: false,
                     replace: false,
                     final_output: false,
                     review: None,
                     ..
-                }
+                })
             }
         ));
         let reviewed = parse(&[
@@ -953,18 +1019,103 @@ mod tests {
         .unwrap();
         let crate::Command::Page {
             action:
-                PageAction::TerrainPng {
+                PageAction::TerrainPng(TerrainExportArgs {
                     transparent: true,
                     replace: true,
                     final_output: true,
                     warnings,
                     ..
-                },
+                }),
         } = reviewed.command
         else {
             panic!("expected transparent Final with replacement");
         };
         assert_eq!(warnings, [1, 3, 4]);
+    }
+
+    #[test]
+    fn terrain_svg_keeps_editable_text_by_default_and_takes_an_explicit_outline_choice() {
+        use clap::Parser;
+        let parse = |tail: &[&str]| {
+            crate::Cli::try_parse_from(
+                [
+                    "carto",
+                    "page",
+                    "terrain-svg",
+                    "map.bcarto",
+                    "--page",
+                    "2",
+                    "--expected-revision",
+                    "7",
+                ]
+                .into_iter()
+                .chain(tail.iter().copied()),
+            )
+        };
+        assert!(parse(&["--preflight"]).is_ok());
+        assert!(parse(&["--preflight", "--outline-text"]).is_err());
+        assert!(parse(&["--out", "a.svg", "--final"]).is_err());
+        for (args, expected) in [
+            (&["--out", "a.svg"][..], false),
+            (&["--out", "a.svg", "--outline-text"][..], true),
+        ] {
+            let crate::Command::Page {
+                action:
+                    PageAction::TerrainSvg {
+                        options,
+                        outline_text,
+                    },
+            } = parse(args).unwrap().command
+            else {
+                panic!("expected terrain-svg")
+            };
+            assert_eq!(outline_text, expected);
+            assert!(!options.final_output && !options.replace && !options.transparent);
+        }
+    }
+
+    #[test]
+    fn terrain_svg_preflight_accepts_the_matching_native_wrapper() {
+        use carto_core::print_preset::{ExportPreset, PresetPages, PresetSvgUnit};
+        let mut s = Session::new("SVG review");
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: [144., 144.],
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap();
+        let preset = ExportPreset {
+            format: carto_core::print_preset::PageExportFormat::Svg,
+            pages: PresetPages::Selected {
+                page_ids: vec![page.id],
+            },
+            profile: None,
+            pdfx: None,
+            bleed: false,
+            dpi: None,
+            fonts: None,
+            svg_unit: Some(PresetSvgUnit::Pt),
+        };
+        let inspected = s
+            .capture_print_inspection("", Some(preset))
+            .unwrap()
+            .inspect()
+            .unwrap();
+        let wrapped =
+            serde_json::to_string(&s.finish_print_inspection(inspected).unwrap()).unwrap();
+        let bare =
+            carto_session::terrain_proof::terrain_svg_preflight(&s, &page.id.to_string()).unwrap();
+        let output = TerrainOutput::Svg {
+            outline_text: false,
+        };
+        assert_eq!(terrain_review(&s, output, &wrapped, &[]).unwrap(), bare);
+        assert_eq!(
+            terrain_review(&s, output, &serde_json::to_string(&bare).unwrap(), &[]).unwrap(),
+            bare
+        );
     }
 
     #[test]
@@ -1007,25 +1158,37 @@ mod tests {
         ];
         let raw = serde_json::to_string(&review.preflight).unwrap();
         let wrapper = serde_json::to_string(&review).unwrap();
+        let svg = TerrainOutput::Svg {
+            outline_text: false,
+        };
+        assert!(terrain_review(&s, svg, &wrapper, &[]).is_err());
         let receipt = review
             .preflight
             .warning_receipt(&review.preflight.findings[1])
             .unwrap();
         for text in [&raw, &wrapper] {
             assert!(
-                terrain_png_review(&s, text, &[])
+                terrain_review(&s, TerrainOutput::Png, text, &[])
                     .unwrap()
                     .accepted_warnings
                     .is_empty()
             );
-            let chosen = terrain_png_review(&s, text, &[2, 2]).unwrap();
+            let chosen = terrain_review(&s, TerrainOutput::Png, text, &[2, 2]).unwrap();
             assert_eq!(chosen.accepted_warnings, std::slice::from_ref(&receipt));
             for row in [0, 3, 4] {
-                assert!(terrain_png_review(&s, text, &[row]).is_err());
+                assert!(terrain_review(&s, TerrainOutput::Png, text, &[row]).is_err());
             }
         }
         review.preflight.revision += 1;
-        assert!(terrain_png_review(&s, &serde_json::to_string(&review).unwrap(), &[1]).is_err());
+        assert!(
+            terrain_review(
+                &s,
+                TerrainOutput::Png,
+                &serde_json::to_string(&review).unwrap(),
+                &[1]
+            )
+            .is_err()
+        );
     }
 
     #[test]

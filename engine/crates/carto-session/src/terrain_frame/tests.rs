@@ -86,7 +86,10 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         .prepare()
         .unwrap();
     let layer = s.commit_terrain_import(prepared, "Surface").unwrap();
-    if row == "page.terrain_proof.export_png" {
+    if matches!(
+        row,
+        "page.terrain_proof.export_png" | "page.terrain_proof.export_svg"
+    ) {
         // The fixture is an authored synthetic gradient with no outside data.
         let id = s.existing_layer(&layer.id).unwrap();
         let carto_core::LayerKind::Terrain { document } =
@@ -116,8 +119,11 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         context.selected_text_range = None;
         s.set_host_context(context).unwrap();
     }
-    if row == "page.terrain_proof.export_png" {
-        return json!({"page_id":page,"expected_revision":s.revision(),"path":dir.join("proof.png"),"draft":true});
+    if matches!(
+        row,
+        "page.terrain_proof.export_png" | "page.terrain_proof.export_svg"
+    ) {
+        return json!({"page_id":page,"expected_revision":s.revision(),"path":dir.join(if row.ends_with("_svg") {"proof.svg"} else {"proof.png"}),"draft":true});
     }
     if row == "page.terrain_proof.preview" {
         return json!({"page_id":page,"expected_revision":s.revision(),"dpi":72,"tile_side":256});

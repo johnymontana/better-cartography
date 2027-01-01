@@ -11,10 +11,16 @@ use serde::Serialize;
 use std::sync::Mutex;
 
 mod admission;
+mod export;
 mod png_export;
+mod svg_export;
 pub use png_export::{
     IssuedTerrainPng, PreparedTerrainPng, TerrainPngOptions, TerrainPngReport, TerrainPngSnapshot,
     parse_terrain_png_review, terrain_png_preflight,
+};
+pub use svg_export::{
+    IssuedTerrainSvg, PreparedTerrainSvg, TerrainSvgOptions, TerrainSvgReport, TerrainSvgSnapshot,
+    parse_terrain_svg_review, terrain_svg_preflight,
 };
 
 pub const PROOF_MEMORY_BYTES: u64 = 1 << 30;

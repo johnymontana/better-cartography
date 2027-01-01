@@ -1,4 +1,4 @@
-//! Only a bounded crop crosses the native bridge. PNG export captures a
+//! Only a bounded crop crosses the native bridge. Each export captures a
 //! separate full-resolution page and publishes from the engine directly.
 use crate::{
     DocumentLifecycleControl, Engine, EngineError, TerrainOperationControl,
@@ -95,6 +95,44 @@ impl Engine {
         Ok(issued.publish()?.usage.into())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_terrain_svg(
+        &self,
+        page_id: String,
+        owner: Arc<DocumentLifecycleControl>,
+        expected_revision: u64,
+        path: String,
+        background: TerrainPngBackground,
+        outline_text: bool,
+        final_output: bool,
+        replace_existing: bool,
+        review_json: Option<String>,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<TerrainProofUsage, EngineError> {
+        let options = session::TerrainSvgOptions {
+            draft: !final_output,
+            transparent: matches!(background, TerrainPngBackground::Transparent),
+            outline_text,
+            replace: replace_existing,
+            review: review_json
+                .as_deref()
+                .map(session::parse_terrain_svg_review)
+                .transpose()?,
+        };
+        let snapshot = self.with(|s| {
+            verify_owner(s, &owner)?;
+            s.snapshot_terrain_svg(
+                &page_id,
+                expected_revision,
+                options,
+                control.control.clone(),
+            )
+        })?;
+        let prepared = snapshot.prepare(Path::new(&path))?;
+        let issued = self.with(|s| s.finish_terrain_svg(prepared))?;
+        Ok(issued.publish()?.usage.into())
+    }
+
     pub fn prepare_terrain_proof(
         &self,
         page_id: String,
@@ -140,6 +178,30 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_svg_refuses_a_replaced_document_before_touching_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("prior.svg");
+        std::fs::write(&file, b"<svg/>").unwrap();
+        let engine = Engine::new();
+        let other = Engine::new();
+        let result = engine.export_terrain_svg(
+            "unread page".into(),
+            other.document_lifecycle_control(),
+            engine.revision(),
+            file.to_str().unwrap().into(),
+            TerrainPngBackground::Transparent,
+            true,
+            false,
+            true,
+            None,
+            TerrainOperationControl::for_terrain_proof().unwrap(),
+        );
+        assert!(matches!(result, Err(e) if e.to_string().contains("closed or replaced")));
+        assert_eq!(std::fs::read(file).unwrap(), b"<svg/>");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn terrain_png_rejects_a_foreign_owner_stale_revision_and_stop_before_writing() {

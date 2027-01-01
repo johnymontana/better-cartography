@@ -4,6 +4,7 @@ use crate::{Session, SessionError, terrain_frame::TerrainFrameSpec};
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("page.terrain_proof.preview", proof),
     ("page.terrain_proof.export_png", export_png),
+    ("page.terrain_proof.export_svg", export_svg),
     ("art.terrain_frame.add", add),
     ("art.terrain_frame.get", get),
     ("art.terrain_frame.preview_cameras", compare),
@@ -44,6 +45,40 @@ fn export_png(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError>
     Ok(Reply::value(
         result_json(&report)?,
         "Exported the terrain page as a 300 ppi PNG",
+    ))
+}
+
+fn export_svg(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use super::terrain::{existing, request_of};
+    use crate::terrain_proof::{PROOF_MEMORY_BYTES, TerrainSvgOptions};
+    let page_id = a.str("page_id")?;
+    let expected = a.u64("expected_revision")?;
+    let path = std::path::PathBuf::from(a.local_path("path")?);
+    let options = TerrainSvgOptions {
+        draft: a.get("draft")?,
+        outline_text: a.opt_bool("outline_text")?.unwrap_or(false),
+        transparent: a.opt_bool("transparent")?.unwrap_or(false),
+        replace: a.opt_bool("replace")?.unwrap_or(false),
+        review: a.opt("review")?,
+    };
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err(a.refuse(
+            "path",
+            "destination",
+            "Choose an absolute file path for the SVG.".into(),
+        ));
+    }
+    let control = carto_terrain::TerrainReadControl::new(PROOF_MEMORY_BYTES)?;
+    let snapshot =
+        match s.capture_terrain_svg(&page_id, expected, options, control, request_of(a))? {
+            crate::Started::Existing(record) => return existing(&record),
+            crate::Started::New(snapshot) => snapshot,
+        };
+    let prepared = snapshot.prepare(&path)?;
+    let report = s.finish_terrain_svg(prepared)?.publish()?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        "Exported the terrain page as a 300 ppi SVG",
     ))
 }
 

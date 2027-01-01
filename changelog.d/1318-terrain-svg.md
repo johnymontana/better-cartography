@@ -1,0 +1,1 @@
+Export a standalone SVG with embedded terrain imagery and vector overlays. Keep text editable with local fonts or outline it for portability. Review the page and its export limitations before writing.

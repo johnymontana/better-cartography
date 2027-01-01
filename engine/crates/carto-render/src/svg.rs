@@ -25,6 +25,9 @@ use skia_safe::{EncodedImageFormat, Path as SkPath, PathVerb, Point};
 
 use crate::RenderError;
 
+mod plates;
+pub use plates::{SvgPlateSource, write_svg_plates};
+
 /// The text sample sheet, for the renderer comparison in the tests.
 #[cfg(test)]
 #[path = "../examples/text_sample/sheet.rs"]

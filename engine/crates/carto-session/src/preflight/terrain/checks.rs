@@ -107,7 +107,7 @@ impl Frame<'_> {
             let tiled = review.report.request.profile == crate::PreflightProfile::Proof;
             let message = if over && tiled {
                 format!(
-                    "This frame needs tiled PNG at {required_ppi:.0} ppi. The source supplies {source_ppi:.0} samples/in horizontally. Review detail at actual size."
+                    "Use tiled PNG or embedded SVG at {required_ppi:.0} ppi for this frame. The source supplies {source_ppi:.0} samples/in horizontally. Review detail at actual size."
                 )
             } else if over {
                 format!(

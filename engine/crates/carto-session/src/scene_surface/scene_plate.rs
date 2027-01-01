@@ -64,6 +64,7 @@ struct Evidence {
 }
 
 pub(crate) struct PagePlates {
+    pub(crate) size_pt: [f64; 2],
     page: PageId,
     revision: u64,
     ppi: f64,
@@ -133,20 +134,25 @@ impl PagePlates {
                 .iter()
                 .any(|n| n.appearance.effects().iter().any(|e| e.enabled()))
             {
-                return Err(invalid(
-                    "Remove terrain frame or enclosing group effects before preparing the plate.",
-                ));
+                return Err(invalid(format!(
+                    "Remove effects from terrain frame “{}” and enclosing groups before preparing the plate.",
+                    node.name
+                )));
             }
             let size = page_size(&world, *w, *h).map(|n| (n * ppi / 72.).round() as u32);
             if !size.iter().all(|n| (1..=32768).contains(n)) {
-                return Err(invalid(
-                    "Each terrain frame side must fit 1 to 32,768 pixels at the requested resolution.",
-                ));
+                return Err(invalid(format!(
+                    "Resize terrain frame “{}” so each side is 1 to 32,768 pixels at the requested resolution.",
+                    node.name
+                )));
             }
             let bytes = u64::from(size[0]) * u64::from(size[1]) * 4;
             usage.disk_bytes = usage.disk_bytes.checked_add(bytes)
                 .filter(|b|*b<=max_disk_bytes)
-                .ok_or_else(|| invalid("The private terrain plates exceed the disk budget. Reduce the frame size and retry."))?;
+                .ok_or_else(|| invalid(format!(
+                    "Adding terrain frame “{}” would exceed the private disk budget. Reduce the frame size and retry.",
+                    node.name
+                )))?;
             usage.frames += 1;
             let frame = Frame {
                 scene: *scene_id,
@@ -168,6 +174,7 @@ impl PagePlates {
         }
         Ok(Self {
             page,
+            size_pt: source.size_pt,
             revision: project.revision,
             ppi,
             placements,
@@ -368,5 +375,43 @@ impl PagePlates {
     }
     pub(crate) fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+}
+
+/// Vector writers replace the exact placeholder in the authored display
+/// list, retaining its transform, clip and paint order. Read one strip of
+/// native frame pixels at a time without exposing a spool path or tile ID.
+pub(crate) struct PlateImages<'a> {
+    pub films: BTreeMap<u64, [u32; 2]>,
+    slots: BTreeMap<u64, &'a Plate>,
+}
+
+impl PagePlates {
+    pub(crate) fn plate_images(&self) -> Result<PlateImages<'_>, SessionError> {
+        let mut slots = BTreeMap::new();
+        for placement in self.placements.values() {
+            let (plate, art) = placement.result.as_ref().ok_or_else(stale)?;
+            if slots
+                .insert(art.image.rgba.cache_identity(), plate)
+                .is_some()
+            {
+                return Err(stale());
+            }
+        }
+        let films = slots.iter().map(|(&id, plate)| (id, plate.film)).collect();
+        Ok(PlateImages { films, slots })
+    }
+}
+
+impl PlateImages<'_> {
+    pub(crate) fn rows(
+        &self,
+        id: u64,
+        first: u32,
+        count: u32,
+        control: &TerrainReadControl,
+    ) -> Result<ImagePixels, SessionError> {
+        let plate = self.slots.get(&id).ok_or_else(stale)?;
+        plate.read([0, first, plate.film[0], count], plate.film, control)
     }
 }

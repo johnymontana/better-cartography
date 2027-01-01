@@ -16,12 +16,19 @@ fn io_error(path: &Path, error: io::Error) -> SessionError {
     }
 }
 
-pub(super) fn validate(path: &Path, package: Option<&Path>) -> Result<(), SessionError> {
+pub(super) fn validate(
+    path: &Path,
+    package: Option<&Path>,
+    format: Format,
+) -> Result<(), SessionError> {
     if !path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
     {
-        return Err(fail("Choose a PNG destination ending in .png."));
+        return Err(fail(format!(
+            "Choose a destination ending in .{}.",
+            format.extension()
+        )));
     }
     let dest = std::path::absolute(path).map_err(|e| io_error(path, e))?;
     let parent = dest
@@ -35,30 +42,34 @@ pub(super) fn validate(path: &Path, package: Option<&Path>) -> Result<(), Sessio
     }) || package.is_some_and(|p| {
         parent.starts_with(p) || p.canonicalize().is_ok_and(|p| parent.starts_with(p))
     }) {
-        return Err(fail("Export the PNG outside the project package."));
+        return Err(fail("Export outside the project package."));
     }
     match fs::symlink_metadata(&dest) {
         Ok(info) if !info.is_file() => {
             return Err(fail(
-                "Choose a regular PNG file. Links and directories cannot be replaced.",
+                "Choose a regular file. Links and directories cannot be replaced.",
             ));
         }
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_error(path, e)),
         _ => {}
     }
-    crate::page_export::ensure_plain_png_destination(&dest)
+    format.sidecars(&dest)
 }
 
 pub(super) fn create(
     stage: &PublicationStage,
     usage: &TerrainProofUsage,
+    format: Format,
 ) -> Result<File, SessionError> {
     let path = stage.candidate();
     // Worst-case uncompressed RGBA plus filter, PNG and deflate overhead.
-    let bytes = u64::from(usage.width) * u64::from(usage.height) * 5 + 65536;
+    let bytes = match format {
+        Format::Png => u64::from(usage.width) * u64::from(usage.height) * 5 + 65536,
+        Format::Svg { .. } => super::super::svg_export::MAX_BYTES,
+    };
     let directory = path
         .parent()
-        .ok_or_else(|| fail("Missing PNG staging folder."))?;
+        .ok_or_else(|| fail("Missing staging folder."))?;
     crate::acquisition::checkpoint::require_space(directory, bytes)
         .map_err(|e| io_error(stage.destination(), e))?;
     File::options()
@@ -82,7 +93,7 @@ pub(super) struct Identity {
 impl Identity {
     fn read(meta: fs::Metadata) -> Result<Self, SessionError> {
         if !meta.is_file() {
-            return Err(fail("The staged PNG is no longer a regular file."));
+            return Err(fail("The staged output is no longer a regular file."));
         }
         Ok(Self {
             dev: meta.dev(),
@@ -103,7 +114,7 @@ impl Identity {
                 .map_err(|e| io_error(stage.destination(), e))?,
         )?;
         if bytes == 0 || identity.bytes != bytes {
-            return Err(fail("The staged PNG is incomplete."));
+            return Err(fail("The staged output is incomplete."));
         }
         identity.verify(stage)?;
         Ok(identity)
@@ -112,7 +123,7 @@ impl Identity {
         let meta = fs::symlink_metadata(stage.candidate())
             .map_err(|e| io_error(stage.destination(), e))?;
         if Self::read(meta)? != *self {
-            return Err(fail("The staged PNG changed. Export it again."));
+            return Err(fail("The staged output changed. Export it again."));
         }
         Ok(())
     }
@@ -127,7 +138,13 @@ struct DigestWriter<W> {
 impl<W: Write> Write for DigestWriter<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         let n = self.writer.write(data)?;
-        self.hash.update(&data[..n]);
+        if n != data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "Short write to the private export.",
+            ));
+        }
+        self.hash.update(data);
         self.bytes += n as u64;
         Ok(n)
     }
@@ -159,11 +176,12 @@ fn stamp(list: &mut DisplayList, usage: &TerrainProofUsage) -> Result<(), Sessio
     Ok(())
 }
 
-pub(super) fn encode(
+pub(in crate::terrain_proof) fn encode(
     proof: &mut TerrainPageProof,
     mut progress: impl FnMut(u32, u32),
     writer: impl Write,
-    options: &TerrainPngOptions,
+    options: &PageOptions,
+    format: Format,
 ) -> Result<(u64, String), SessionError> {
     let context = &proof.context;
     let control = &context.control;
@@ -185,18 +203,34 @@ pub(super) fn encode(
         hash: Sha256::new(),
         bytes: 0,
     };
-    proof_png::write(
-        &mut sink,
-        list,
-        ProofPng {
-            width: usage.width,
-            height: usage.height,
-            dpi: usage.dpi,
-            background: (!options.transparent).then_some(Color::WHITE),
-        },
-        control,
-        |list, rect, draw| context.plates.with_crop(list, rect, [1.; 2], control, draw),
-        |lines| progress(lines, usage.height),
-    )?;
+    let background = (!options.transparent).then_some(Color::WHITE);
+    match format {
+        Format::Png => proof_png::write(
+            &mut sink,
+            list,
+            ProofPng {
+                width: usage.width,
+                height: usage.height,
+                dpi: usage.dpi,
+                background,
+            },
+            control,
+            |list, rect, draw| context.plates.with_crop(list, rect, [1.; 2], control, draw),
+            |lines| progress(lines, usage.height),
+        )?,
+        Format::Svg { outline_text } => {
+            let bytes = super::super::svg_export::encode(
+                context,
+                list,
+                background,
+                outline_text,
+                &mut sink,
+                progress,
+            )?;
+            if bytes != sink.bytes {
+                return Err(fail("The SVG stream ended before its declared length."));
+            }
+        }
+    }
     Ok((sink.bytes, format!("{:x}", sink.hash.finalize())))
 }
