@@ -117,6 +117,64 @@ struct AgentMapPlanTests {
         }
     }
 
+    @MainActor private final class VisitorPreparation {
+        var interrupt: () -> Void = {}
+        var entered = false
+        func run() { entered = true; interrupt() }
+    }
+
+    @Test(arguments: [true, false])
+    func visitorPreparationSettlesAfterStopOrMapChange(stop: Bool) async throws {
+        let scope = try #require(ConversationFixtureScope.current)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Plan-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        scope.own(root)
+        let document = try await BundledSampleLoader.makeDocument(bundle: Bundle(for: MapDocument.self))
+        defer { document.close() }
+        let terrain = try #require(document.engine.listLayers().first { $0.kind == "terrain" })
+        let settings = AgentChatSettings(defaults: try #require(UserDefaults(suiteName: "Plan-\(UUID())")))
+        settings.mode = .full
+        let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
+        scope.whenQuiescent { session.forget() }
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let preparation = VisitorPreparation()
+        // Interrupt the actual preparation boundary without racing a sleep or starting a provider.
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, session: session,
+                                              settings: settings, prepareProfile: { _ in
+            await preparation.run()
+            return ModelProfile(id: "visitor", name: "Fixture",
+                                text: .init(kind: .mlx, repo: "test/visitor", revision: "pinned"), vision: nil)
+        })
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        preparation.interrupt = { [weak chat] in
+            if stop { chat?.stop() }
+            else {
+                #expect(document.performEngineEdit("Manual opacity") {
+                    try $0.setLayerOpacity(id: terrain.id, opacity: terrain.opacity == 1 ? 0.5 : 1)
+                })
+            }
+        }
+        chat.composer = "Make an A4 visitor PDF for families"
+        chat.submitComposer()
+        try await settle(chat)
+        let plan = try #require(chat.mapBrief?.plan)
+        chat.startVisitor(plan, document: document)
+        let id = try #require(chat.visitor?.id)
+        chat.nextVisitor(id, document: document)
+        try await settle(chat)
+        #expect(preparation.entered)
+        #expect(!chat.stopping && chat.stage == .cancelled && chat.activity == "Stopped before inference")
+        guard case .held(let reason)? = chat.visitor?.phase else {
+            Issue.record("Interrupted visitor review did not hold")
+            return
+        }
+        #expect(reason.contains(stop ? "Stopped" : "changed during preparation"))
+        let history = try await backend.history(conversationID: plan.origin.conversationID)
+        #expect(history.runs.isEmpty)
+    }
+
     @Test func failedDesignPreparationLeavesTheCorrectedPlanAndManualEditsAvailable() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Plan-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
