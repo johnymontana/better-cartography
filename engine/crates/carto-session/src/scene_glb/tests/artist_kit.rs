@@ -189,6 +189,48 @@ fn artist_kit_verifies_standalone_and_names_modified_files() {
 }
 
 #[test]
+fn local_kit_uses_relative_heights_even_with_a_zero_profile_pivot() {
+    let (dir, mut s, scene, profile) = material_fixture(true);
+    let options = KitOptions {
+        annotations: true,
+        ..Default::default()
+    };
+    let original = dir.path().join("Original");
+    export(&s, &scene, &profile, &original, options);
+    let mut settings = s
+        .resolve_scene_profile(&scene, &profile, s.revision())
+        .unwrap()
+        .profile
+        .settings;
+    assert_ne!(settings.pivot_m, 0.);
+    settings.pivot_m = 0.;
+    s.edit_scene_profile(
+        &scene,
+        ProfileEdit::Update {
+            id: profile.parse().unwrap(),
+            name: "Model".into(),
+            settings,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let local = dir.path().join("Local");
+    export(&s, &scene, &profile, &local, options);
+    // The first sample is -50 m. Read the actual Y of the first interleaved
+    // position in the BIN chunk, independent of the manifest.
+    let glb = fs::read(local.join("terrain.glb")).unwrap();
+    let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let bin = &glb[20 + json_len + 8..];
+    assert_eq!(f32::from_le_bytes(bin[4..8].try_into().unwrap()), 0.);
+    for file in ["terrain.glb", "routes.json", "annotations.json"] {
+        assert!(
+            fs::read(local.join(file)).unwrap() == fs::read(original.join(file)).unwrap(),
+            "{file} depends on the private profile pivot"
+        );
+    }
+}
+
+#[test]
 fn artist_kit_control_reprojects_unscaled_height_and_local_camera() {
     let (dir, mut s, scene, profile) = material_fixture(false);
     let pose = ScenePose {
@@ -275,6 +317,20 @@ fn artist_kit_control_reprojects_unscaled_height_and_local_camera() {
         serde_json::from_slice(&fs::read(path.join("camera.json")).unwrap()).unwrap();
     assert_eq!(camera["target_xyz_m"], json!([10., 220., 20.]));
     assert!(!camera.to_string().contains("Private"));
+    let local = dir.path().join("Local camera");
+    export(
+        &s,
+        &scene,
+        &profile,
+        &local,
+        KitOptions {
+            camera: true,
+            ..Default::default()
+        },
+    );
+    let camera: serde_json::Value =
+        serde_json::from_slice(&fs::read(local.join("camera.json")).unwrap()).unwrap();
+    assert_eq!(camera["target_xyz_m"], json!([10., 340., 20.]));
     value["geographic"]["control_xyz_m"][0] = json!(-65.);
     fs::write(manifest, serde_json::to_vec(&value).unwrap()).unwrap();
     assert!(verify_scene_kit(&path).is_err());

@@ -9,6 +9,71 @@ use carto_data::{Database, Property, style_query::probe_rule};
 use serde_json::json;
 
 #[test]
+fn scene_feature_snapshot_charges_repeated_styles_before_cloning() {
+    let (_dir, mut s, terrain) = terrain_session();
+    let db = Database::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE peaks(code VARCHAR, geom GEOMETRY('EPSG:2056'));
+         INSERT INTO peaks VALUES ('A', ST_Point(2600050,1199950)),
+                                  ('B', ST_Point(2600020,1199920)),
+                                  ('C', ST_Point(2600080,1199930));",
+    )
+    .unwrap();
+    s.data.set(db.try_clone().unwrap());
+    s.db = Some(db);
+    let mut style = VectorStyle::default();
+    let mut rule = probe_rule(None, None);
+    // Two owned copies fit the metadata allowance. The third exceeds it
+    // despite the three selected points being well below the vertex limit.
+    rule.name = "x".repeat(768 * 1024);
+    style.rules.push(rule);
+    let source = Layer::new(
+        "Peaks",
+        LayerKind::Vector {
+            source: VectorSource::Table {
+                table: "peaks".into(),
+                geometry_column: "geom".into(),
+                crs: Crs::Epsg { code: 2056 },
+                derived: None,
+            },
+            style,
+            label_overrides: Default::default(),
+        },
+    );
+    let layer_id = source.id.to_string();
+    s.project.layers.push(source);
+    let id = s
+        .create_terrain_scene(&terrain, "Guide", None, None, s.revision())
+        .unwrap()
+        .scene_id;
+    for key in ["A", "B", "C"] {
+        let edit = SceneFeatureEdit::Add {
+            layer_id: layer_id.clone(),
+            key_column: "code".into(),
+            key: key.into(),
+            height: SceneHeight::Ground,
+        };
+        assert!(s.edit_scene_feature(&id, edit, s.revision()).unwrap());
+    }
+    let before = s.scene_features(&id).unwrap();
+    let error = s
+        .inspect_scene_surface(&id, None, before.revision)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("Scene feature metadata"),
+        "{error}"
+    );
+    assert_eq!(s.revision(), before.revision);
+    let hide = SceneFeatureEdit::Visible {
+        feature_id: before.features[2].id.to_string(),
+        visible: false,
+    };
+    assert!(s.edit_scene_feature(&id, hide, before.revision).unwrap());
+    let grid = s.inspect_scene_surface(&id, None, s.revision()).unwrap();
+    assert_eq!(grid.features.len(), 2);
+}
+
+#[test]
 fn scene_features_reject_ambiguous_keys_and_retain_identity() {
     let (_dir, mut s, terrain) = terrain_session();
     let db = Database::open_in_memory().unwrap();
