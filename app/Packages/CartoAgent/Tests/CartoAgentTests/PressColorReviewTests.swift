@@ -31,6 +31,15 @@ struct PressColorReviewTests {
         #expect(try f.engine.projectJson() == before)
     }
 
+    @Test func linkedImageIsNotAnAbsentPackageAsset() throws {
+        let image = try JSONValue.parse(#"{"asset_present":false,"profile":"sRGB"}"#)
+        let linked = try JSONValue.parse(#"{"type":"image","link":{"portability":"permitted"}}"#)
+        let note = PressColorReview.imageNote(image, kind: linked)
+        #expect(note.contains("linked image") && note.contains("sRGB") && note.contains("preflight"))
+        #expect(!note.contains("missing"))
+        #expect(PressColorReview.imageNote(image, kind: .object([:])) == "missing image asset")
+    }
+
     @Test func verifyInkChannelsAgainstTheirActualLocation() throws {
         let settings = try JSONValue.parse(#"{"working_cmyk_values":1,"own_profile_values":0}"#)
         let a = #"{"model":"cmyk","c":10,"m":30,"y":0,"k":5}"#

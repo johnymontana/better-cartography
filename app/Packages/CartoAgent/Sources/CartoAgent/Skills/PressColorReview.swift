@@ -79,8 +79,7 @@ struct PressColorReview: Sendable {
             guard result["page_id"] == .string(page), result["node"]?["id"] == .string(id), let image = result["image"] else {
                 throw Block("Check the image reference on the selected page.")
             }
-            let note = image["asset_present"] == .bool(true)
-                ? "source profile \(image["profile"]?.stringValue ?? "unspecified")" : "missing image asset"
+            let note = Self.imageNote(image, kind: result["node"]?["kind"])
             lines.append("Image \(id) · \(note). The app records the image profile but draws image pixels without color management.")
         }
         if images.count > 4 { lines.append("Review the remaining \(images.count - 4) images in Layout.") }
@@ -116,6 +115,15 @@ struct PressColorReview: Sendable {
         lines += (errors + warnings).prefix(6).map(PagePreflight.describe)
         lines.append("Review all findings in Layout. Check adjacent legend classes at final size with the designer, including spot separations and managed images. Obtain a physical proof and independent PDF/X-4 validation. No profile or file changed.")
         return .done(lines.joined(separator: "\n"))
+    }
+
+    static func imageNote(_ image: JSONValue, kind: JSONValue?) -> String {
+        let profile = "source profile \(image["profile"]?.stringValue ?? "unspecified")"
+        // A link never has a package asset. Only preflight checks the external resource.
+        if kind?["link"]?.objectValue != nil {
+            return "linked image · \(profile) · check availability in preflight"
+        }
+        return image["asset_present"] == .bool(true) ? profile : "missing image asset"
     }
 
     static func describe(_ assign: JSONValue, _ convert: JSONValue, settings: JSONValue) throws -> [String] {
