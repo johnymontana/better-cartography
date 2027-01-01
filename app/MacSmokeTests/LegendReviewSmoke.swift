@@ -13,7 +13,9 @@ extension Journey {
         let engine = document.engine
         let source = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../evals/skills/data/legend-districts.geojson").standardized
-        let layer = try importThematicLayer(source, in: document)
+        // The import registers Undo. Close its group here as for every other
+        // scripted edit, or it keeps the history admission the assistant needs.
+        let layer = try nativeEdit(document) { try importThematicLayer(source, in: document) }
         document.state.selectedLayerIDs = [layer]
         let model = ThematicInspectorModel(document: document)
         try await waitForFields(model, "Legend districts")
@@ -104,7 +106,7 @@ extension Journey {
         try capture(panel, "legend-restore")
         AgentQuestionOptions(model: chat, question: question).choose("Restore source label")
         try await wait("Verify the restored label") { !chat.busy }
-        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "No restore result")
         XCTAssertEqual(engine.revision(), revision + 1)
         let after = try JSONValue.parse(engine.pageLegendGet(artId: key))
         XCTAssertEqual(after["entries"]?.arrayValue?.first?["label"], .string(original))
