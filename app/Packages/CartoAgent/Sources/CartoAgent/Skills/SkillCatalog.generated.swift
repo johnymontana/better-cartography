@@ -432,5 +432,15 @@ extension SkillCatalog {
             outputRoles: ["map-form-review"],
             inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "style.thematic.list"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "source-compatibility", version: "1",
+                sha256: "f01c3b82ae6c922753cf27995bb69bb86e07ab82cc1aeaf67379c102d8aa6989"),
+            purpose: "Check whether two delivered layers support a comparison across the intended area. Separate observation dates, releases, clipping and coverage.",
+            positiveRequests: ["Can I compare last year's district counts with these boundaries across the entire county?", "Are these two sources compatible?", "Check source compatibility."],
+            contrastingRequests: ["Which DEM fits my download budget?", "Can I take this map offline?", "Join this table by district ID."],
+            inputRoles: ["vector-layer", "source-record"],
+            outputRoles: ["source-comparison"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "data.layer.describe"],
+            scope: .full),
     ]
 }

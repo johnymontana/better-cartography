@@ -154,6 +154,10 @@
       "sha256": "38f515b950fc82569601ee7793499e62c6cd83107b0cb65c9454d3a6370ba257"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/source-compatibility.md",
+      "sha256": "f01c3b82ae6c922753cf27995bb69bb86e07ab82cc1aeaf67379c102d8aa6989"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/source-credits.md",
       "sha256": "b851cfcb63c51cc4737a7166e9bd154d1c6fd7b9e8b5907f3ec62d308d595a63"
     },
