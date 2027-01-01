@@ -1448,7 +1448,13 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(700))
         try capture(savedWindow, "catalog-library")
         if savedWindow.backingScaleFactor > 1 {
-            savedWindow.setContentSize(Self.retinaTerrainSize)
+            // The physical SVG defaults to the drawable's pixel dimensions.
+            // Keep the two Final surfaces and the export worker in the shared
+            // budget with both panels docked at the supported minimum height.
+            var frame = libraryFrame
+            frame.size = NSSize(width: MapShellLayout.inspectorCollapseWidth,
+                                height: MapShellLayout.minimumWindowHeight)
+            savedWindow.setFrame(frame, display: true)
         } else {
             savedWindow.setFrame(libraryFrame, display: true)
         }
@@ -1673,7 +1679,7 @@ struct Journey {
 
     // Keep both side panels docked. At 2× a full-height canvas and its
     // multisample buffers can crowd out a simultaneous export or proposal
-    // preview. The engine budget, Final quality and proof sizes stay fixed.
+    // preview. Keep the engine budget and Final quality unchanged.
     private static let retinaTerrainSize = NSSize(width: 1120, height: 600)
 
     func reviewReliefAndLayout() async throws {
