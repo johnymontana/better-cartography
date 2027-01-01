@@ -115,6 +115,34 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.install_world_cover_smoke",
+        "#1145 Mac smoke host only. Pin the WorldCover loopback port without starting Add or exposing a model operation.",
+    ),
+    (
+        "Engine.install_swiss_smoke",
+        "#1165 Mac smoke host only. Pin the loopback port for synthetic Swiss terrain without starting discovery or Add.",
+    ),
+    (
+        "Engine.install_refresh_smoke_places",
+        "#1153 Mac smoke host only. Install a pinned loopback Places revision for refresh without starting a job or exposing a model operation.",
+    ),
+    (
+        "Engine.install_boundary_smoke",
+        "#343 Mac smoke host only. Install a pinned loopback boundary fixture without starting a job or granting the model access.",
+    ),
+    (
+        "Engine.install_firms_smoke",
+        "#1164 Mac smoke host only. Install an isolated profile for the offline FIRMS recording. No model operation or live transport.",
+    ),
+    (
+        "Engine.install_hydro_smoke_river",
+        "#345 Mac smoke host only. Install a single pinned loopback river fixture without starting a job or exposing a model operation.",
+    ),
+    (
+        "Engine.set_catalog_overture_fixture_port",
+        "#1149 Mac smoke setup only. Point the QA engine at a loopback fixture without running Add or granting the model any endpoint selection.",
+    ),
+    (
         "Engine.save_new_package_snapshot",
         "#331 host-only exclusive final eval artifact through the shared immutable package writer; no model tool or policy grant",
     ),

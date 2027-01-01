@@ -102,7 +102,8 @@ static size_t header_callback(char *bytes, size_t size, size_t count, void *user
 CPLHTTPResult *carto_http_fetch(
     const char *url, const char *headers, GDALProgressFunc progress,
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
-    long *http_status, int head, int follow, long *sent, long *received, int require_partial) {
+    long *http_status, int head, int follow, long *sent, long *received, int require_partial,
+    const char *aws_userpwd, const char *aws_scope) {
     *http_status = 0;
     pthread_once(&curl_once, initialize_curl);
     if (curl_initialization != CURLE_OK) return NULL;
@@ -147,6 +148,13 @@ CPLHTTPResult *carto_http_fetch(
     SET(CURLOPT_WRITEDATA, write_arg);
     SET(CURLOPT_HEADERFUNCTION, header_callback);
     SET(CURLOPT_HEADERDATA, &request);
+    /* S3 Requester Pays. Use curl's SigV4 implementation for both HEAD
+     * and GET. Never replay a signed operation at a redirect target. */
+    if (aws_userpwd) {
+        if (follow || !aws_scope) goto setup_failed;
+        SET(CURLOPT_AWS_SIGV4, aws_scope);
+        SET(CURLOPT_USERPWD, aws_userpwd);
+    }
     if (head) SET(CURLOPT_NOBODY, 1L);
     if (require_partial) {
         SET(CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
@@ -181,5 +189,5 @@ CPLHTTPResult *carto_terrain_http_fetch(
     void *progress_arg, CPLHTTPFetchWriteFunc write, void *write_arg,
     long *http_status) {
     return carto_http_fetch(url, headers, progress, progress_arg, write,
-                            write_arg, http_status, 0, 1, NULL, NULL, 0);
+                            write_arg, http_status, 0, 1, NULL, NULL, 0, NULL, NULL);
 }

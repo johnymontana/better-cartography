@@ -1,0 +1,7 @@
+{
+  "version": 0.6,
+  "generator": "Synthetic recorded Overpass equivalent. No public request.",
+  "elements": [
+    {"type":"relation","id":10,"version":7,"tags":{"route":"hiking"},"members":[{"type":"way","ref":10,"role":""},{"type":"way","ref":99,"role":""}]}
+  ]
+}
