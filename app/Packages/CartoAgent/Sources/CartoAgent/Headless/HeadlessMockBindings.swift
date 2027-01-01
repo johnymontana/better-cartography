@@ -67,6 +67,30 @@ actor HeadlessMockBindings {
     static func scriptArguments(_ value: JSONValue, engine: Engine,
                                 output: URL?, plan: JSONValue? = nil) throws -> JSONValue {
         guard var fields = value.objectValue else { return value }
+        if fields["layer_id"] == .string("$plan-layer-id") {
+            // Only a verified mock acquisition can name the new layer. Use the
+            // same live identity for the tool and its separate scripted approval.
+            guard let plan, plan["dataset_id"] == .string("fixture.places"),
+                  let name = plan["layer_name"]?.stringValue,
+                  let planID = plan["plan_id"]?.stringValue, !planID.isEmpty else {
+                throw BindingError.invalidReference
+            }
+            let matches = engine.listLayers().filter { $0.name == name }
+            guard matches.count == 1, let layer = matches.first,
+                  let source = try engine.layerSource(layerId: layer.id),
+                  let snapshot = try JSONValue.parse(source)["snapshot"],
+                  snapshot["dataset_id"] == plan["dataset_id"], snapshot["plan_id"] == .string(planID)
+            else { throw BindingError.invalidReference }
+            fields["layer_id"] = .string(layer.id)
+            if fields["refresh_id"] == .string("$refresh-id") || fields["review"] == .string("$refresh-review") {
+                guard fields["refresh_id"] == .string("$refresh-id"), fields["review"] == .string("$refresh-review"),
+                      let text = try engine.catalogRefreshPreviewStaged() else { throw BindingError.invalidReference }
+                let preview = try JSONValue.parse(text)
+                let ids = try refreshIDs(preview, layerID: layer.id, revision: engine.revision())
+                fields["refresh_id"] = .string(ids.refresh)
+                fields["review"] = .object(["review_id": .string(ids.review), "decisions": .array([])])
+            }
+        }
         for (key, argument) in fields {
             guard let marker = argument.stringValue else { continue }
             switch key {
@@ -117,6 +141,25 @@ actor HeadlessMockBindings {
             fields["record"] = .object(pin)
         }
         return .object(fields)
+    }
+
+    /// The pinned fixture accepts only its known identity warning. A new
+    /// warning, changed data or a field conflict requires a new human decision.
+    static func refreshIDs(_ preview: JSONValue, layerID: String, revision: UInt64) throws -> (refresh: String, review: String) {
+        let warning = "Duplicate and missing IDs cannot be matched. Their incoming rows replace local rows without transferring edits."
+        guard let rev = Int64(exactly: revision), preview["revision"] == .integer(rev),
+              preview["layer_id"] == .string(layerID), preview["dataset_id"] == .string("fixture.places"),
+              preview["applicable"] == .bool(true), preview["same_release"] == .bool(true),
+              let counts = preview["counts"], counts["live_total"] == .integer(7), counts["candidate_total"] == .integer(7),
+              counts["unchanged"] == .integer(4), counts["changed"] == .integer(0), counts["ambiguous"] == .integer(1),
+              counts["unkeyed_live"] == .integer(1), counts["unkeyed_candidate"] == .integer(1),
+              counts["added"] == .integer(0), counts["removed"] == .integer(0),
+              let analysis = preview["analysis"], analysis["has_baseline"] == .bool(true),
+              analysis["conflict_count"] == .integer(0), analysis["warnings"] == .array([.string(warning)]),
+              let refresh = preview["refresh_id"]?.stringValue, !refresh.isEmpty,
+              let review = analysis["review_id"]?.stringValue, !review.isEmpty
+        else { throw BindingError.invalidReference }
+        return (refresh, review)
     }
 
     private static func identity(_ name: String, in records: [JSONValue]) throws -> JSONValue {

@@ -382,7 +382,36 @@ pub(crate) fn validate_grid(grid: &ProcessingGrid) -> Result<()> {
     }
     Ok(())
 }
-fn area(grid: &ProcessingGrid, display: bool) -> Result<Bbox> {
+enum Purpose {
+    Display,
+    Local,
+    EdgeRaster,
+}
+
+// A date-line tile's outer half pixel and the metre-grid rounding can
+// place samples just over the seam. This exception is only for north-up
+// WGS84 rasters adjacent to it and the corresponding WGS84 UTM zones.
+// Never use it to choose a regional datum shift or wrap a vector mask.
+fn edge_raster(grid: &Crs, source: &Crs, affine: [f64; 6]) -> bool {
+    matches!(
+        grid,
+        Crs::Epsg {
+            code: 32601 | 32660 | 32701 | 32760
+        }
+    ) && (174.0..=180.01).contains(&affine[0].abs())
+        && affine[1] > 0.0
+        && affine[1] <= 0.01
+        && affine[2] == 0.0
+        && affine[4] == 0.0
+        && affine[5] < 0.0
+        && SpatialRef::from_definition(&source.to_auth_string()).is_ok_and(|s| {
+            s.is_geographic()
+                && s.auth_name().as_deref() == Some("EPSG")
+                && s.auth_code().ok() == Some(4326)
+        })
+}
+
+fn area(grid: &ProcessingGrid, purpose: Purpose, margin_m: f64) -> Result<Bbox> {
     let mut source = SpatialRef::from_definition(&grid.crs.to_auth_string())
         .map_err(|_| invalid("processing CRS unavailable"))?;
     let mut target = SpatialRef::from_epsg(4326).map_err(|_| invalid("WGS84 unavailable"))?;
@@ -390,13 +419,18 @@ fn area(grid: &ProcessingGrid, display: bool) -> Result<Bbox> {
     target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
     let transform = CoordTransform::new(&source, &target)
         .map_err(|_| invalid("processing region cannot be located in WGS84"))?;
-    let extent = grid.extent().map_err(|e| invalid(e.to_string()))?;
+    let mut extent = grid.extent().map_err(|e| invalid(e.to_string()))?;
+    extent.min_x -= margin_m;
+    extent.min_y -= margin_m;
+    extent.max_x += margin_m;
+    extent.max_y += margin_m;
     let mut result = Bbox::new(
         f64::INFINITY,
         f64::INFINITY,
         f64::NEG_INFINITY,
         f64::NEG_INFINITY,
     );
+    let mut near_seam = true;
     for row in 0..=8 {
         for col in 0..=8 {
             let mut x = [extent.min_x + (extent.max_x - extent.min_x) * f64::from(col) / 8.0];
@@ -407,18 +441,19 @@ fn area(grid: &ProcessingGrid, display: bool) -> Result<Bbox> {
                     "processing extent is outside the horizontal transform domain",
                 ));
             }
+            near_seam &= x[0].abs() >= 174.0;
             result.min_x = result.min_x.min(x[0]);
             result.max_x = result.max_x.max(x[0]);
             result.min_y = result.min_y.min(y[0]);
             result.max_y = result.max_y.max(y[0]);
         }
     }
-    if display && result.max_x - result.min_x > 180.0 {
-        // Display may place a prepared processing grid on a world map. Use a
-        // conservative complete longitude AOI instead of choosing a local datum
-        // operation from wrapped samples. The executable operation must still
-        // be a single pinned static pipeline; domain/fold checks happen while
-        // sampling. Source preparation retains its compact-region restriction.
+    let wrapped = matches!(purpose, Purpose::Display)
+        || (near_seam && matches!(purpose, Purpose::EdgeRaster));
+    if wrapped && result.max_x - result.min_x > 180.0 {
+        // Use a conservative complete longitude AOI instead of selecting
+        // a local operation from wrapped samples. The executable operation
+        // must still be a single pinned static pipeline.
         result.min_x = -180.0;
         result.max_x = 180.0;
     } else if result.max_x - result.min_x > 180.0 {
@@ -436,8 +471,45 @@ pub(crate) fn resolve(
 ) -> Result<ResolvedHorizontalOperation> {
     validate_grid(grid)?;
     control.check_cancelled()?;
-    let aoi = area(grid, false)?;
+    let aoi = area(grid, Purpose::Local, 0.)?;
     resolve_in_area(&grid.crs, source, control, aoi, Selection::Terrain).map(|resolved| resolved.0)
+}
+
+pub(super) fn resolve_raster(
+    grid: &ProcessingGrid,
+    source: &Crs,
+    affine: [f64; 6],
+    control: &TerrainReadControl,
+) -> Result<ResolvedHorizontalOperation> {
+    if !edge_raster(&grid.crs, source, affine) {
+        return resolve(grid, source, control);
+    }
+    validate_grid(grid)?;
+    control.check_cancelled()?;
+    let aoi = area(grid, Purpose::EdgeRaster, 0.)?;
+    resolve_in_area(&grid.crs, source, control, aoi, Selection::Terrain).map(|resolved| resolved.0)
+}
+
+/// Mask rings and their inverse clip must share one static operation. PROJ's
+/// point-wise chooser cannot be serialized where regional grids overlap.
+/// Rank operations covering the entire grid before checking local resources,
+/// so a missing high-accuracy grid never selects a lower-accuracy substitute.
+pub(super) fn resolve_mask(
+    grid: &ProcessingGrid,
+    source: &Crs,
+    control: &TerrainReadControl,
+) -> Result<ResolvedHorizontalOperation> {
+    validate_grid(grid)?;
+    control.check_cancelled()?;
+    resolve_in_area(
+        &grid.crs,
+        source,
+        control,
+        // source_clip_polygon inverse-projects a one-cell halo.
+        area(grid, Purpose::Local, grid.resolution_m)?,
+        Selection::WholeExtent,
+    )
+    .map(|resolved| resolved.0)
 }
 
 pub(super) fn resolve_display(
@@ -451,7 +523,7 @@ pub(super) fn resolve_display(
         &grid.crs,
         map_crs,
         control,
-        area(grid, true)?,
+        area(grid, Purpose::Display, 0.)?,
         Selection::Terrain,
     )
     .map(|resolved| resolved.0)
@@ -1101,6 +1173,7 @@ pub(crate) struct Projection {
     _resources: PinnedResources,
     inverse: [f64; 6],
     origin: [f64; 2],
+    wrap_longitude: bool,
 }
 impl Projection {
     pub fn open(
@@ -1163,6 +1236,9 @@ impl Projection {
                 _resources: resources,
                 inverse,
                 origin: [affine[0], affine[3]],
+                wrap_longitude: resolved.area_of_interest_wgs84.min_x == -180.
+                    && resolved.area_of_interest_wgs84.max_x == 180.
+                    && edge_raster(&resolved.processing_crs, &resolved.source_crs, affine),
             })
         })();
         result.map_err(|error| {
@@ -1200,7 +1276,12 @@ impl Projection {
             ));
         }
         let a = self.inverse;
-        let (x, y) = (x - self.origin[0], y - self.origin[1]);
+        let (mut x, y) = (x - self.origin[0], y - self.origin[1]);
+        // Keep a footprint continuous in source-pixel space, including
+        // after reopening a document. Do not clamp out-of-bounds samples.
+        if self.wrap_longitude && x.abs() > 180. {
+            x -= 360. * x.signum();
+        }
         let result = [a[1] * x + a[2] * y, a[4] * x + a[5] * y];
         if result.iter().any(|x| !x.is_finite()) {
             return Err(invalid("source pixel coordinate is nonfinite"));
@@ -1288,6 +1369,73 @@ mod tests {
             resolution_m: 2.0,
             width: 32,
             height: 32,
+        }
+    }
+
+    #[test]
+    fn tetons_water_selects_a_single_offline_operation_or_names_the_missing_grid() {
+        let control = TerrainReadControl::new(128 << 20).unwrap();
+        let grid = ProcessingGrid {
+            crs: Crs::Epsg { code: 26912 },
+            origin: [499_875., 4_866_555.],
+            resolution_m: 240.,
+            width: 169,
+            height: 232,
+        };
+        let source = horizontal(&Crs::Epsg { code: 4326 }).unwrap();
+        let op = match resolve_mask(&grid, &source, &control) {
+            Ok(op) => op,
+            Err(TerrainReadError::InvalidSource(reason))
+                if reason.contains("us_noaa_wyhpgn.tif")
+                    && reason.contains("unavailable offline") =>
+            {
+                return;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(op.grids.len(), 1);
+        assert_eq!(op.grids[0].name, "us_noaa_wyhpgn.tif");
+        assert!(op.pipeline.contains("hgridshift"));
+        assert_eq!(op, resolve_mask(&grid, &source, &control).unwrap());
+        let opened = Projection::open(&op, [0., 1., 0., 0., 0., 1.], &control);
+        if op.proj_version != AUDITED_GRID_PROJ_VERSION {
+            assert!(
+                matches!(opened, Err(TerrainReadError::InvalidSource(reason))
+                if reason.contains("requires audited PROJ"))
+            );
+            return;
+        }
+        let transform = opened.unwrap();
+        for point in [[499_635., 4_866_795.], [540_675., 4_810_635.]] {
+            let source = transform.processing_to_source(point).unwrap();
+            let back = transform.source_to_processing(source).unwrap();
+            assert!((point[0] - back[0]).hypot(point[1] - back[1]) < 0.001);
+        }
+    }
+
+    #[test]
+    fn edge_raster_keeps_western_half_post_continuous_without_wrapping_other_operations() {
+        let grid = ProcessingGrid {
+            crs: Crs::Epsg { code: 32601 },
+            origin: [358_500., 7_211_900.],
+            resolution_m: 30.,
+            width: 8,
+            height: 8,
+        };
+        let affine = [-180.0005, 0.001, 0., 65.0005, 0., -0.001];
+        let control = TerrainReadControl::new(16 * 1024 * 1024).unwrap();
+        let source = horizontal(&Crs::WGS84).unwrap();
+        assert!(resolve(&grid, &source, &control).is_err());
+        assert!(!edge_raster(&grid.crs, &Crs::Epsg { code: 4269 }, affine));
+        let operation = resolve_raster(&grid, &source, affine, &control).unwrap();
+        let projected = Projection::open(&operation, affine, &control).unwrap();
+        // Independent WGS84 to UTM 1N controls for ±179.9998° at 65°.
+        for (xy, col) in [
+            ([358562.14728, 7211811.75518], 0.3),
+            ([358580.99332, 7211810.86004], 0.7),
+        ] {
+            let [x, y] = projected.map(xy).unwrap();
+            assert!((x - col).abs() < 1e-5 && (y - 0.5).abs() < 1e-5, "{x}, {y}");
         }
     }
 

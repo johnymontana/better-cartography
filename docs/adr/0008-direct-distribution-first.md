@@ -28,6 +28,28 @@ App Store assumptions below:
 The original distribution rationale below remains; its open payment-provider
 selection and promised App Store point release are superseded.
 
+## Current release amendment — 2026-12-31 (iOS and iPadOS apps)
+
+By owner direction of 2026-12-31 ([ADR 0019](0019-iphone-reader-and-ipad-authoring.md)) the
+project adds Better Cartography Reader for iPhone and iPad and Better Cartography for iPad.
+This amendment covers their distribution only:
+
+- Direct distribution first remains the decision for the Mac app. Nothing in the amendment
+  above or the text below changes for it, and the Mac App Store stays a Post-1.0 feasibility
+  candidate ([#83](https://github.com/johnymontana/better-cartography/issues/83)).
+- iOS and iPadOS have no Developer ID path. Both apps are distributed only through TestFlight
+  and the App Store, as two App Store records under the owner's Apple Developer Program
+  membership. There is no DMG and no Sparkle for them.
+- The Reader is free and has no purchase path. The iPad app is free and ungated in
+  TestFlight; its pricing is undecided and is an owner gate before any App Store release. The
+  commercial policy ([#407](https://github.com/johnymontana/better-cartography/issues/407)) is
+  not changed by inference.
+- File access on iOS gets its own implementation behind the abstraction the consequence below
+  asks for: the security-scoped bookmark options the Mac uses do not exist on iOS.
+- No signing identity or team identifier is in the repository. The owner supplies them when
+  device builds start; until then iOS work is accepted in the simulator. This documentation
+  authorizes no upload, account change or release.
+
 ## Context
 
 The app needs unrestricted file access, bundled DuckDB extension files, large

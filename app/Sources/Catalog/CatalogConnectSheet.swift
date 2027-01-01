@@ -19,6 +19,24 @@ struct CatalogConnectSheet: View {
     let onConnected: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
+    @State private var accessId = ""
+    @State private var sessionToken = ""
+    @State private var account = ""
+    private var paid: Bool { Self.requiresPayerApproval(providerProfile) }
+
+    static func requiresPayerApproval(_ provider: String) -> Bool {
+        provider == CatalogStac.landsatProfile || provider == CatalogAerialSurvey.providerProfile
+    }
+
+    private var profileID: String {
+        replacing?.profileId ?? (paid ? account : providerProfile)
+    }
+
+    private func clearKeys() {
+        key = ""
+        accessId = ""
+        sessionToken = ""
+    }
     @State private var error: String?
     @State private var ready = false
 
@@ -37,14 +55,26 @@ struct CatalogConnectSheet: View {
     var body: some View {
         StudioProviderSheet(title: replacing == nil ? "Connect to \(providerProfile)" : "Replace key for \(providerProfile)", symbol: "key",
                             provider: destinationHost, area: "None during setup",
-                            sends: "Nothing now. A later authorized request uses this key at \(Self.sentTo(destinationHost)).",
-                            estimate: "No transfer now. Provider charges are unknown.",
-                            destination: Self.savedAs(replacing?.profileId ?? providerProfile), error: error) {
+                            sends: paid ? "Nothing now. After approval, signs requests to \(Self.sentTo(destinationHost))."
+                                : "Nothing now. A later authorized request uses this key at \(Self.sentTo(destinationHost)).",
+                            estimate: paid ? "AWS Requester Pays charges the selected account for S3 requests and transfer after approval."
+                                : "No transfer now. Provider charges are unknown.",
+                            destination: profileID.isEmpty ? "Name a Keychain profile" : Self.savedAs(profileID), error: error) {
             if let datasetTitle { StudioHeading(datasetTitle) }
             Label("Access required", systemImage: "lock").font(.callout.weight(.medium))
-            SecureField("API key", text: $key)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
+            if paid {
+                if replacing == nil {
+                    TextField("Payer profile", text: $account, prompt: Text("e.g. survey-team"))
+                    Text("Use 1–64 lowercase letters, digits, _ or -. Start with a letter or digit. This name appears in your project. Keep keys and account numbers out of it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                SecureField("Access key ID", text: $accessId)
+                SecureField("Secret access key", text: $key)
+                SecureField("Session token", text: $sessionToken, prompt: Text("For temporary keys"))
+            } else {
+                SecureField(providerProfile == CatalogFirmsReport.provider ? "FIRMS MAP_KEY" : "API key", text: $key)
+                    .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
+            }
             Text(Self.note).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } actions: {
@@ -58,30 +88,40 @@ struct CatalogConnectSheet: View {
             await connections.primeOnce(engine: engine)
             ready = true
         }
-        .onDisappear { key = "" }
+        .onDisappear { clearKeys() }
     }
 
     private var canConnect: Bool {
         ready && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && profileID.wholeMatch(of: #/[a-z0-9][a-z0-9_-]{0,63}/#) != nil
+            && (!paid || !accessId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private func connect() {
         guard canConnect else { return }
+        if providerProfile == CatalogFirmsReport.provider, !CatalogFirmsReport.validKey(key) {
+            error = "Enter your 32-character NASA FIRMS MAP_KEY."
+            return
+        }
         do {
             let destination = replacing == nil ? destinationHost : replacing?.destinationHost
-            try connections.connect(providerProfile: providerProfile, profileId: replacing?.profileId,
-                                    destinationHost: destination, secret: key, engine: engine)
-            key = ""
+            let value = paid ? [accessId, key, sessionToken].filter { !$0.isEmpty }.joined(separator: ":") : key
+            if paid && replacing == nil && connections.profiles.contains(where: { $0.profileId == profileID }) {
+                error = "Choose a different profile name or use Replace Key in Connections."
+                return
+            }
+            try connections.connect(providerProfile: providerProfile, profileId: profileID,
+                                    destinationHost: destination, secret: value, engine: engine)
+            clearKeys()
             onConnected()
             dismiss()
         } catch {
-            // The engine's and the Keychain's errors never contain the key.
-            self.error = "Could not connect. Check the key and Keychain access."
+            self.error = "Could not connect. Check the profile name, key and Keychain access."
         }
     }
 
     private func close() {
-        key = ""
+        clearKeys()
         dismiss()
     }
 }

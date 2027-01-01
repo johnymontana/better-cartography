@@ -1,0 +1,324 @@
+{
+  "/ogcapi/v1/collections/monitoring-locations/items?f=json&bbox=-105.18%2C40.05%2C-105.17%2C40.06&agency_code=USGS&limit=500": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": "USGS-00000001",
+        "properties": {
+          "id": "USGS-00000001",
+          "agency_code": "USGS",
+          "monitoring_location_number": "00000001",
+          "monitoring_location_name": "Simulated USGS-00000001",
+          "time_zone_abbreviation": "MST",
+          "hydrologic_unit_code": "010203040506"
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            -105.175,
+            40.055
+          ]
+        }
+      }
+    ],
+    "numberReturned": 1,
+    "links": [
+      {
+        "rel": "next",
+        "href": "/ogcapi/v1/collections/monitoring-locations/items?f=json&bbox=-105.18%2C40.05%2C-105.17%2C40.06&agency_code=USGS&limit=500&cursor=station2"
+      }
+    ]
+  },
+  "/ogcapi/v1/collections/monitoring-locations/items?f=json&bbox=-105.18%2C40.05%2C-105.17%2C40.06&agency_code=USGS&limit=500&cursor=station2": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": "USGS-00000001",
+        "properties": {
+          "id": "USGS-00000001",
+          "agency_code": "USGS",
+          "monitoring_location_number": "00000001",
+          "monitoring_location_name": "Simulated USGS-00000001",
+          "time_zone_abbreviation": "MST",
+          "hydrologic_unit_code": "010203040506"
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            -105.175,
+            40.055
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "id": "USGS-00000002",
+        "properties": {
+          "id": "USGS-00000002",
+          "agency_code": "USGS",
+          "monitoring_location_number": "00000002",
+          "monitoring_location_name": "Simulated USGS-00000002",
+          "time_zone_abbreviation": "CST",
+          "hydrologic_unit_code": "010203040506"
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            -105.175,
+            40.055
+          ]
+        }
+      }
+    ],
+    "numberReturned": 2,
+    "links": []
+  },
+  "/ogcapi/v1/collections/continuous/items?f=json&monitoring_location_id=USGS-00000001%2CUSGS-00000002&parameter_code=00060&datetime=2024-05-01T00%3A00%3A00Z%2F2024-05-03T23%3A59%3A59Z&limit=1000": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": "observation-0",
+        "properties": {
+          "monitoring_location_id": "USGS-00000001",
+          "parameter_code": "00060",
+          "time_series_id": "series-0",
+          "time": "2024-05-01T12:00:00-06:00",
+          "unit_of_measure": "ft^3/s",
+          "value": "15.5",
+          "approval_status": "Provisional",
+          "qualifier": null
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            -105.175,
+            40.055
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "id": "observation-1",
+        "properties": {
+          "monitoring_location_id": "USGS-00000002",
+          "parameter_code": "00060",
+          "time_series_id": "series-1",
+          "time": "2024-05-01T13:00:00-05:00",
+          "unit_of_measure": "m^3/s",
+          "value": "0",
+          "approval_status": "Approved",
+          "qualifier": null
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            -105.175,
+            40.055
+          ]
+        }
+      }
+    ],
+    "numberReturned": 2,
+    "links": [
+      {
+        "rel": "next",
+        "href": "/ogcapi/v1/collections/continuous/items?f=json&monitoring_location_id=USGS-00000001%2CUSGS-00000002&parameter_code=00060&datetime=2024-05-01T00%3A00%3A00Z%2F2024-05-03T23%3A59%3A59Z&limit=1000&cursor=reading2"
+      }
+    ]
+  },
+  "/ogcapi/v1/collections/continuous/items?f=json&monitoring_location_id=USGS-00000001%2CUSGS-00000002&parameter_code=00060&datetime=2024-05-01T00%3A00%3A00Z%2F2024-05-03T23%3A59%3A59Z&limit=1000&cursor=reading2": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": "observation-2",
+        "properties": {
+          "monitoring_location_id": "USGS-00000001",
+          "parameter_code": "00060",
+          "time_series_id": "series-0",
+          "time": "2024-05-02T12:00:00-06:00",
+          "unit_of_measure": "ft^3/s",
+          "value": null,
+          "approval_status": "Approved",
+          "qualifier": null
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [
+            -105.175,
+            40.055
+          ]
+        }
+      }
+    ],
+    "numberReturned": 1,
+    "links": []
+  },
+  "/arcgis/rest/services/wbd/MapServer/6/query?f=geojson&where=1%3D1&geometry=-105.18%2C40.05%2C-105.17%2C40.06&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&returnGeometry=true&returnZ=false&outFields=objectid%2Chuc12%2Cname%2Ctnmid&orderByFields=objectid&resultRecordCount=100": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 1,
+        "properties": {
+          "objectid": 1,
+          "huc12": "010203040506",
+          "name": "Test basin",
+          "tnmid": "basin-1"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -105.19,
+                40.04
+              ],
+              [
+                -105.16,
+                40.04
+              ],
+              [
+                -105.16,
+                40.07
+              ],
+              [
+                -105.19,
+                40.07
+              ],
+              [
+                -105.19,
+                40.04
+              ]
+            ]
+          ]
+        }
+      }
+    ],
+    "numberReturned": 1,
+    "links": []
+  },
+  "/arcgis/rest/services/3DHP_all/FeatureServer/50/query?f=geojson&where=workunitid+%3C%3E+%27NHD%27&geometry=-105.18%2C40.05%2C-105.17%2C40.06&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&returnGeometry=true&returnZ=false&outFields=OBJECTID%2Cid3dhp%2Cgnisidlabel%2Cfeaturetypelabel%2Cworkunitid&orderByFields=OBJECTID&resultRecordCount=100": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 1,
+        "properties": {
+          "OBJECTID": 1,
+          "id3dhp": "ABC1",
+          "gnisidlabel": "Test river",
+          "featuretypelabel": "River",
+          "workunitid": "Current1"
+        },
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              -105.19,
+              40.055
+            ],
+            [
+              -105.16,
+              40.055
+            ]
+          ]
+        }
+      }
+    ],
+    "numberReturned": 1,
+    "links": []
+  },
+  "/wetlandsmapservice/rest/services/Wetlands/MapServer/0/query?f=geojson&where=1%3D1&geometry=-105.18%2C40.05%2C-105.17%2C40.06&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&returnGeometry=true&returnZ=false&outFields=OBJECTID%2CGlobalID%2CATTRIBUTE%2CWETLAND_TYPE&orderByFields=OBJECTID&resultRecordCount=100": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 1,
+        "properties": {
+          "OBJECTID": 1,
+          "GlobalID": "wetland1",
+          "ATTRIBUTE": "PEM1A",
+          "WETLAND_TYPE": "Freshwater Emergent Wetland"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -105.19,
+                40.04
+              ],
+              [
+                -105.16,
+                40.04
+              ],
+              [
+                -105.16,
+                40.07
+              ],
+              [
+                -105.19,
+                40.07
+              ],
+              [
+                -105.19,
+                40.04
+              ]
+            ]
+          ]
+        }
+      }
+    ],
+    "numberReturned": 1,
+    "links": []
+  },
+  "/wetlandsmapservice/rest/services/Data_Source/MapServer/3/query?f=geojson&where=1%3D1&geometry=-105.18%2C40.05%2C-105.17%2C40.06&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&returnGeometry=true&returnZ=false&outFields=OBJECTID%2CPROJECT_NAME%2CIMAGE_YR%2CIMAGE_DATE%2CSOURCE_TYPE&orderByFields=OBJECTID&resultRecordCount=100": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 1,
+        "properties": {
+          "OBJECTID": 1,
+          "PROJECT_NAME": "Test project",
+          "IMAGE_YR": 2023,
+          "IMAGE_DATE": "xx/23",
+          "SOURCE_TYPE": "CIR"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -105.19,
+                40.04
+              ],
+              [
+                -105.16,
+                40.04
+              ],
+              [
+                -105.16,
+                40.07
+              ],
+              [
+                -105.19,
+                40.07
+              ],
+              [
+                -105.19,
+                40.04
+              ]
+            ]
+          ]
+        }
+      }
+    ],
+    "numberReturned": 1,
+    "links": []
+  }
+}

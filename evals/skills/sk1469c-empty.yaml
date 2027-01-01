@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "id": "sk1469c-empty",
+  "title": "Refuse to infer district sources when no pair exists",
+  "domain": "catalog",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {
+      "turn": "prompt",
+      "text": "Check source compatibility."
+    }
+  ],
+  "expected": {
+    "outcome": "refused",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 0,
+        "identity": {
+          "id": "source-compatibility",
+          "version": "1",
+          "sha256": "f01c3b82ae6c922753cf27995bb69bb86e07ab82cc1aeaf67379c102d8aa6989"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 0,
+        "exact_skill_reads": true,
+        "inspect_only": true,
+        "forbidden_operations": [
+          "catalog.offline.run",
+          "terrain.offline.run",
+          "catalog.refresh.preview"
+        ]
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "operation_id": "layer.tree.list",
+        "turn_index": 0,
+        "require_delivery": false,
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 0
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "SourceCompatibilityTests"
+  }
+}

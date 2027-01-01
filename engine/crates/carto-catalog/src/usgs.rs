@@ -1,19 +1,19 @@
 //! USGS 3D Elevation Program (3DEP) through The National Map (#354).
 //!
-//! The descriptors (`usgs.3dep-1as`, `usgs.3dep-13as`, `usgs.3dep-1m` and
+//! The descriptors (`usgs.3dep-1as`, `usgs.3dep-13as`, `usgs.3dep-1m`, `usgs.3dep-s1m` and
 //! the pinned benchmark `usgs.3dep-1as-tetons`) ship with the app like every
 //! other; search, describe and plan stay offline. Which files acquiring
 //! reads is not known until the user searches The National Map for the area
 //! (`catalog.elevation_products.query`, carto-session's `tnm` module): that
-//! search is the only request before Add, and it is policy.download. Its
-//! result, a [`TnmSelection`], pins the newest publication per 1° cell by
+//! approved search can include the 1 m metadata checks and S1M byte probe.
+//! Its [`TnmSelection`] pins the survey, S1M generation or newest publication per 1° cell by
 //! sourceId and URL; [`UsgsProvider::with_selection`] makes it the
 //! descriptor's release and pinned files, so the plan id, the job and the
 //! snapshot name exactly those files.
 //!
 //! The supported subset is the [`THREE_DEP_PRODUCTS`] table: 1 and 1/3
-//! arc-second seamless GeoTIFFs, and 1 m project tiles listed for
-//! comparison only. Every product's native resolution, CRS, vertical unit,
+//! arc-second GeoTIFFs, 1 m project COGs and S1M COG windows. Every
+//! product's native resolution, CRS, vertical unit,
 //! vertical reference and nodata are recorded here and checked against the
 //! delivered files; nothing returned by the search is taken as equivalent to
 //! another product. 1/9 arc-second, 2 arc-second (Alaska) and IFSAR products
@@ -80,7 +80,7 @@ pub struct ThreeDepProduct {
     pub vertical_unit: &'static str,
     pub vertical_reference: &'static str,
     pub nodata: f64,
-    /// Whether this build adds it (1 m tiles are listed only).
+    /// Whether this build has a runner for validated selections.
     pub addable: bool,
 }
 
@@ -114,6 +114,19 @@ pub const THREE_DEP_PRODUCTS: &[ThreeDepProduct] = &[
         addable: true,
     },
     ThreeDepProduct {
+        product: "3dep-s1m",
+        tnm_dataset: "Seamless 1-m DEM (S1M)",
+        url_segment: "S1M",
+        native_resolution: "1 m postings",
+        native_resolution_m: 1.0,
+        pixel_deg: None,
+        horizontal_crs: crate::S1M_CRS,
+        vertical_unit: "metres",
+        vertical_reference: crate::S1M_DATUM,
+        nodata: -999_999.0,
+        addable: true,
+    },
+    ThreeDepProduct {
         product: "3dep-1m",
         tnm_dataset: "Digital Elevation Model (DEM) 1 meter",
         url_segment: "1m",
@@ -124,7 +137,7 @@ pub const THREE_DEP_PRODUCTS: &[ThreeDepProduct] = &[
         vertical_unit: "metres",
         vertical_reference: "NAVD88 (CONUS; varies elsewhere)",
         nodata: -999_999.0,
-        addable: false,
+        addable: true,
     },
 ];
 
@@ -181,7 +194,10 @@ pub struct ElevationCandidate {
     pub cell: Option<String>,
     pub horizontal_crs: String,
     pub native_resolution: String,
-    /// The newest publication of its cell: what an add reads.
+    /// The project tile when its path, grid and metadata agree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::SurveyTile>,
+    /// The publication or explicit project choice an add reads.
     pub selected: bool,
     /// The sourceId of the newer publication that replaces it.
     pub superseded_by: Option<String>,
@@ -249,6 +265,13 @@ pub struct ElevationProductSearch {
     /// TNM's `total`.
     pub total: u64,
     pub candidates: Vec<ElevationCandidate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surveys: Vec<crate::SurveyChoice>,
+    /// Compact per-tile source evidence. Selection assets retain the exact masks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seamless_evidence: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coarser_alternative: Option<String>,
     pub excluded: Vec<ExcludedProduct>,
     pub conflicts: Vec<SelectionConflict>,
     /// Present only when every blocking conflict is accepted and a file is
@@ -264,11 +287,27 @@ pub fn tnm_release_id(assets: &[ResolvedAsset]) -> String {
     let mut lines: Vec<String> = assets
         .iter()
         .map(|a| {
-            format!(
+            let mut line = format!(
                 "{}@{}",
                 a.item.as_ref().map_or("", |i| i.id.as_str()),
                 a.location
-            )
+            );
+            if let Some(tile) = a.item.as_ref().and_then(|i| i.survey.as_ref()) {
+                // Bind the reviewed XML evidence and length too. Older,
+                // arc-second release ids must stay byte-for-byte stable.
+                line.push_str(&format!("@{}@{}", tile.metadata_sha256, tile.object_bytes));
+            }
+            if let Some(tile) = a.item.as_ref().and_then(|i| i.seamless.as_ref()) {
+                line.push_str(&format!(
+                    "@{}@{}@{}@{}@{}",
+                    tile.tile_version,
+                    tile.spec,
+                    tile.verified_bytes,
+                    a.etag.as_deref().unwrap_or_default(),
+                    tile.footprint_sha256.as_deref().unwrap_or("unknown")
+                ));
+            }
+            line
         })
         .collect();
     lines.sort();
@@ -377,6 +416,19 @@ impl UsgsProvider {
         self.selections.get(dataset_id)
     }
 
+    /// Clear the session's previous project when a search requires a fresh
+    /// choice. Other products keep their pinned releases.
+    pub fn without_selection(&self, dataset: &str) -> UsgsProvider {
+        let mut next = self.clone();
+        next.selections.remove(dataset);
+        for (slot, base) in next.descriptors.iter_mut().zip(&self.base) {
+            if slot.id == dataset {
+                *slot = base.clone();
+            }
+        }
+        next
+    }
+
     /// This provider with `s` as its dataset's release and files (a newer
     /// selection replaces an older one). Refused for an unknown or pinned
     /// dataset, a product this build does not add, no files, a release id
@@ -423,6 +475,18 @@ impl UsgsProvider {
         let mut next = self.clone();
         let mut d = base.clone();
         d.release = s.release.clone();
+        if base.id == crate::PROJECT_1M {
+            let tile = crate::selected_project(&base.source_location, &s.assets)
+                .map_err(|reason| CatalogError::InvalidRequest(reason.into()))?;
+            d.title = format!(
+                "3DEP 1 m • {} • UTM {}N",
+                tile.footprint.project_id, tile.footprint.utm_zone
+            );
+        }
+        if base.id == crate::SEAMLESS_1M {
+            crate::selected_s1m(&base.source_location, &s.assets)
+                .map_err(|reason| CatalogError::InvalidRequest(reason.into()))?;
+        }
         d.pinned_assets = s.assets.clone();
         if s.accepted
             .iter()
@@ -477,8 +541,13 @@ impl Provider for UsgsProvider {
         let disk = "the managed copy holds each file cropped to the area; its size is measured \
                     during the job";
         if files.is_empty() {
-            let first = "search The National Map for this area first (Find Products); sizes come \
-                         from its sizeInBytes";
+            let first = if descriptor.id == crate::SEAMLESS_1M {
+                "Show source footprints to check limited coverage and verify actual object sizes."
+            } else if descriptor.id == crate::PROJECT_1M {
+                "Find surveys for this area and choose one project and UTM zone. Object sizes and actual COG transfer sizes differ."
+            } else {
+                "search The National Map for this area first (Find Products); sizes come from its sizeInBytes"
+            };
             return Estimates {
                 area_km2: None,
                 features: Estimate::unknown(raster),
@@ -489,6 +558,38 @@ impl Provider for UsgsProvider {
             };
         }
         let n = files.len() as u64;
+        if descriptor.id == crate::SEAMLESS_1M {
+            return Estimates {
+                area_km2: None,
+                features: Estimate::unknown(raster),
+                download_bytes: Estimate::unknown(
+                    "Only validated ranges of the reviewed objects, capped at 256 MiB. Object lengths are not transfer costs.",
+                ),
+                disk_bytes: Estimate::unknown(
+                    "One native Float32 window, at most 16 MiB before compression.",
+                ),
+                requests: Estimate::unknown(
+                    "A fresh validator check per tile and conditional byte ranges.",
+                ),
+                tiles: Some(Estimate::known_with(n, crate::S1M_RULE)),
+            };
+        }
+        if descriptor.id == crate::PROJECT_1M {
+            return Estimates {
+                area_km2: None,
+                features: Estimate::unknown(raster),
+                download_bytes: Estimate::unknown(
+                    "Native COG ranges only, capped at 256 MiB. Listed sizes are whole objects.",
+                ),
+                disk_bytes: Estimate::unknown(
+                    "A native Float32 window with a 6 m halo, at most 64 MiB before compression",
+                ),
+                requests: Estimate::unknown(
+                    "One HEAD per tile, then validated byte ranges for the window",
+                ),
+                tiles: Some(Estimate::known_with(n, crate::PROJECT_PRIORITY)),
+            };
+        }
         let bytes = Self::known_sizes(descriptor);
         let what = if self.selections.contains_key(&descriptor.id) {
             "The National Map's sizeInBytes for the selected files"
@@ -533,11 +634,28 @@ impl Provider for UsgsProvider {
         let blocked = |reason: String| vec![Blocker::AreaUnsupported { reason }];
         let product = three_dep_product(&descriptor.product);
         if product.is_some_and(|p| !p.addable) {
-            return blocked(
-                "1-meter project tiles are listed for comparison only in this build".into(),
-            );
+            return blocked("This product has no acquisition runner in this build.".into());
         }
         let files = &descriptor.pinned_assets;
+        if descriptor.id == crate::SEAMLESS_1M {
+            if self
+                .selections
+                .get(&descriptor.id)
+                .is_none_or(|s| s.area != area.bounds)
+            {
+                return blocked(format!(
+                    "Show source footprints for this area first. {}",
+                    crate::S1M_ALTERNATIVES
+                ));
+            }
+            return match crate::selected_s1m(&descriptor.source_location, files) {
+                Ok(()) => Vec::new(),
+                Err(reason) => blocked(reason.into()),
+            };
+        }
+        if files.is_empty() && descriptor.id == crate::PROJECT_1M {
+            return blocked("Find surveys for this area and choose a project and UTM zone, or search usgs.3dep-13as separately.".into());
+        }
         if files.is_empty() {
             return blocked(
                 "search The National Map for this area first (catalog.elevation_products.query)"
@@ -570,6 +688,22 @@ impl Provider for UsgsProvider {
                 "the selection has {n} files; this build adds at most {USGS_MAX_TILES}; choose a \
                  smaller area"
             ));
+        }
+        if descriptor.id == crate::PROJECT_1M {
+            return match crate::selected_project(&descriptor.source_location, files) {
+                Ok(_)
+                    if self
+                        .selections
+                        .get(&descriptor.id)
+                        .is_some_and(|s| s.area == area.bounds) =>
+                {
+                    Vec::new()
+                }
+                Ok(_) => {
+                    blocked("Find surveys for this exact area and choose a project again".into())
+                }
+                Err(reason) => blocked(reason.into()),
+            };
         }
         if let Some(bytes) = Self::known_sizes(descriptor)
             && bytes > USGS_DOWNLOAD_CAP
@@ -633,7 +767,7 @@ mod tests {
             "3dep-1as"
         );
         assert_eq!(three_dep_product("3dep-13as").unwrap().url_segment, "13");
-        assert!(!three_dep_product("3dep-1m").unwrap().addable);
+        assert!(three_dep_product("3dep-1m").unwrap().addable);
         assert!(three_dep_product("3dep-19as").is_none());
         let b = |w: f64, s: f64, e: f64, n: f64| GeographicBounds {
             west: w,

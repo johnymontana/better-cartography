@@ -51,6 +51,10 @@ pub struct PreparedThematic {
 }
 
 impl PreparedThematic {
+    pub(crate) fn into_command(self) -> SetStyle {
+        self.command
+    }
+
     pub fn preview(&self) -> &Preview {
         &self.preview
     }
@@ -282,6 +286,16 @@ impl Session {
 }
 
 impl ThematicCapture {
+    /// A join-and-style transaction classifies the private joined copy, then
+    /// replays both commands against that same candidate under one admission.
+    pub(crate) fn prepare_joined(
+        mut self,
+        db: &carto_data::Database,
+    ) -> Result<PreparedThematic, SessionError> {
+        self.database = db.capture_read_snapshot()?;
+        self.prepare(Arc::default())
+    }
+
     pub fn prepare(self, cancel: Arc<AtomicBool>) -> Result<PreparedThematic, SessionError> {
         if cancel.load(Ordering::Acquire) {
             return Err(SessionError::Cancelled);
@@ -433,7 +447,13 @@ impl ThematicCapture {
             &affected_legends,
             membership_changes,
         ))?);
+        let zero_values = (binding.spec.method != thematic::Method::Categorical).then(|| {
+            rows.iter()
+                .filter(|row| matches!(row, thematic::Observation::Number(value) if *value == 0.0))
+                .count()
+        });
         let preview = Preview {
+            zero_values,
             sizes: binding.sizes.clone(),
             review: Review {
                 document_id: self.project.document_id,
@@ -646,6 +666,45 @@ mod tests {
             ));
             assert_eq!(s.project_json().unwrap(), before);
         }
+    }
+
+    #[test]
+    fn district_rates_distinguish_zero_divisors_and_lower_bound_ties() {
+        let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../evals/skills/data/district-rates.geojson");
+        let mut s = Session::new("Districts");
+        let layer = s.import_vector(&input, None).unwrap().id;
+        let spec: ThematicSpec = serde_json::from_value(json!({
+            "value_sql":"vacant","denominator_sql":"units","method":"manual",
+            "classes":3,"breaks":[0.2,0.4],"units":"ratio",
+            "low":"#e4f3ef","high":"#09577f","null_color":"#ddd","invalid_color":"#b14e3c"
+        }))
+        .unwrap();
+        let preview = s.thematic_preview(&layer, spec).unwrap();
+        assert_eq!(preview.zero_values, Some(1));
+        assert_eq!(preview.summary.nulls, 1);
+        assert_eq!(preview.summary.zero_denominators, 1);
+        assert_eq!(preview.summary.counts, [2, 2, 2]);
+        s.thematic_apply(&layer, preview.review).unwrap();
+        let binding = s.thematic_inspect(&layer).unwrap().binding.unwrap();
+        for (vacant, units, class) in [
+            (0., 10., 0),
+            (1., 10., 0),
+            (2., 10., 1),
+            (4., 20., 1),
+            (4., 10., 2),
+            (8., 10., 2),
+        ] {
+            let value = thematic::Observation::Number(vacant / units);
+            assert_eq!(binding.class_id(&value), binding.classes[class].id);
+        }
+        let saved = binding.fixed_spec().fixed_domain.unwrap();
+        assert_eq!(saved.cuts, [0.2, 0.4]);
+        assert_eq!(binding.class_id(&thematic::Observation::Null), "null");
+        assert_eq!(
+            binding.class_id(&thematic::Observation::ZeroDenominator),
+            "invalid"
+        );
     }
 
     #[test]

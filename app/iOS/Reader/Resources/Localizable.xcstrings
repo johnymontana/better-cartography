@@ -1,0 +1,39 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Library": {
+      "comment": "Heading above the library of published maps.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Library"
+          }
+        }
+      }
+    },
+    "No published maps": {
+      "comment": "Empty Reader library title.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No published maps"
+          }
+        }
+      }
+    },
+    "This version of Reader can’t open .bcmap files yet.": {
+      "comment": "Keep the published-map extension .bcmap unchanged.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version of Reader can’t open .bcmap files yet."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
