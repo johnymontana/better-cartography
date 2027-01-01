@@ -173,6 +173,45 @@ mod tests {
     }
 
     #[test]
+    fn water_cli_proposal_reports_discharge_once_without_assuming_observations() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("water.bcarto");
+        let mut session = carto_session::Session::new("Watershed");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(carto_session::Bbox::new(-105.18, 40.05, -105.17, 40.06))
+            .unwrap();
+        session.save_package(&package).unwrap();
+        let output = run(&[
+            "propose",
+            package.to_str().unwrap(),
+            "Show streamflow in this watershed last month",
+        ])
+        .unwrap();
+        let notes: Vec<_> = output
+            .iter()
+            .filter(|line| line.contains("Discharge 00060"))
+            .collect();
+        assert_eq!(notes.len(), 1, "{output:?}");
+        for part in [
+            "UTC",
+            "ft³/s",
+            "m³/s",
+            "unknown until Add",
+            "do not mean zero",
+        ] {
+            assert!(notes[0].contains(part), "{output:?}");
+        }
+        assert!(
+            output
+                .iter()
+                .any(|line| line.starts_with("candidate usgs-water.continuous ")
+                    && line.contains("blocked:"))
+        );
+    }
+
+    #[test]
     fn hydrosheds_cli_proposal_preserves_credit_and_regional_refusal() {
         let dir = tempfile::tempdir().unwrap();
         let package = dir.path().join("water.bcarto");

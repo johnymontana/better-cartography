@@ -566,6 +566,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "carto-core",
+ "chrono",
  "flate2",
  "icu_normalizer",
  "icu_properties",

@@ -28,6 +28,9 @@ struct CatalogDetailView: View {
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if let plan = model.plan, plan.datasetId == d.id, let review = plan.water {
+                        CatalogWaterSection(model: model, plan: plan, review: review).id(plan.planId)
+                    }
                     if d.providerId == "worldcover" {
                         CatalogLandCoverLegend(engine: model.document.engine, datasetID: d.id) {
                             model.reviewAlternative($0)
@@ -473,7 +476,9 @@ struct CatalogActionBar: View {
     @ViewBuilder private var clipControls: some View {
         Toggle("Clip to area", isOn: $model.clip)
             .fixedSize()
-        if !CatalogAreaChoices.isRaster(model.descriptor) {
+        if let id = model.selectedDatasetId, CatalogWater.isContext(id) {
+            Text("Cut to study area").font(.caption)
+        } else if !CatalogAreaChoices.isRaster(model.descriptor) {
             CatalogAreaRulePicker(model: model)
         }
     }

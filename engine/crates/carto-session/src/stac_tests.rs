@@ -716,6 +716,7 @@ fn stac_session_search_is_kept_and_pins_scenes_for_the_plan() {
             credential: carto_catalog::CredentialRef::None,
             zoom: None,
             service_options: Some(carto_catalog::ServiceOptions {
+                water: None,
                 survey: None,
                 overture: None,
                 imagery: Some(carto_catalog::ImageryRequest {
@@ -913,6 +914,7 @@ fn bundled_sentinel_2_searches_scenes_without_a_describe() {
     };
     assert!(!s.catalog_plan(request.clone()).unwrap().acquirable);
     request.service_options = Some(carto_catalog::ServiceOptions {
+        water: None,
         survey: None,
         overture: None,
         imagery: Some(carto_catalog::ImageryRequest {

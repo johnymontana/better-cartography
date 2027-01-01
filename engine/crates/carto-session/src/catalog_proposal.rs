@@ -367,6 +367,38 @@ impl Session {
             .filter(|t| !t.is_empty())
             .collect();
         let has = |choices: &[&str]| choices.iter().any(|t| terms.contains(t));
+        // Use the complete unquoted goal. A place name must not select a
+        // product, and last month's discharge cannot replace another source.
+        let streamflow = terms.contains("streamflow")
+            && goal
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|pair| pair == ["last", "month"]);
+        if streamflow {
+            if names_other_provider
+                || names_natural_earth
+                || census.is_some()
+                || has(&[
+                    "census",
+                    "acs",
+                    "gebco",
+                    "landsat",
+                    "sentinel",
+                    "worldcover",
+                ])
+                || (!request.dataset_ids.is_empty()
+                    && request.dataset_ids != [carto_catalog::water::READINGS])
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Last month's streamflow requires USGS continuous discharge observations.",
+                ));
+            }
+            request.dataset_ids = vec![carto_catalog::water::READINGS.into()];
+        }
         let uncertainty = terms.contains("population")
             && (has(&["acs", "uncertainty", "moe"])
                 || (terms.contains("margin") && terms.contains("error")));
@@ -540,11 +572,12 @@ impl Session {
         }
         // A Census boundary ratio belongs to the requested vintage, even
         // when the same words could describe Natural Earth print scales.
-        let natural_earth = if census.is_some() || (names_other_provider && !names_natural_earth) {
-            None
-        } else {
-            self.natural_earth_intent(&goal)?
-        };
+        let natural_earth =
+            if streamflow || census.is_some() || (names_other_provider && !names_natural_earth) {
+                None
+            } else {
+                self.natural_earth_intent(&goal)?
+            };
         if let Some(comparison) = &natural_earth {
             let choice = comparison.selected();
             if let Some(reason) = choice.unavailable.as_ref() {
@@ -698,6 +731,7 @@ impl Session {
                 credential: CredentialRef::None,
                 zoom: None,
                 service_options: district_outlines.then(|| carto_catalog::ServiceOptions {
+                    water: None,
                     survey: None,
                     overture: Some(carto_catalog::OvertureOptions {
                         fields: vec!["id".into(), "geometry".into()],
@@ -710,13 +744,56 @@ impl Session {
             if let Some(choice) = survey {
                 plan_request = Self::swiss_recipe(request.area.clone(), choice);
             }
-            let plan = self.catalog_plan(plan_request.clone())?;
+            let mut plan = self.catalog_plan(plan_request.clone())?;
+            let mut water_note = None;
+            if streamflow {
+                use carto_catalog::water::{MAX_STATIONS, WaterSelection};
+                let review = plan.water.as_ref().ok_or_else(|| {
+                    invalid(
+                        "/dataset_ids",
+                        "missing_target",
+                        "USGS Water Data unavailable.",
+                    )
+                })?;
+                let dates = format!(
+                    "{} through {} UTC",
+                    review.previous_month_start, review.previous_month_end
+                );
+                let summary = review.previous_readings.as_deref().unwrap_or("No saved readings confirmed. Gaps and provisional counts are unknown until Add.");
+                let mut note = format!(
+                    "Discharge 00060 · {dates} · keep ft³/s and m³/s separate. {summary} Missing readings do not mean zero flow."
+                );
+                match review.station_ids.len() {
+                    0 => note.push_str(" Add monitoring locations in this exact area first."),
+                    1..=MAX_STATIONS => {
+                        note.push_str(&format!(
+                            " Confirmed IDs: {}.",
+                            review.station_ids.join(", ")
+                        ));
+                        plan_request.service_options = Some(carto_catalog::ServiceOptions {
+                            water: Some(WaterSelection {
+                                station_ids: review.station_ids.clone(),
+                                parameter_code: "00060".into(),
+                                start: review.previous_month_start.clone(),
+                                end: review.previous_month_end.clone(),
+                            }),
+                            ..Default::default()
+                        });
+                        plan = self.catalog_plan(plan_request.clone())?;
+                    }
+                    _ => note.push_str(" Select up to eight confirmed stations in Catalog."),
+                }
+                water_note = Some(note);
+            }
             debug_assert_eq!(plan.area, frozen, "every candidate is planned for one area");
             let descriptor = self
                 .catalog()
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if let Some(note) = water_note {
+                candidate.service_use = Some(note);
+            }
             if descriptor.id == carto_catalog::swiss::ID {
                 candidate.detail = plan.requested_detail;
                 candidate.plan_request.service_options = plan.service_options;
@@ -1079,6 +1156,25 @@ mod tests {
             let p = s.catalog_propose(request(&goal)).unwrap();
             assert!(p.natural_earth.is_none());
         }
+    }
+
+    #[test]
+    fn streamflow_requires_one_compatible_source_and_ignores_quoted_names() {
+        let s = Session::new("Water");
+        let named = s
+            .catalog_propose(request(
+                "Get rivers for a world map named “Streamflow last month”",
+            ))
+            .unwrap();
+        assert!(named.natural_earth.is_some());
+        for source in ["OSM", "HydroSHEDS", "Natural Earth", "Overture"] {
+            let text = format!("Show {source} streamflow last month");
+            assert!(s.catalog_propose(request(&text)).is_err(), "{text}");
+        }
+        let mut filtered = request("Get streamflow last month");
+        filtered.filters.provider = Some("overture".into());
+        assert!(s.catalog_propose(filtered).is_err());
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

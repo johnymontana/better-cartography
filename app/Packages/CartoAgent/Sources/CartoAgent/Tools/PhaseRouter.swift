@@ -658,6 +658,14 @@ extension PhaseRouter {
         }
     }
 
+    /// Unlike ordinary station searches, the previous month needs
+    /// confirmed IDs and a resolved UTC interval in a proposal.
+    private static func asksForStreamflow(_ words: [String]) -> Bool {
+        words.contains("streamflow") && words.indices.contains {
+            words[$0...].starts(with: ["last", "month"])
+        }
+    }
+
     /// A normal Find request opens descriptor search. Saved sources, transfers,
     /// Census, ACS, place names and selected grid evidence have offline inspections.
     /// A source refresh reads the selected layer's staged diff offline.
@@ -676,7 +684,7 @@ extension PhaseRouter {
             || (asksForSwissSurvey(words) && words != ["find", "swissalti3d"])
             || (asksForScenes(words) && !qualityWords.isDisjoint(with: words))
             || (asksForLandCover(words) && !changeWords.isDisjoint(with: words))
-            || ((words.contains("editable") || namesDirectoryFeed(words)) && isCatalogDataRequest(request))
+            || ((words.contains("editable") || namesDirectoryFeed(words) || asksForStreamflow(words)) && isCatalogDataRequest(request))
     }
 
     /// The trusted goal names data or asks for local Catalog evidence.
@@ -703,8 +711,10 @@ extension PhaseRouter {
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         let terrain = asksForTerrain(words)
-        let findData = (first == "find" || first == "search") && (words.contains("editable") || namesDirectoryFeed(words))
-        guard verbs.contains(first) || addData || findData || (first == "compare" && terrain) else { return false }
+        let streamflow = asksForStreamflow(words)
+        let findData = (first == "find" || first == "search") && (words.contains("editable") || namesDirectoryFeed(words) || streamflow)
+        let showFlow = streamflow && words.starts(with: ["show", "streamflow"])
+        guard verbs.contains(first) || addData || findData || showFlow || (first == "compare" && terrain) else { return false }
         // "Get the stroke width", "Download the map as a PNG", "Get the feature
         // count of Countries": a word naming a layer, style, output, table or
         // document operation keeps the goal on its existing route. A word with
@@ -734,6 +744,12 @@ extension PhaseRouter {
     static func needsCatalogAreaReview(_ request: RoutingRequest) -> Bool {
         let words = request.text.lowercased().split { !$0.isLetter && !$0.isNumber }
         for i in words.indices where ["in", "near", "around", "within"].contains(words[i]) {
+            // A selected watershed can supply the polygon for streamflow.
+            // Quoted names cannot relax the map-extent confirmation.
+            if words.dropFirst(i + 1).starts(with: ["this", "watershed"]) {
+                let trusted = catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }
+                if trusted.contains("streamflow") && trusted.contains("watershed") { continue }
+            }
             let after = words.dropFirst(i + 1).drop { ["the", "this", "my"].contains($0) }
             // A cost limit does not identify a geographic area. Continue
             // checking the rest of the prompt for an actual named place.

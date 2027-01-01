@@ -93,6 +93,8 @@ public final class TurnContext: Sendable {
         var censusGoal: String?
         var swissGoal: String?
         var openTopographyGoal: String?
+        var waterGoal: String?
+        var waterNeedsArea = false
         var editableGoal: String?
         var osmGoal: String?
         var districtOutlinesGoal: String?
@@ -164,6 +166,10 @@ public final class TurnContext: Sendable {
                 if openTopography, $0.openTopographyGoal == nil { $0.openTopographyGoal = request.text }
                 if swiss, $0.swissGoal == nil { $0.swissGoal = request.text }
                 if osm, $0.osmGoal == nil { $0.osmGoal = request.text }
+                if words.contains("streamflow"), $0.waterGoal == nil {
+                    $0.waterGoal = request.text
+                    $0.waterNeedsArea = words.contains("watershed")
+                }
                 if editable, $0.editableGoal == nil { $0.editableGoal = request.text }
                 if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
@@ -191,10 +197,10 @@ public final class TurnContext: Sendable {
                 $0.catalogTerrain = $0.catalogTerrain || (allowTerrainAlternatives && PhaseRouter.asksForTerrain(words))
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
-                // District outlines require a selected polygon and Overture Buildings.
-                // A generic public lookup would displace host.selection.get.
+                // A generic public lookup would displace host.selection.get
+                // for district outlines and selected watershed polygons.
                 $0.catalogDirectory = $0.catalogDirectory || (!district &&
-                    (words.contains("public") || words.contains("records") || words.contains("dcat")))
+                    ((words.contains("public") && !$0.waterNeedsArea) || words.contains("records") || words.contains("dcat")))
                 $0.catalogDownloadableLayer = $0.catalogDownloadableLayer || PhaseRouter.asksForDownloadableLayer(words)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
                 $0.catalogSurvey = $0.catalogSurvey || (allowTerrainAlternatives && PhaseRouter.asksForSurvey(words))
@@ -326,7 +332,7 @@ public final class TurnContext: Sendable {
     func acceptCatalogAreaAnswer(_ text: String) {
         let answer = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         state.withLock {
-            guard $0.catalogNamedArea else { return }
+            guard $0.catalogNamedArea || $0.waterNeedsArea else { return }
             $0.catalogMapConfirmed = ["map extent", "use map extent", "use the map extent"].contains(answer)
         }
     }
@@ -522,6 +528,20 @@ public final class TurnContext: Sendable {
             guard state.withLock({ $0.catalogMapConfirmed }), usesMap else {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
+            }
+        }
+        if ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
+           let goal = state.withLock({ $0.waterGoal }) {
+            let args = try? JSONValue.parse(argumentsJSON)
+            if row.id == "catalog.proposal.get", args?["text"]?.stringValue != goal {
+                return .denied(reasonCode: "catalog.water_goal", scope: row.id,
+                    diagnostic: "Use the original streamflow request verbatim to preserve the measurement and date range.")
+            }
+            let area = args?["area"]?.stringValue
+            if state.withLock({ $0.waterNeedsArea }), area != "selected_polygon",
+               !(area == "map_extent" && state.withLock({ $0.catalogMapConfirmed })) {
+                return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
+                    diagnostic: "Use the selected watershed polygon from host_selection_get or ask whether to use the map extent. Never invent bounds.")
             }
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.editableGoal }) {

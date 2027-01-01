@@ -300,6 +300,8 @@ pub struct AcquisitionPlan {
     /// The provider's unit of work and its checkpoint limits when eligible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer: Option<crate::TransferPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<crate::water::WaterReview>,
     /// Local eligibility only. No credentials are resolved or supplied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opentopography: Option<crate::opentopography::OpenTopographyReview>,

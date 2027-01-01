@@ -86,11 +86,16 @@ CENSUS_ROUTES = {
 }
 
 
-def handler(rate: int, key, census=None):
+def handler(rate: int, key, census=None, water=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def resolve(self):
+            # One HTTP/1.1 connection may alternate archives and JSON pages.
+            self.archive = self.survey = False
+            self.water = water is not None and self.path in water
+            if self.water:
+                return water[self.path]
             route = self.path.split("?", 1)[0]
             self.archive = route == "/rivers-na.zip" or (census is not None and route in census)
             if self.archive:
@@ -169,7 +174,7 @@ def handler(rate: int, key, census=None):
             if not self.headers_for(body, status, start, end):
                 return
             # Throttle the transfer Stop fixture independently of the larger replays.
-            replay = self.archive or self.survey or self.path.startswith("/district-v1/")
+            replay = self.water or self.archive or self.survey or self.path.startswith("/district-v1/")
             step = 262144 if replay else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
@@ -197,8 +202,13 @@ def main():
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
+    parser.add_argument("--water", action="store_true", help="serve exact synthetic USGS and USFWS page requests")
     parser.add_argument("--census", action="store_true", help="also serve the pinned 2024 and 2025 county ZIPs")
     args = parser.parse_args()
+    water = {}
+    if args.water:
+        data = json.loads((PACK.parent / "water" / "pages.json").read_text(encoding="utf-8"))
+        water = {url: json.dumps(page).encode() for url, page in data.items()}
     census = None
     if args.census:
         print("fixture-start: verify census", file=sys.stderr, flush=True)
@@ -212,13 +222,14 @@ def main():
                 parser.error("unexpected Census ZIP contents")
     print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
-        ("127.0.0.1", args.port), handler(args.rate, args.require_key, census))
+        ("127.0.0.1", args.port), handler(args.rate, args.require_key, census=census, water=water))
     if args.port_file:
         print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
-    print(f"serving {PACK} on http://127.0.0.1:{server.server_port} at {args.rate} B/s{keyed}")
+    print(f"serving {PACK} at {args.rate} B/s{keyed}", file=sys.stderr)
+    print(f"http://127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()
 
 

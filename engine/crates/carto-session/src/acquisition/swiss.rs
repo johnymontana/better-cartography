@@ -189,6 +189,7 @@ impl SwissSearch {
         }
         let mut request = self.request.clone();
         request.service_options = Some(ServiceOptions {
+            water: None,
             overture: None,
             survey: Some(survey),
             imagery: None,
@@ -208,6 +209,7 @@ impl Session {
             area,
             layer_name: None,
             service_options: Some(ServiceOptions {
+                water: None,
                 overture: None,
                 survey: Some(Survey {
                     choice,

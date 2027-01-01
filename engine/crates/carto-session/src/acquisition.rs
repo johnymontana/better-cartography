@@ -90,6 +90,9 @@ mod ogc_features;
 #[cfg(test)]
 mod ogc_features_tests;
 mod transfer;
+mod water;
+#[cfg(test)]
+mod water_tests;
 // WMS/WMTS imagery (#348).
 mod ogc_imagery;
 #[cfg(test)]
@@ -145,6 +148,9 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "natural-earth",
     "census",
     "gnis",
+    "usgs-water",
+    "usgs-hydro",
+    "fws-nwi",
     "osm",
     "osm-local",
     "hydrosheds",
@@ -505,6 +511,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         }
         "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        "usgs-water" | "usgs-hydro" | "fws-nwi" => Runner::Vector(&water::WaterRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "worldcover" => Runner::Raster(&land_cover::WorldCover),
@@ -1325,10 +1332,16 @@ impl Session {
                 )
             })?;
         let mut expected = self.refine_imagery_plan(&request, expected)?;
+        self.review_water(&mut expected)?;
         if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
             crate::catalog_terrain::limit_terrain(&mut expected, limit)?;
         }
         let differs = [
+            (expected.water != plan.water, "station review"),
+            (
+                expected.water.is_some() && expected.requested_detail != plan.requested_detail,
+                "water measurement",
+            ),
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
             (

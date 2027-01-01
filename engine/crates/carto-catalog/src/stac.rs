@@ -497,6 +497,8 @@ pub struct ImagerySelection {
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<crate::water::WaterSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survey: Option<crate::swiss::Survey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imagery: Option<ImageryRequest>,
@@ -507,7 +509,10 @@ pub struct ServiceOptions {
 impl ServiceOptions {
     /// No option is set.
     pub fn is_empty(&self) -> bool {
-        self.imagery.is_none() && self.overture.is_none() && self.survey.is_none()
+        self.imagery.is_none()
+            && self.overture.is_none()
+            && self.survey.is_none()
+            && self.water.is_none()
     }
 }
 
@@ -1235,6 +1240,7 @@ mod tests {
 
     fn scenes(ids: &[&str]) -> ServiceOptions {
         ServiceOptions {
+            water: None,
             survey: None,
             overture: None,
             imagery: Some(ImageryRequest {
@@ -1273,6 +1279,7 @@ mod tests {
             selection: None,
         };
         let json = serde_json::to_value(ServiceOptions {
+            water: None,
             survey: None,
             overture: None,
             imagery: Some(request.clone()),
@@ -1408,6 +1415,7 @@ mod tests {
             },
         ] {
             let r = request(Some(ServiceOptions {
+                water: None,
                 survey: None,
                 overture: None,
                 imagery: Some(bad.clone()),

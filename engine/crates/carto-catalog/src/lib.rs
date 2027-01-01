@@ -59,6 +59,7 @@ mod terrain_options;
 mod transfer;
 mod usgs;
 mod usgs_project;
+pub mod water;
 mod xyz;
 
 use schemars::JsonSchema;

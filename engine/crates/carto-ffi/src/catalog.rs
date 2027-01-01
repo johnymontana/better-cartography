@@ -472,6 +472,12 @@ impl Engine {
         self.spawn_catalog_transfer(snapshot)
     }
 
+    /// Debug QA only. Change the Water Data origin to an HTTP loopback
+    /// fixture without accepting any paths, queries or credentials.
+    pub fn set_catalog_water_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_water_base_url(url.as_deref()))
+    }
+
     /// Explicit QA fixture, restricted to this process's loopback
     /// interface. The host supplies only the ephemeral server port.
     pub fn set_catalog_overture_fixture_port(&self, port: u16) -> Result<(), EngineError> {
@@ -1631,6 +1637,60 @@ mod tests {
             )
             .unwrap();
         (engine, plan)
+    }
+
+    #[test]
+    fn water_ffi_uses_the_reviewed_station_and_date_selection() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        carto_testkit::catalog::fixtures::serve_water(&server);
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        assert!(
+            engine
+                .set_catalog_water_base_url(Some("https://example.invalid".into()))
+                .is_err()
+        );
+        engine
+            .set_catalog_water_base_url(Some(server.base_url()))
+            .unwrap();
+        let area = json!({"kind":"typed_bounds","bounds":{"west":-105.18,"south":40.05,"east":-105.17,"north":40.06}});
+        let observations = || {
+            engine.catalog_plan(json!({"dataset_id":"usgs-water.continuous","area":area,"service_options":{"water":{
+            "station_ids":["USGS-00000001","USGS-00000002"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"
+        }}}).to_string()).unwrap()
+        };
+        let blocked: AcquisitionPlan = serde_json::from_str(&observations()).unwrap();
+        assert!(!blocked.acquirable);
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run(observations(), None)
+                .is_err()
+        );
+        let sites = engine
+            .catalog_plan(
+                json!({"dataset_id":"usgs-water.monitoring-locations","area":area}).to_string(),
+            )
+            .unwrap();
+        assert!(server.requests().is_empty());
+        let run = |plan| {
+            let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+            let record = wait_for(&engine, &job);
+            assert_eq!(record.state, crate::jobs::JobState::Completed, "{record:?}");
+        };
+        run(sites);
+        let plan: AcquisitionPlan = serde_json::from_str(&observations()).unwrap();
+        assert!(plan.acquirable);
+        let review = plan.water.unwrap();
+        assert_eq!(review.collections[20], "coordinate-accuracy-codes");
+        assert_eq!(review.station_ids.len(), 2);
+        run(observations());
+        assert_eq!(engine.list_layers().len(), 2);
+        assert!(engine.list_layers().iter().any(|l| {
+            let source = engine.layer_source(l.id.clone()).unwrap().unwrap();
+            let data: serde_json::Value = serde_json::from_str(&source).unwrap();
+            data["snapshot"]["delivered_count"] == 3
+        }));
     }
 
     /// #349 through the FFI: describe an OGC API Features fixture service,

@@ -453,6 +453,14 @@ impl Catalog {
                 )));
             }
             Some(options) => {
+                if let Some(water) = &options.water {
+                    if descriptor.id != crate::water::READINGS {
+                        return Err(CatalogError::InvalidRequest(
+                            "water selections apply only to USGS observations".into(),
+                        ));
+                    }
+                    water.validate()?;
+                }
                 let imagery = options
                     .imagery
                     .as_ref()
@@ -470,11 +478,13 @@ impl Catalog {
                     imagery,
                     overture,
                     survey: options.survey.clone(),
+                    water: options.water.clone(),
                 })
                 .filter(|o| !o.is_empty())
             }
             // A STAC plan always records its (default) imagery request.
             None if stac => Some(crate::stac::ServiceOptions {
+                water: None,
                 survey: None,
                 overture: None,
                 imagery: Some(
@@ -496,6 +506,8 @@ impl Catalog {
         } else {
             plan
         };
+        let mut plan = plan;
+        crate::water::constrain(&mut plan);
         let mut plan = with_area_estimate(plan);
         if descriptor.id == "overture.buildings" {
             crate::overture::guide_plan(descriptor, &mut plan);

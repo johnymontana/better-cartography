@@ -5264,6 +5264,566 @@
       "unavailable": "Review eligibility. Restricted to academic users. Commercial access needs Enterprise authorization for USGS 1 m."
     },
     {
+      "id": "usgs-water.monitoring-locations",
+      "provider_id": "usgs-water",
+      "provider_name": "USGS Water Data",
+      "product": "monitoring-locations",
+      "title": "Monitoring locations",
+      "summary": "USGS station identifiers and time zones. Distinct sites may share coordinates. Add locations before choosing a measurement.",
+      "geometry": "points",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, Water Data for the Nation, Monitoring locations",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "station_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "location_name",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "huc12",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "time_zone",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/monitoring-locations/items",
+      "network": {
+        "destination_host": "api.waterdata.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "station_id",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "monitoring locations",
+        "usgs water data"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-water.continuous",
+      "provider_id": "usgs-water",
+      "provider_name": "USGS Water Data",
+      "product": "continuous",
+      "title": "Streamflow and gage height",
+      "summary": "Choose confirmed stations and up to 31 UTC days of continuous measurements. Preserve source units, provisional readings and gaps. Missing values do not indicate zero flow.",
+      "geometry": "points",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, Water Data for the Nation, Streamflow and gage height",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "water_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "observation_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "station_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "time_series_id",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "parameter_code",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "observed_time",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "utc_offset",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "time_zone",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "unit_of_measure",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "value",
+          "data_type": "number",
+          "doc": null
+        },
+        {
+          "name": "approval_status",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "qualifier",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/continuous/items",
+      "network": {
+        "destination_host": "api.waterdata.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits. Observation requests also disclose confirmed station IDs, the parameter code and UTC dates.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "water_id",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "continuous",
+        "usgs water data"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-hydro.wbd",
+      "provider_id": "usgs-hydro",
+      "provider_name": "USGS National Hydrography",
+      "product": "wbd",
+      "title": "Watershed boundaries · HUC12",
+      "summary": "Watershed Boundary Dataset (WBD) subwatersheds. Keep original HUC12 codes, names and identifiers after clipping.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, The National Map, Watershed boundaries · HUC12",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "huc12",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "tnmid",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://hydro.nationalmap.gov/arcgis/rest/services/wbd/MapServer/6/query",
+      "network": {
+        "destination_host": "hydro.nationalmap.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "huc12",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "wbd",
+        "usgs national hydrography"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-hydro.flowlines",
+      "provider_id": "usgs-hydro",
+      "provider_name": "USGS National Hydrography",
+      "product": "flowlines",
+      "title": "3DHP · current project flowlines",
+      "summary": "Mapped project features only. Current 3D Hydrography Program coverage has gaps. NHD work units are excluded. Review retired hydrography separately.",
+      "geometry": "lines",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, The National Map, 3DHP · current project flowlines",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id3dhp",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "gnisidlabel",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "workunitid",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "featuretypelabel",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer/50/query",
+      "network": {
+        "destination_host": "hydro.nationalmap.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id3dhp",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "flowlines",
+        "usgs national hydrography"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "usgs-hydro.legacy-nhd",
+      "provider_id": "usgs-hydro",
+      "provider_name": "USGS National Hydrography",
+      "product": "legacy-nhd",
+      "title": "Retired NHD · legacy flowlines",
+      "summary": "Only legacy NHD work units exposed by 3DHP. These retired National Hydrography Dataset features may be outdated. Never used as automatic gap fill.",
+      "geometry": "lines",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, The National Map, Retired NHD · legacy flowlines",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id3dhp",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "gnisidlabel",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "workunitid",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "featuretypelabel",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer/50/query",
+      "network": {
+        "destination_host": "hydro.nationalmap.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id3dhp",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "legacy nhd",
+        "usgs national hydrography"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "fws-nwi.wetlands",
+      "provider_id": "fws-nwi",
+      "provider_name": "National Wetlands Inventory",
+      "product": "wetlands",
+      "title": "Wetland polygons · NWI",
+      "summary": "National Wetlands Inventory classifications from interpreted imagery. Review image dates separately. Coverage varies. Field verification is needed for boundaries and regulatory use.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.fws.gov/program/national-wetlands-inventory",
+        "attribution": "U.S. Fish and Wildlife Service, National Wetlands Inventory, Wetland polygons · NWI",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "GlobalID",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "ATTRIBUTE",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "WETLAND_TYPE",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer/0/query",
+      "network": {
+        "destination_host": "fwspublicservices.wim.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "GlobalID",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "wetlands",
+        "national wetlands inventory"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "fws-nwi.image-dates",
+      "provider_id": "fws-nwi",
+      "provider_name": "National Wetlands Inventory",
+      "product": "image-dates",
+      "title": "Wetland survey image dates",
+      "summary": "Most recent source imagery by mapping project. Check original image year and date, including partial or unknown dates. Imagery dates are not field survey dates.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "US coverage varies by product, location and date."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "Changing public service. Retrieved pages are hashed and the working copy is kept locally."
+      },
+      "licence": {
+        "status": "known",
+        "name": "US government public data",
+        "url": "https://www.fws.gov/program/national-wetlands-inventory",
+        "attribution": "U.S. Fish and Wildlife Service, National Wetlands Inventory, Wetland survey image dates",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the agency and dataset. Public federal data. Check any external material independently."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "OBJECTID",
+          "data_type": "number",
+          "doc": null
+        },
+        {
+          "name": "PROJECT_NAME",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "IMAGE_YR",
+          "data_type": "number",
+          "doc": null
+        },
+        {
+          "name": "IMAGE_DATE",
+          "data_type": "text",
+          "doc": null
+        },
+        {
+          "name": "SOURCE_TYPE",
+          "data_type": "text",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Clipped study area · public service",
+      "source_location": "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Data_Source/MapServer/3/query",
+      "network": {
+        "destination_host": "fwspublicservices.wim.usgs.gov",
+        "sends": "Add sends the study bounding box, public layer and page limits.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "OBJECTID",
+        "scope": "One product and retrieved series",
+        "stability": "Identifier within this source. Check changes before matching later editions."
+      },
+      "keywords": [
+        "water",
+        "watershed",
+        "image dates",
+        "national wetlands inventory"
+      ],
+      "estimate_basis": "Variable service results, bounded at 64 pages, 25,000 features and 32 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "usgs.3dep-1as",
       "provider_id": "usgs",
       "provider_name": "U.S. Geological Survey (3DEP)",

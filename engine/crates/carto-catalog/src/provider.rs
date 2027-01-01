@@ -208,6 +208,7 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             _ => descriptor.detail.clone(),
         };
         let mut plan = AcquisitionPlan {
+            water: None,
             opentopography,
             transfer: Some(crate::TransferPlan::new(
                 descriptor,
@@ -331,7 +332,10 @@ impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
             "overture" => Some(Family::Overture),
-            "natural-earth"
+            "usgs-water"
+            | "usgs-hydro"
+            | "fws-nwi"
+            | "natural-earth"
             | "gnis"
             | "ffla"
             | "osm"
@@ -444,6 +448,11 @@ impl Provider for BundledProvider {
         let Some(area) = area else {
             return Estimates::unknown(NO_AREA);
         };
+        if crate::water::product(&descriptor.id) {
+            return Estimates::unknown(
+                "Live observations and context. At most 64 pages, 25,000 features and 32 MiB per Add.",
+            );
+        }
         match self.family {
             Family::OpenTopography => crate::opentopography::estimates(),
             Family::Overture => {

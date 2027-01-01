@@ -816,6 +816,14 @@ pub(super) const ROWS: &[Capability] = &[
                 "Overture fields from the reviewed schema. The id and geometry are always kept. Split divides local work without raising any limit or authorizing transfer.",
             ),
             opt(
+                "water",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/WaterSelection",
+                },
+                Unit::None,
+                "USGS continuous data only. Confirm one to eight known station_ids, parameter_code 00060 or 00065 and inclusive UTC start and end dates spanning up to 31 days. Monitoring locations and context layers need no measurement.",
+            ),
+            opt(
                 "ogc_imagery",
                 ValueType::Json {
                     schema: "catalog.schema.json#/$defs/OgcImageryRequest",
@@ -875,6 +883,7 @@ pub(super) const ROWS: &[Capability] = &[
             "imagery_plan_resolves_defaults_and_refuses_bad_options",
             "imagery_plan_blocks_an_oversized_area_with_remedy",
             "catalog_acquisition_preview_passes_ogc_imagery",
+            "water_preview_requires_confirmed_station_ids",
             "catalog_acquisition_preview_passes_area_choices",
             "area_choices_round_trip_as_tagged_json",
             "size_km2_measures_the_rectangle_or_the_footprint",
@@ -939,6 +948,8 @@ pub(super) const ROWS: &[Capability] = &[
             "size_cap_timeout_and_changed_etag_fail_without_publishing",
             "catalog_ffi_runs_a_fixture_acquisition_off_lock",
             "catalog_cli_add_runs_a_fixture_and_saves_once",
+            "water_ffi_uses_the_reviewed_station_and_date_selection",
+            "water_cli_plans_offline_and_adds_only_confirmed_measurements",
             "an_area_without_features_adds_nothing",
             "closing_the_document_cancels_its_acquisition",
             "natural_earth_add_is_one_undo_step_with_snapshot",
@@ -1048,11 +1059,13 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.set_catalog_copernicus_base_url",
                 "Session.set_catalog_terrain_tiles_base_url",
                 "Session.set_catalog_overture_base_url",
+                "Session.set_catalog_water_base_url",
             ],
             ffi: &[
                 "Engine.catalog_acquisition_run",
                 "Engine.set_catalog_fixture_base_url",
                 "Engine.set_catalog_census_base_url",
+                "Engine.set_catalog_water_base_url",
             ],
             cli: &["catalog add"],
             native: &["CatalogJobModel", "CatalogJobCard"],

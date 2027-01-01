@@ -339,6 +339,11 @@ pub(crate) enum CatalogAction {
         service: Option<String>,
         #[command(flatten)]
         licence: Box<ServiceLicenceArgs>,
+        /// USGS observations in JSON. Supply station_ids (one to eight
+        /// confirmed IDs), parameter_code (00060 or 00065), start and end
+        /// (inclusive YYYY-MM-DD UTC). Review --json and add with --plan.
+        #[arg(long, value_name = "JSON")]
+        water: Option<String>,
         #[command(flatten)]
         stac: Box<StacArgs>,
         #[command(flatten)]
@@ -782,6 +787,7 @@ impl StacArgs {
                 bail!("Overture fields cannot be combined with STAC imagery options");
             }
             return Ok(Some(carto_session::ServiceOptions {
+                water: None,
                 survey: None,
                 imagery: None,
                 overture: Some(carto_session::OvertureOptions {
@@ -809,6 +815,7 @@ impl StacArgs {
             (_, None) => carto_session::DisplayStretch::default(),
         };
         Ok(Some(carto_session::ServiceOptions {
+            water: None,
             survey: None,
             overture: None,
             imagery: Some(carto_session::ImageryRequest {
@@ -1068,6 +1075,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id.is_some_and(carto_session::is_water_product) {
+        bail!("Water Data uses its bundled descriptor. Omit --service.");
+    }
     if dataset_id.is_some_and(|id| id.starts_with("osm.") || id.starts_with("osm-local.")) {
         bail!("OSM snapshot plans read cached facts only. Omit --service.");
     }
@@ -2139,9 +2149,26 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
             service,
             licence,
             stac,
+            water,
             imagery,
         } => {
             let area = plan_choice_area(area, view_extent, (place_name, place_bounds), &choice)?;
+            let ogc_imagery = imagery.request();
+            let mut service_options = stac.service_options()?;
+            if let Some(text) = water {
+                if dataset_id != carto_catalog::water::READINGS {
+                    bail!("--water requires USGS continuous observations");
+                }
+                if service_options.is_some() || ogc_imagery.is_some() {
+                    bail!("--water cannot be combined with Overture fields or imagery options");
+                }
+                service_options.get_or_insert_default().water =
+                    Some(serde_json::from_str(&text).map_err(|_| {
+                        anyhow::anyhow!(
+                            "Invalid --water. Supply station_ids, parameter_code, start and end."
+                        )
+                    })?);
+            }
             let mut session = open(&package)?;
             if let Some(url) = &fixture_base_url {
                 session
@@ -2166,8 +2193,8 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
                         layer_name: name,
                         credential: credential_ref(profile),
                         zoom,
-                        service_options: stac.service_options()?,
-                        ogc_imagery: imagery.request(),
+                        service_options,
+                        ogc_imagery,
                     },
                     max_download_bytes,
                 )
@@ -3324,6 +3351,21 @@ pub(crate) fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         format!("release {}", release_text(&p.release)),
         format!("area {}", area_text(&p.area)),
     ];
+    if let Some(review) = &p.water {
+        out.push(format!(
+            "water {} collections · {} confirmed stations · previous month {} through {} UTC",
+            review.collections.len(),
+            review.station_ids.len(),
+            review.previous_month_start,
+            review.previous_month_end
+        ));
+        if let Some(selection) = p.service_options.as_ref().and_then(|o| o.water.as_ref()) {
+            out.push(selection.label());
+        }
+        if let Some(saved) = &review.previous_readings {
+            out.push(saved.clone());
+        }
+    }
     if let Some(review) = &p.opentopography {
         out.push(format!(
             "eligibility {} · {} · checked {}",
@@ -3888,6 +3930,123 @@ mod tests {
             assert!(Cli::try_parse_from(command).is_err());
         }
         assert!(Cli::try_parse_from(["carto", "catalog", "swiss", "--refresh", "layer"]).is_err());
+    }
+
+    #[test]
+    fn water_cli_rejects_other_products_and_overrides_before_network_access() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let id = carto_catalog::water::READINGS;
+        for option in [
+            ["--scenes", "other"],
+            ["--storage", "live"],
+            ["--overture-fields", "id"],
+        ] {
+            let mut args = vec!["plan", "map.bcarto", id, "--water", "{}"];
+            args.extend(option);
+            let error = lines(action(&args), |_| unreachable!()).unwrap_err();
+            assert!(
+                error.to_string().contains("--water cannot be combined"),
+                "{error}"
+            );
+        }
+        for product in [
+            carto_catalog::water::STATIONS,
+            carto_catalog::water::WBD,
+            "osm-local.water",
+        ] {
+            let error = lines(
+                action(&["plan", "map.bcarto", product, "--water", "{}"]),
+                |_| unreachable!(),
+            )
+            .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("--water requires USGS continuous observations")
+            );
+        }
+        let mut session = Session::new("Water");
+        let error = describe_into(
+            &mut session,
+            Some("https://never.invalid/"),
+            Some(id),
+            &Default::default(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Omit --service"));
+    }
+
+    #[test]
+    fn water_cli_plans_offline_and_adds_only_confirmed_measurements() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        carto_testkit::catalog::fixtures::serve_water(&server);
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("water.bcarto");
+        let plan_file = dir.path().join("review.json");
+        let mut s = Session::new("Water");
+        s.set_crs("EPSG:4326").unwrap();
+        s.save_package(&package).unwrap();
+        drop(s);
+        let path = package.to_str().unwrap();
+        let open = |p: &Path| -> Result<Session> {
+            let mut s = crate::open_cli_session_in(p, None)?;
+            s.set_catalog_water_base_url(Some(&server.base_url()))?;
+            Ok(s)
+        };
+        let plan = |id: &str| -> AcquisitionPlan {
+            let mut args = vec![
+                "plan",
+                path,
+                id,
+                "--area",
+                "typed-bounds",
+                "--bounds=-105.18,40.05,-105.17,40.06",
+                "--json",
+            ];
+            if id == "usgs-water.continuous" {
+                args.extend(["--water", r#"{"station_ids":["USGS-00000001","USGS-00000002"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"}"#]);
+            }
+            let answer = lines(action(&args), open).unwrap();
+            std::fs::write(&plan_file, &answer[0]).unwrap();
+            serde_json::from_str(&answer[0]).unwrap()
+        };
+        let run = || {
+            add(
+                action(&["add", path, "--plan", plan_file.to_str().unwrap()]),
+                open,
+                false,
+                Arc::new(|_| {}),
+            )
+        };
+        assert!(!plan("usgs-water.continuous").acquirable);
+        assert!(run().is_err());
+        let stations = plan("usgs-water.monitoring-locations");
+        assert_eq!(
+            stations.water.unwrap().collections[20],
+            "coordinate-accuracy-codes"
+        );
+        assert!(server.requests().is_empty());
+        run().unwrap();
+        let readings = plan("usgs-water.continuous");
+        assert!(readings.acquirable);
+        assert!(
+            plan_lines(&readings)
+                .iter()
+                .any(|line| line.contains("00060") && line.contains("2024-05-03"))
+        );
+        run().unwrap();
+        let saved = open(&package).unwrap();
+        let layers = saved.list_layers();
+        assert_eq!(layers.len(), 2);
+        assert!(layers.iter().any(|l| {
+            saved
+                .layer_source(&l.id)
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .delivered_count
+                == Some(3)
+        }));
     }
 
     #[test]

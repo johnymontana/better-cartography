@@ -376,6 +376,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.acs.title).tag(CatalogCollection.acs)
                 Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
+                Text(CatalogCollection.water.title).tag(CatalogCollection.water)
                 Text(CatalogCollection.hydrosheds.title).tag(CatalogCollection.hydrosheds)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
@@ -573,6 +574,7 @@ struct CatalogCollectionsView: View {
                     }
                 }
                 Section("Open Data") {
+                    Label(CatalogCollection.water.title, systemImage: "drop").tag(CatalogCollection.water)
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
                     Label(CatalogCollection.openStreetMap.title, systemImage: "point.topleft.down.to.point.bottomright.curvepath").tag(CatalogCollection.openStreetMap)

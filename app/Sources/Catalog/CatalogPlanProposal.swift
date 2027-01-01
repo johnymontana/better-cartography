@@ -213,7 +213,7 @@ final class CatalogPlanProposal {
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
             catalog.select(nil)
             catalog.resetImagery()
-            catalog.select(first.datasetId)
+            catalog.select(first.datasetId, water: first.planRequest.serviceOptions?.water)
             if let survey = first.planRequest.serviceOptions?.survey, first.datasetId == CatalogSwissSurvey.dataset {
                 catalog.chooseSurvey(survey.choice)
             }

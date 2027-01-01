@@ -219,6 +219,7 @@ impl Session {
             })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
+        self.review_water(&mut plan)?;
         self.check_scene_previews(&plan)?;
         if let Some(review) = &mut plan.opentopography {
             // Profile names are the only local evidence. Never retrieve a

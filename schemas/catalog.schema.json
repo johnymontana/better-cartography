@@ -3077,6 +3077,16 @@
       "description": "Provider-specific plan options. Each service family adds its own field\nhere, never on [`PlanRequest`](crate::PlanRequest).",
       "type": "object",
       "properties": {
+        "water": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaterSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "survey": {
           "anyOf": [
             {
@@ -3109,6 +3119,33 @@
         }
       },
       "additionalProperties": false
+    },
+    "WaterSelection": {
+      "type": "object",
+      "properties": {
+        "station_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parameter_code": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "station_ids",
+        "parameter_code",
+        "start",
+        "end"
+      ]
     },
     "Survey": {
       "type": "object",
@@ -3754,6 +3791,16 @@
             }
           ]
         },
+        "water": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaterReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "opentopography": {
           "description": "Local eligibility only. No credentials are resolved or supplied.",
           "anyOf": [
@@ -4016,6 +4063,44 @@
         "buffer_bytes",
         "scratch_bytes",
         "approved_charge_cents"
+      ]
+    },
+    "WaterReview": {
+      "type": "object",
+      "properties": {
+        "collections": {
+          "description": "Public collection names, including the entries beyond page twenty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "station_ids": {
+          "description": "Confirmed by the last matching local station layer. Never inferred\nfrom names, proximity or another agency's numbering scheme.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "previous_month_start": {
+          "type": "string"
+        },
+        "previous_month_end": {
+          "type": "string"
+        },
+        "previous_readings": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "collections",
+        "station_ids",
+        "previous_month_start",
+        "previous_month_end"
       ]
     },
     "OpenTopographyReview": {

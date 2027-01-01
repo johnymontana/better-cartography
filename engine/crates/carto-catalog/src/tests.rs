@@ -880,6 +880,9 @@ fn every_family_declares_its_stage_table() {
             "opentopography" => &[],
             "overture" => &overture,
             "gebco"
+            | "usgs-water"
+            | "usgs-hydro"
+            | "fws-nwi"
             | "natural-earth"
             | "gnis"
             | "ffla"
@@ -2560,6 +2563,7 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_needs_an_account() {
     // Scenes chosen: acquirable, with the composite's estimates.
     let mut chosen = request(SENTINEL_2);
     chosen.service_options = Some(ServiceOptions {
+        water: None,
         survey: None,
         overture: None,
         imagery: Some(ImageryRequest {
@@ -2623,6 +2627,7 @@ fn overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan() {
     let plan = |dataset: &str, fields: &[&str], split| {
         let mut r = request(dataset);
         r.service_options = Some(ServiceOptions {
+            water: None,
             survey: None,
             imagery: None,
             overture: Some(OvertureOptions {

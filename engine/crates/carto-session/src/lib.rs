@@ -11898,6 +11898,8 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // bundled descriptors of `carto-catalog`.
 mod catalog;
 pub mod catalog_directory;
+mod water;
+pub use carto_catalog::water::{WaterReview, WaterSelection, product as is_water_product};
 mod catalog_library;
 mod catalog_places;
 pub use carto_catalog::places::{PlaceExtract, PlaceQuery};

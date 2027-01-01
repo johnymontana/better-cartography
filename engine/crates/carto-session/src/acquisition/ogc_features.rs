@@ -684,7 +684,7 @@ impl AcquisitionRunner for OgcFeaturesRunner {
 /// service's own origin, so the area's bbox never reaches another host),
 /// then checked for an exception
 /// body and a 2xx status.
-fn get(
+pub(super) fn get(
     cx: &StageContext<'_>,
     client: &Client<'_>,
     url: &str,

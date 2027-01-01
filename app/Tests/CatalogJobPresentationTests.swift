@@ -20,6 +20,12 @@ struct CatalogJobPresentationTests {
                   outputs: [], resultJson: result, diagnostic: diagnostic, recoveryDirectory: nil)
     }
 
+    @Test func transferRequestCountUsesTheSingularOnlyForOne() {
+        #expect(CatalogTransferMeasurements.requestsText(0) == "\(CatalogText.count(0)) requests")
+        #expect(CatalogTransferMeasurements.requestsText(1) == "1 request")
+        #expect(CatalogTransferMeasurements.requestsText(2) == "\(CatalogText.count(2)) requests")
+    }
+
     @Test func acquisitionReceiptFollowsItsDatasetWithoutHidingStopOrFailures() {
         let document = MapDocument(); defer { document.close() }
         let jobs = CatalogJobModel(document: document)

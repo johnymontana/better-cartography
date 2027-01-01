@@ -9,7 +9,7 @@ close a map in the app before you change the same package with the CLI.
 [Vector data](#imported-data) · [Terrain](#terrain-authoring) · [Contours](#contours) ·
 [Slope and aspect](#slope-and-aspect-classes) · [Raster tiles](#tile-layers) ·
 [Remote imagery](#raster-layers-and-remote-cogs) · [Vector tiles](#vector-tiles) ·
-[PMTiles](#pmtiles-archives) · [Land cover and water](#land-cover-and-water)
+[PMTiles](#pmtiles-archives) · [Land cover and water](#land-cover-and-water) · [Water data](#water-data)
 
 ## Imported data
 
@@ -352,6 +352,60 @@ the cached description. **Add to Map** starts the transfer.
   stored GeoTIFF against its local SHA-256 without requesting any tiles.
   A successful check preserves any gaps. It cannot make an incomplete
   display image complete.
+
+## Water data
+
+1. In **Catalog → USGS Water Data → Monitoring locations**, choose a study
+   area up to 2° wide and 2° high. A small watershed or typed rectangle
+   works best. Review what the service will receive and select **Add to Map**.
+   Distinct station IDs can occupy the same point.
+2. Keep that area selected. Choose **Choose Measurement and Dates…**, select
+   one to eight station IDs and set 1–31 inclusive UTC days. Discharge uses
+   USGS code `00060` and gage height uses `00065`. **Review Observations**
+   updates the plan locally. **Add to Map** checks the stations again and
+   requests readings. A changed area requires another station review.
+3. In the observations table, compare station ID, parameter, timestamp and
+   time series. Check the source units and provisional status before combining
+   readings. Missing values stay empty. A station with no readings gets a gap
+   row for the requested dates, with no observation ID or timestamp. This
+   cannot detect every missing interval.
+4. Under **Watershed context**, review and add each clipped layer separately.
+   WBD uses twelve-digit hydrologic unit codes. Current 3DHP projects can
+   have gaps. Retired NHD is a separate choice under **Legacy hydrography**.
+   Add the NWI **Image dates** layer alongside **NWI wetlands** to check
+   the imagery year. Aerial interpretation requires field verification.
+
+Refresh previews can compare stations, watershed boundaries, flowlines and
+wetlands by source ID. For a new observation period, confirm the stations,
+measurement and dates again. Add image dates separately because the service
+may reassign image record IDs.
+
+The Assistant can propose “Show streamflow in this watershed last month”
+using the selected polygon or a confirmed map extent. Its plan lists the
+confirmed IDs, dates and units. Only **Add to Map** starts a transfer.
+The collection list is bundled. Monitoring locations and continuous
+measurements are the two supported USGS Water Data collections.
+
+From the CLI, start with an existing, closed package. These examples
+plan a small Colorado study area. Inspect each JSON file before running
+the corresponding Add command. Use an ID from the resulting station layer.
+
+```sh
+carto catalog plan Water.bcarto usgs-water.monitoring-locations \
+  --area typed-bounds --bounds=-105.18,40.05,-105.17,40.06 --json > sites.json
+carto catalog add Water.bcarto --plan sites.json
+
+carto catalog plan Water.bcarto usgs-water.continuous \
+  --area typed-bounds --bounds=-105.18,40.05,-105.17,40.06 \
+  --water '{"station_ids":["USGS-06730200"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"}' \
+  --json > readings.json
+carto catalog add Water.bcarto --plan readings.json
+```
+
+Each Add is limited to 64 pages, 25,000 source features and 32 MiB.
+Narrow the area or dates when a service returns more. The service can
+change between requests, so restart an interrupted live query from the
+reviewed plan.
 
 ## Tile layers
 

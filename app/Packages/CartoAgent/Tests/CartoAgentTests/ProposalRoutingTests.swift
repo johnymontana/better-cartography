@@ -249,6 +249,50 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
+    @Test(arguments: ["Show streamflow in this watershed last month", "Find streamflow in this watershed last month",
+                      "Add data: streamflow last month in this watershed", "Show streamflow last month in this watershed",
+                      "Get public streamflow in this watershed last month"])
+    func streamflowKeepsTheOriginalRequestAndNoAdd(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
+        #expect(bridge.turn.requiresCatalogPlan && PhaseRouter.prefersCatalogAssistant(goal))
+        let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(names.contains("catalog_proposal_get") && names.contains("host_selection_get"))
+        #expect(!names.contains("catalog_directory_query") && !names.contains("catalog_osm_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
+        let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) != nil)
+        let selected = JSONValue.object(["text": .string(goal), "area": .string("selected_polygon")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: selected.jsonText) == nil)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "output", reason: "Use map extent")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) != nil)
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
+        let changed = JSONValue.object(["text": .string("Get trails"), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: changed.jsonText)?.tag == "denied")
+        let guessed = JSONValue.object(["text": .string(goal), "area": .string("typed_bounds")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: guessed.jsonText)?.tag == "denied")
+        let compare = try #require(bridge.catalog.manifest.row(id: "catalog.comparison.get"))
+        #expect(bridge.turn.collaborationRefusal(row: compare, argumentsJSON: #"{"area":"typed_bounds"}"#)?.tag == "denied")
+        for id in ["catalog.stac.query", "catalog.service_url.describe", "catalog.acquisition.run", "catalog.acquisition.run_paid"] {
+            let action = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: action, argumentsJSON: "{}")?.tag == "denied")
+        }
+    }
+
+    @Test func streamflowDoesNotOverrideDocumentCommandsOrNamedAreas() {
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find streamflow"))
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find trails called “streamflow last month”"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show streamflow layer last month")))
+        #expect(PhaseRouter.needsCatalogAreaReview(.init(text: "Get “streamflow” in this watershed")))
+        #expect(PhaseRouter.needsCatalogAreaReview(.init(text: "Get streamflow in “this watershed” last month")))
+        #expect(PhaseRouter.needsCatalogAreaReview(.init(text: "Show streamflow in this watershed near Boulder last month")))
+    }
+
     @Test(arguments: ["Get editable trails", "Find editable trails", "Add data: editable trails",
                       "Find editable places offline", "Search public catalogs for editable trails",
                       "Find editable land cover", "Get editable terrain with a budget", "Get editable 1 m DEM", "Find editable Sentinel-2 trails"])

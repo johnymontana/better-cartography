@@ -14,6 +14,7 @@ enum CatalogCollection: Hashable, Sendable {
     case naturalEarth
     case hydrosheds
     case elevation
+    case water
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
     case imagery
@@ -32,6 +33,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .census: "US Census"
         case .acs: "ACS five-year"
         case .naturalEarth: "Natural Earth"
+        case .water: "USGS Water Data"
         case .hydrosheds: "HydroSHEDS"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
@@ -52,6 +54,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .census: result.provider = "census"
         case .acs: result.role = "acs"
         case .naturalEarth: result.role = "natural_earth"
+        case .water: result.datasetIds = [CatalogWater.stations, CatalogWater.observations]
         case .hydrosheds: result.provider = result.provider ?? "hydrosheds"
         case .elevation: result.role = "elevation"
         case .imagery: result.role = "imagery"
@@ -76,6 +79,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .elevation:
             hit.geometry.isRaster && !Self.landCover.contains(hit) && !Self.naturalEarth.contains(hit)
                 && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .water: [CatalogWater.stations, CatalogWater.observations].contains(hit.datasetId)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder, .placeNames: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
@@ -236,6 +240,7 @@ final class CatalogSearchModel {
     @ObservationIgnored private var swissSurveyControl: ServiceDescribeControl?
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
+    private var waterSelection: CatalogWaterSelection?
     /// Nil retains the full schema and the original plan identity.
     private(set) var overture: CatalogOvertureOptions?
     /// The latest scene search, after the user clicked Find Scenes….
@@ -387,7 +392,7 @@ final class CatalogSearchModel {
     private var showingLocalCollection: Bool { collection == .mySources || collection == .projectFolder || collection == .placeNames }
 
     func chooseCollection(_ value: CatalogCollection) {
-        if value == .mySources || value == .projectFolder || value == .placeNames || value == .census || value == .acs {
+        if [CatalogCollection.mySources, .projectFolder, .placeNames, .census, .acs, .water].contains(value) {
             browse(value)
             return
         }
@@ -511,8 +516,8 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .openStreetMap, .census, .acs, .naturalEarth, .hydrosheds, .elevation, .imagery,
-                                            .landCover, .mySources, .placeNames, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .openStreetMap, .census, .acs, .naturalEarth, .hydrosheds, .elevation, .water,
+                                            .imagery, .landCover, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -636,7 +641,8 @@ final class CatalogSearchModel {
 
     /// A sidebar collection: browse all of it (the search words are
     /// cleared, so a collection is never emptied by an earlier query), then
-    /// select its first dataset as the engine ordered them.
+    /// select its first dataset. USGS Water Data starts with monitoring
+    /// locations so the user can confirm stations before requesting readings.
     func browse(_ collection: CatalogCollection) {
         if collection == .projectFolder {
             if self.collection != .projectFolder { beforeProjectFolder = self.collection }
@@ -654,6 +660,10 @@ final class CatalogSearchModel {
         self.collection = collection
         manualCollection = collection != .suggested
         filters.datasetIds = []; filters.role = nil
+        if collection == .water {
+            filters = CatalogSearchFilters()
+            select(nil)
+        }
         query = ""; categoryWords = ""
         resetInterpretation()
         if collection == .acs {
@@ -679,7 +689,11 @@ final class CatalogSearchModel {
             guard let self, self.collection == collection,
                   self.selectSequence == selection, self.searchError == nil,
                   let first = self.visibleHits.first else { return }
-            self.select(first.datasetId)
+            if collection == .water, self.visibleHits.contains(where: { $0.datasetId == CatalogWater.stations }) {
+                self.select(CatalogWater.stations)
+            } else {
+                self.select(first.datasetId)
+            }
         }
     }
 
@@ -751,7 +765,7 @@ final class CatalogSearchModel {
 
     /// Match the reviewed ID on the engine side, independently of earlier
     /// facets and pagination. A newer search or selection wins.
-    func reviewSavedSource(_ id: String) {
+    func reviewSavedSource(_ id: String, water: CatalogWaterSelection? = nil) {
         resetInterpretation()
         collection = .suggested
         manualCollection = false
@@ -763,7 +777,7 @@ final class CatalogSearchModel {
         startSearch { [weak self] in
             guard let self, self.selectSequence == selection, self.collection == .suggested,
                   self.visibleHits.contains(where: { $0.datasetId == id }) else { return }
-            self.select(id)
+            self.select(id, water: water)
         }
     }
 
@@ -896,7 +910,7 @@ final class CatalogSearchModel {
     }
 
     /// Select a dataset: describe it, then plan it for the chosen area.
-    func select(_ datasetId: String?) {
+    func select(_ datasetId: String?, water: CatalogWaterSelection? = nil) {
         if datasetId == selectedDatasetId, descriptor?.id == datasetId {
             if planError != nil && !isPlanning { replan() }
             return
@@ -905,6 +919,7 @@ final class CatalogSearchModel {
             choices[previous] = ProductInputs(name: layerName, imagery: imagery, ogc: ogcImagery,
                                               search: sceneSearch, sceneRevision: sceneRevision, areaVersion: areaVersion)
         }
+        waterSelection = datasetId == CatalogWater.observations ? water : nil
         confirmedOSMPlan = nil
         stopSwissSurveySearch()
         surveyChoice = CatalogSwissChoice()
@@ -988,6 +1003,18 @@ final class CatalogSearchModel {
         }
     }
 
+    /// The sheet edits a draft. Only Review changes the current plan.
+    func chooseWater(_ selection: CatalogWaterSelection) {
+        if selectedDatasetId == CatalogWater.observations {
+            waterSelection = selection
+            replan()
+        } else if collection == .water && visibleHits.contains(where: { $0.datasetId == CatalogWater.observations }) {
+            select(CatalogWater.observations, water: selection)
+        } else {
+            reviewSavedSource(CatalogWater.observations, water: selection)
+        }
+    }
+
     func setOverture(_ options: CatalogOvertureOptions?) {
         guard selectedDatasetId?.hasPrefix("overture.") == true, overture != options else { return }
         overture = options
@@ -996,6 +1023,7 @@ final class CatalogSearchModel {
 
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
+        waterSelection = nil
         resetSurvey()
         terrainChoice = nil
         terrainCrossing = nil
@@ -1009,6 +1037,7 @@ final class CatalogSearchModel {
     func chooseCurrentView() {
         resetSurvey()
         let e = document.state.extent
+        waterSelection = nil
         terrainChoice = nil
         terrainCrossing = nil
         areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
@@ -1115,7 +1144,9 @@ final class CatalogSearchModel {
                                          layerName: name?.isEmpty == false ? name : nil,
                                          ogcImagery: isOgcImagery && !ogcImagery.isEmpty ? ogcImagery : nil,
                                          areaRule: clip && areaRule == .clip && !CatalogAreaChoices.isRaster(descriptor) ? .clip : nil)
-        if CatalogStac.isStac(datasetId) {
+        if datasetId == CatalogWater.observations, let waterSelection {
+            request.serviceOptions = CatalogServiceOptions(water: waterSelection)
+        } else if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
         } else if datasetId == CatalogSwissSurvey.dataset {
             request.serviceOptions = CatalogServiceOptions(survey: CatalogSwissSurvey(choice: surveyChoice))
@@ -1196,10 +1227,10 @@ final class CatalogSearchModel {
                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
                collection: collection, query: query, category: categoryWords,
                filters: filters, manualCollection: manualCollection,
-               terrain: terrainPreferences, earth: earth,
-               overture: overture, census: censusRequest,
-               acs: acs.request, hydroRegion: hydroRegion,
-               hydroLevel: hydroLevel, survey: surveyChoice)
+               terrain: terrainPreferences, earth: earth, overture: overture,
+               census: censusRequest, acs: acs.request,
+               hydroRegion: hydroRegion, hydroLevel: hydroLevel,
+               survey: surveyChoice, water: waterSelection)
     }
 
     struct Review {
@@ -1224,6 +1255,7 @@ final class CatalogSearchModel {
         let hydroRegion: CatalogHydroRegion?
         let hydroLevel: String
         let survey: CatalogSwissChoice
+        let water: CatalogWaterSelection?
     }
 
     /// Return to the original inputs. A fresh inspection is mandatory, and
@@ -1309,7 +1341,7 @@ final class CatalogSearchModel {
         clip = inputs.clip
         areaRule = inputs.rule
         if choosingACS { chooseACS(inputs.acs) }
-        else { select(inputs.dataset) }
+        else { select(inputs.dataset, water: inputs.water) }
         reviewingJobID = inputs.jobID
         layerName = inputs.name
         invalidateScenes()

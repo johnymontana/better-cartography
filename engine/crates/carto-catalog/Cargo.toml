@@ -9,6 +9,7 @@ license.workspace = true
 # entirely from the descriptors embedded in this crate (CAT-01); providers
 # reach the network only inside #336's acquisition job.
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 carto-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

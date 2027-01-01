@@ -970,6 +970,17 @@ struct Journey {
         try await inspectConnections(sample, window)
     }
 
+    /// Keep scripted agent edits in independent Undo units. The map diagnostics
+    /// and hidden-town fixtures still need automatic grouping for manual edits.
+    private func withAgentUndo(_ sample: MapDocument, _ action: @MainActor () async throws -> Void) async throws {
+        let undo = try XCTUnwrap(sample.undoManager)
+        try await wait("Previous event group to finish") { undo.groupingLevel == 0 }
+        let automatic = undo.groupsByEvent
+        undo.groupsByEvent = false
+        defer { undo.groupsByEvent = automatic }
+        try await action()
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -1136,7 +1147,9 @@ struct Journey {
         let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" && $0.name == "Relief" })
         try await rendered(sample, "relief-before", terrainIDs: [relief.id])
         try await soften(sample, layer: relief.id, controller: controller, window: window)
-        try await projectionSkill(sample, controller: controller, window: window)
+        try await withAgentUndo(sample) {
+            try await projectionSkill(sample, controller: controller, window: window)
+        }
     }
 
     func reviewMapDesign() async throws {
@@ -1154,7 +1167,9 @@ struct Journey {
         let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" })
         try await rendered(sample, "design-sample", terrainIDs: [relief.id])
         try await diagnoseRivers(sample, controller: controller, window: window)
-        try await riverWeight(sample, controller: controller, window: window)
+        try await withAgentUndo(sample) {
+            try await riverWeight(sample, controller: controller, window: window)
+        }
         try await missingTown(sample, controller: controller, window: window)
         try await mapTypography(sample, controller: controller, window: window)
         try await visualHierarchy(sample, controller: controller, window: window)
@@ -1808,8 +1823,24 @@ struct Journey {
         let pin = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.featureId == label.featureId })
         XCTAssertEqual(pin.labelOverride.position?.x, label.labelOverride.position?.x)
         XCTAssertEqual(pin.labelOverride.position?.y, label.labelOverride.position?.y)
-        document.undoManager?.undo()
-        try await wait("Undo river weight") { engine.revision() == revision + 2 }
+        // Applying a proposal publishes engine history before the mounted
+        // document finishes its native refresh. Never undo the previous edit.
+        let undo = try XCTUnwrap(document.undoManager)
+        let action = "Assistant: Stronger rivers"
+        do {
+            try await wait("River proposal in native history") {
+                document.state.revision == Int(clamping: revision + 1)
+                    && undo.canUndo && undo.undoActionName == action && undo.groupingLevel == 0
+            }
+            XCTAssertEqual(engine.revision(), revision + 1)
+            undo.undo()
+            try await wait("Undo river weight") {
+                engine.revision() == revision + 2 && document.state.revision == Int(clamping: revision + 2)
+            }
+        } catch {
+            try log("River Undo: base=\(revision), engine=\(engine.revision()), view=\(document.state.revision), ready=\(undo.canUndo), target=\(undo.undoActionName == action), groups=\(undo.groupingLevel).")
+            throw error
+        }
         XCTAssertEqual(try engine.getStyle(layerId: rivers), before)
         try log("Scripted river proposal applied once, retained the town pin and restored the original style on Undo.")
         controller.showStyle(nil)

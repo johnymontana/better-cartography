@@ -43,7 +43,7 @@ struct CatalogQueryInterpretationTests {
                areaTitle: "Map extent", release: nil, unresolved: true),
         Phrase(text: "rivers and lakes in the current view",
                modelJSON: #"{"dataTerms":["hydrography"],"categories":["rivers","lakes"],"area":"current_view","placeName":null,"corridorM":null,"release":null}"#,
-               collection: .naturalEarth, keywordCollection: .suggested, categoryWords: "rivers lakes",
+               collection: .suggested, categoryWords: "rivers lakes",
                areaTitle: "Current view", release: nil, unresolved: false),
         Phrase(text: "elevation for this map",
                modelJSON: #"{"dataTerms":["elevation"],"categories":[],"area":"map_extent","placeName":null,"corridorM":null,"release":null}"#,
@@ -111,6 +111,18 @@ struct CatalogQueryInterpretationTests {
         #expect(model.interpretationSummary?.hasPrefix("Keywords: ") == true)
         #expect(client.calls.allSatisfy { if case .search = $0 { true } else { false } }, "\(client.calls)")
         #expect(!model.visibleHits.isEmpty, "\(phrase.text)")
+    }
+
+    @Test func hydrographyNeedsAnExplicitCollectionToResolveTheTie() async throws {
+        // USGS National Hydrography and the global river/lake archives
+        // together match all three words, as does Natural Earth.
+        let words = ["hydrography", "rivers", "lakes"]
+        let page = await CatalogSearchModel.candidates(words: words.joined(separator: " "), client: RecordingCatalogClient())
+        let groups = try #require(page?.collectionTerms)
+        #expect(groups["natural-earth"] == words)
+        #expect(groups["other"] == words)
+        #expect(CatalogSearchModel.resolveCollection(groups, named: ["hydrography"]) == .suggested)
+        #expect(CatalogSearchModel.resolveCollection(groups, named: ["natural earth"]) == .naturalEarth)
     }
 
     @Test func keywordInterpreterIsDeterministic() {

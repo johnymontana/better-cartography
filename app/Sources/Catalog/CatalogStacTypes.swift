@@ -97,8 +97,9 @@ struct CatalogImageryRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// Provider-specific plan options for imagery, surveys and Overture fields.
+/// Provider-specific options, bound to the reviewed plan.
 struct CatalogServiceOptions: Codable, Equatable, Sendable {
+    var water: CatalogWaterSelection?
     var imagery: CatalogImageryRequest?
     var survey: CatalogSwissSurvey?
     var overture: CatalogOvertureOptions?

@@ -566,6 +566,38 @@ struct CatalogSearchModelTests {
         #expect(model.visibleHits.first?.listing == "supported")
     }
 
+    @Test func waterReviewFollowsOnlyTheChosenSource() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: launcher)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.18, south: 40.05, east: -105.17, north: 40.06)))
+        model.reviewSavedSource(CatalogWater.watersheds)
+        await model.settle()
+        #expect(model.plan?.areaRule == .clip)
+        let selection = CatalogWaterSelection(stationIds: ["USGS-00000001"], parameterCode: "00060",
+                                              start: "2024-05-01", end: "2024-05-03")
+        // From a pinned context source, the model must load a new search page.
+        model.chooseWater(selection)
+        await model.settle()
+        #expect(model.plan?.datasetId == CatalogWater.observations)
+        #expect(model.plan?.serviceOptions?.water == selection)
+        #expect(!model.canAdd)
+
+        // A newer explicit choice wins over the default station selection.
+        // Reopening observations cannot reuse dates or IDs from an earlier review.
+        model.browse(.water)
+        #expect(model.plan == nil && !model.canAdd)
+        model.select(CatalogWater.observations)
+        await model.settle()
+        let reopened = try #require(model.plan)
+        #expect(reopened.datasetId == CatalogWater.observations)
+        #expect(reopened.serviceOptions?.water == nil)
+        #expect(!model.canAdd && model.add() == nil)
+        #expect(launcher.planIds.isEmpty)
+    }
+
     @Test func worldCoverSearchRespectsTheChosenCollectionAndArea() async {
         let (catalog, document) = model(RecordingCatalogClient())
         defer { document.close() }

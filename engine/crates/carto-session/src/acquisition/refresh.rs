@@ -618,6 +618,23 @@ impl Session {
         }
         let live = self.refresh_live(layer_id)?;
         let old = &live.snapshot;
+        // The original observation choices are review text, not a typed
+        // request to replay. NWI image object IDs may change across edits.
+        // Neither permits a safe automatic match.
+        if old.dataset_id == carto_catalog::water::READINGS {
+            return Err(problem(
+                "/layer_id",
+                "unsupported",
+                "Choose stations, measurement and dates again in USGS Water Data and add a separate observation layer.",
+            ));
+        }
+        if old.dataset_id == carto_catalog::water::IMAGERY {
+            return Err(problem(
+                "/layer_id",
+                "no_feature_key",
+                "Image date object IDs may change. Add the latest NWI image dates as a separate layer.",
+            ));
+        }
         let mut area = old.requested_area.clone();
         area.frozen_at_revision = self.revision();
         // On a different Overture edition retain only the selected columns
@@ -633,6 +650,7 @@ impl Session {
                     .retain(|field| next.columns.iter().any(|c| &c.name == field));
             }
             carto_catalog::ServiceOptions {
+                water: None,
                 survey: None,
                 imagery: None,
                 overture: Some(options),
@@ -661,7 +679,7 @@ impl Session {
             service_options,
             ogc_imagery: None,
         };
-        let plan = self
+        let mut plan = self
             .catalog()
             .plan(&plan_request, area.clone())
             .map_err(|e| match e {
@@ -672,6 +690,7 @@ impl Session {
                 ),
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
+        self.review_water(&mut plan)?;
         let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
         if let Some((code, reason)) = Self::refresh_identity_issue(old, &descriptor) {
             return Err(problem("/layer_id", code, reason));
