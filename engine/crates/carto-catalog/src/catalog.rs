@@ -35,6 +35,9 @@ pub struct DescriptorBundle {
     /// When the descriptors were cached, `YYYY-MM-DD`.
     pub cached_on: String,
     pub descriptors: Vec<DatasetDescriptor>,
+    /// Include the compact, edition-specific U.S. Census archive index.
+    #[serde(default)]
+    pub include_census: bool,
 }
 
 fn default_limit() -> u32 {
@@ -185,7 +188,15 @@ impl Catalog {
         }
         let mut by_provider: BTreeMap<String, Vec<DatasetDescriptor>> = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
-        for d in bundle.descriptors {
+        let mut entries = bundle.descriptors;
+        if bundle.include_census {
+            entries.extend(
+                crate::census::index()
+                    .iter()
+                    .map(crate::census::Archive::descriptor),
+            );
+        }
+        for d in entries {
             if !crate::is_dataset_id(&d.id) || d.id != format!("{}.{}", d.provider_id, d.product) {
                 return Err(CatalogError::InvalidRequest(format!(
                     "descriptor id {:?} is not <provider_id>.<product>",

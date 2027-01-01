@@ -49,6 +49,24 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
 }
 
 impl Session {
+    /// Compare boundary editions and a proposed statistics key without any I/O.
+    pub fn catalog_census_review(
+        &self,
+        request: carto_catalog::census::CensusRequest,
+    ) -> Result<carto_catalog::census::CensusReview, SessionError> {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let review = carto_catalog::census::review(&request)
+            .map_err(|error| invalid("/request", "incompatible", error.to_string()))?;
+        if self.catalog().describe(&review.selected_id).is_none() {
+            return Err(invalid(
+                "/request",
+                "missing_target",
+                "Census edition unavailable in this catalog.",
+            ));
+        }
+        Ok(review)
+    }
+
     /// Inspect the frozen statewide source, or reparse the exact extract retained by an acquired layer.
     pub fn catalog_lookout_inventory(
         &self,

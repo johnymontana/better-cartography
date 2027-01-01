@@ -25,6 +25,7 @@
 
 mod area;
 mod catalog;
+pub mod census;
 mod compare;
 mod connection;
 mod copernicus;
@@ -181,6 +182,8 @@ struct CatalogSchemas {
     gebco_evidence: gebco::GebcoEvidence,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
+    census_request: census::CensusRequest,
+    census_review: census::CensusReview,
     search_request: SearchRequest,
     search_page: SearchPage,
     place_extract: places::PlaceExtract,

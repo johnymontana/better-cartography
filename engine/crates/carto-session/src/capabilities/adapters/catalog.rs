@@ -132,6 +132,22 @@ fn transfer(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&status)?, summary.to_owned()))
 }
 
+fn census(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = a
+        .json("request")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| {
+            a.refuse(
+                "request",
+                "format",
+                "Expected a Census level, vintage and product, plus optional table metadata."
+                    .into(),
+            )
+        })?;
+    let review = s.catalog_census_review(request)?;
+    Ok(Reply::value(result_json(&review)?, review.statistics))
+}
+
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let layer_id = a.opt_str("layer_id")?;
     let inventory = s.catalog_lookout_inventory(layer_id.as_deref())?;
@@ -436,6 +452,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
+    ("catalog.census.describe", census),
     ("catalog.lookout.describe", lookouts),
     ("catalog.terrain.get", terrain),
     ("catalog.transfer.get", transfer),
@@ -761,6 +778,32 @@ mod tests {
         );
         assert!(!matches!(refused, Outcome::Success { .. }));
         assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_census_describe_is_offline_and_rejects_a_vintage_mismatch() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Census");
+        let id = "catalog.census.describe";
+        let mut args = json!({"request":{"level":"county","vintage":2025,"product":"20m"}});
+        let review = s
+            .catalog_census_review(serde_json::from_value(args["request"].clone()).unwrap())
+            .unwrap();
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&review).unwrap());
+        assert_reads_every_argument(&mut s, id, args.clone());
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        args["request"]["table"] =
+            json!({"level":"county","vintage":2024,"geoid_text_width":5,"has_measure":true});
+        let refusal = s.invoke(InvokeRequest::new(id, args.clone()));
+        assert!(refusal.to_json().contains("GEOID vintage"));
+        assert_eq!(problem(refusal).0, "/request");
+        args["request"]["table"]["level"] = json!("https://invalid.example?secret=123");
+        assert!(
+            !s.invoke(InvokeRequest::new(id, args))
+                .to_json()
+                .contains("secret")
+        );
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
     }
 
     #[test]

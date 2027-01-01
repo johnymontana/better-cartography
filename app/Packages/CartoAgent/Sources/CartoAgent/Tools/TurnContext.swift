@@ -82,6 +82,8 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogTransfer = false
+        var catalogCensus = false
+        var censusGoal: String?
         var districtOutlinesGoal: String?
         var naturalEarthGoal: String?
         var catalogGebco = false
@@ -120,6 +122,7 @@ public final class TurnContext: Sendable {
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogCensus: Bool { state.withLock { $0.catalogCensus } }
     var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
     var catalogSurvey: Bool { state.withLock { $0.catalogSurvey } }
@@ -145,6 +148,10 @@ public final class TurnContext: Sendable {
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
+                if PhaseRouter.asksForCensus(words) {
+                    $0.catalogCensus = true
+                    if $0.censusGoal == nil { $0.censusGoal = request.text }
+                }
                 $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
@@ -379,7 +386,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, places: catalogPlaces).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, places: catalogPlaces).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
@@ -391,6 +398,11 @@ public final class TurnContext: Sendable {
                 diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
             }
             return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.censusGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.census_goal", scope: row.id,
+                diagnostic: "Pass the original Census request verbatim so its geography, year and scale can be checked.")
         }
         // An inspection cannot silently reword a requested scale or
         // boundary viewpoint before opening a proposal for review.

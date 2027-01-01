@@ -341,6 +341,7 @@ struct ProposalRoutingTests {
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
         #expect(!PhaseRouter.asksForPlaces(.init(text: "Rename layer 'Locate Springfield offline'")))
         #expect(!PhaseRouter.asksForPlaces(.init(text: "Find roads offline")))
+        #expect(!PhaseRouter.asksForPlaces(.init(text: "Find Census place boundaries offline")))
         for (goal, inspection) in [("Find my saved place collection offline", "catalog_library_query"),
                                    ("Find my paused Places download offline", "catalog_transfer_get")] {
             let other = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -576,6 +577,26 @@ struct ProposalRoutingTests {
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
         _ = switcher.switchPhase(to: "output", reason: "resume download")
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+    }
+
+    @Test func countyPopulationMapOnlyProposesCompatibleGeography() throws {
+        for text in ["county population map", "Find county population map", "Get US Census boundaries for states", "Compare 2025 county GEOID vintage"] {
+            let request = RoutingRequest(text: text)
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogCensus)
+            #expect(names.count <= PhaseRouter.maximumTools)
+            #expect(names.contains("catalog_census_describe") && names.contains("catalog_proposal_get"))
+            #expect(!names.contains("data_join_apply") && !names.contains("catalog_acquisition_run"))
+            let manifest = bridge.router.ranking.catalog.manifest
+            let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"state boundaries"}"#) != nil)
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"\#(text)"}"#) == nil)
+            let join = try #require(manifest.row(id: "data.join.apply"))
+            #expect(bridge.turn.collaborationRefusal(row: join, argumentsJSON: "{}") != nil)
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export county population map to PNG")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Rename ‘county population map’")))
     }
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {

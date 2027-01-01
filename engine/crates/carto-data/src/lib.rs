@@ -2,6 +2,7 @@
 //! the style-to-SQL compiler and GDAL access for rasters and for vector
 //! metadata.
 
+pub mod census;
 mod class_spool;
 mod contour_spool;
 pub mod crs_catalog;

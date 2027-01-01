@@ -23,7 +23,6 @@ Usage (from the repository root):
 """
 import argparse
 import base64
-import json
 import hashlib
 import hmac
 import http.server
@@ -81,12 +80,18 @@ KEYED = "/keyed/"
 OVERTURE = re.compile(r"/release/[0-9.-]+/theme=places/type=place/(part-\d+\.parquet)")
 
 
-def handler(rate: int, key):
+CENSUS_ROUTE = "/cb_2025_us_county_20m.zip"
+
+
+def handler(rate: int, key, census=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def resolve(self):
             route = self.path.split("?", 1)[0]
+            self.census = census is not None and route == CENSUS_ROUTE
+            if self.census:
+                return census
             seamless = (route == S1M_INDEX or route.startswith(S1M_PATH)
                         or (route == PRODUCTS and "S1M" in self.path))
             self.survey = seamless or route == PRODUCTS or route.startswith(PROJECTS)
@@ -126,6 +131,8 @@ def handler(rate: int, key):
                 return False
             self.send_response(status)
             mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
+            if self.census:
+                mime = "application/zip"
             self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
             self.send_header("Accept-Ranges", "bytes")
@@ -156,7 +163,7 @@ def handler(rate: int, key):
             if not self.headers_for(body, status, start, end):
                 return
             # Throttle the transfer Stop fixture independently of the larger replays.
-            replay = self.survey or self.path.startswith("/district-v1/")
+            replay = self.census or self.survey or self.path.startswith("/district-v1/")
             step = 262144 if replay else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
@@ -184,10 +191,20 @@ def main():
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
+    parser.add_argument("--census", action="store_true", help="also serve the pinned 2025 county ZIP")
     args = parser.parse_args()
+    census = None
+    if args.census:
+        print("fixture-start: verify census", file=sys.stderr, flush=True)
+        path = PACK.parent / "downloads" / "census" / CENSUS_ROUTE[1:]
+        if path.is_symlink() or path.stat().st_size != 907162:
+            parser.error("run testdata/fetch.sh --census to verify the ZIP")
+        census = path.read_bytes()
+        if hashlib.sha256(census).hexdigest() != "745a193ddcb63337befa83a55c031c0fdd0c16a66fd12b56e2f274829624bb65":
+            parser.error("unexpected Census ZIP contents")
     print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
-        ("127.0.0.1", args.port), handler(args.rate, args.require_key))
+        ("127.0.0.1", args.port), handler(args.rate, args.require_key, census))
     if args.port_file:
         print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:

@@ -46,6 +46,12 @@
     "lookout_inventory": {
       "$ref": "#/$defs/LookoutInventory"
     },
+    "census_request": {
+      "$ref": "#/$defs/CensusRequest"
+    },
+    "census_review": {
+      "$ref": "#/$defs/CensusReview"
+    },
     "search_request": {
       "$ref": "#/$defs/SearchRequest"
     },
@@ -176,6 +182,8 @@
     "gebco_evidence",
     "snapshot",
     "lookout_inventory",
+    "census_request",
+    "census_review",
     "search_request",
     "search_page",
     "place_extract",
@@ -235,6 +243,11 @@
           "items": {
             "$ref": "#/$defs/DatasetDescriptor"
           }
+        },
+        "include_census": {
+          "description": "Include the compact, edition-specific U.S. Census archive index.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,
@@ -5153,6 +5166,160 @@
         "source_keys"
       ]
     },
+    "CensusRequest": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string"
+        },
+        "vintage": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "product": {
+          "type": "string"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CensusTable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "vintage",
+        "product"
+      ]
+    },
+    "CensusTable": {
+      "description": "Optional preflight evidence supplied for a separate statistics table.\nOnly facts about the key are needed. No row values are sent or echoed.",
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string"
+        },
+        "vintage": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "geoid_text_width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "has_measure": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "vintage",
+        "has_measure"
+      ]
+    },
+    "CensusReview": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string"
+        },
+        "vintage": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "available_years": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CensusChoice"
+          }
+        },
+        "selected_id": {
+          "type": "string"
+        },
+        "precision": {
+          "type": "string"
+        },
+        "statistics": {
+          "type": "string"
+        },
+        "table_compatible": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "vintage",
+        "available_years",
+        "choices",
+        "selected_id",
+        "precision",
+        "statistics",
+        "table_compatible"
+      ]
+    },
+    "CensusChoice": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "features": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "coverage": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "product",
+        "label",
+        "bytes",
+        "features",
+        "coverage"
+      ]
+    },
     "SearchRequest": {
       "description": "A search of the catalog.",
       "type": "object",
@@ -7546,7 +7713,7 @@
           "$ref": "#/$defs/Geometry"
         },
         "summary": {
-          "description": "The descriptor summary, or the narrower requested subset and limits.",
+          "description": "A source description, the requested subset and limits, or offline eligibility and join advice.",
           "type": "string"
         },
         "detail": {

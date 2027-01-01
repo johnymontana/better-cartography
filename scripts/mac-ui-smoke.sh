@@ -27,7 +27,8 @@ xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_server_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
-python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+../testdata/fetch.sh --census
+python3 ../scripts/catalog-fixture-serve.py --census --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
   if [[ -n "${source_server_pid:-}" ]]; then
@@ -44,7 +45,7 @@ trap stop_catalog_fixtures EXIT
 # phase, a known exception type and the child status, never a traceback.
 fixture_failed() {
   local phase cause
-  phase=$(sed -E -n 's/^fixture-start: (bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  phase=$(sed -E -n 's/^fixture-start: (verify census|bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
   cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
   echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
   exit 1
@@ -120,9 +121,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 28
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 29
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 28 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 29 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
              "overture-district", "overture-subset",
@@ -146,7 +147,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
-             "workflow-catalog", "workflow-review", "workflow-continued",
+             "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
              "catalog-gebco-plan", "catalog-gebco",
              "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
              "catalog-intake", "catalog-intake-cancel",

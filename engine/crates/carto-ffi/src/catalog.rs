@@ -57,6 +57,22 @@ impl Engine {
         encoded(serde_json::to_string(&report))
     }
 
+    /// Offline product and statistics key review. Never contacts the provider.
+    pub fn catalog_census_review(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(|_| {
+            EngineError::Failed(
+                "Expected a Census boundary request and optional table metadata.".into(),
+            )
+        })?;
+        let result = self.with(|s| s.catalog_census_review(request))?;
+        encoded(serde_json::to_string(&result))
+    }
+
+    /// Only the QA loopback origin is accepted. Digest checks always run.
+    pub fn set_catalog_census_base_url(&self, url: Option<String>) -> Result<(), EngineError> {
+        self.with(|s| s.set_catalog_census_base_url(url.as_deref()))
+    }
+
     pub fn catalog_lookout_inventory(&self) -> Result<String, EngineError> {
         let rows = self.with(|s| s.catalog_lookout_inventory(None))?;
         encoded(serde_json::to_string(&rows))
@@ -777,6 +793,55 @@ mod tests {
                 .catalog_acquisition_restart("{}".into(), "other".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn catalog_ffi_census_matches_review_refusal_and_visible_delivery() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let engine = Engine::new();
+        let mut input = json!({"level":"county","vintage":2025,"product":"20m"});
+        let reply = engine.catalog_census_review(input.to_string()).unwrap();
+        let expected =
+            carto_catalog::census::review(&serde_json::from_value(input.clone()).unwrap()).unwrap();
+        assert_eq!(reply, serde_json::to_string(&expected).unwrap());
+        input["table"] =
+            json!({"level":"county","vintage":2024,"geoid_text_width":5,"has_measure":true});
+        assert!(
+            engine
+                .catalog_census_review(input.to_string())
+                .unwrap_err()
+                .to_string()
+                .contains("GEOID")
+        );
+        assert!(
+            engine
+                .set_catalog_census_base_url(Some("https://invalid.example/?token=secret".into()))
+                .is_err()
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/census/cb_2025_us_county_20m.zip");
+        if !path.exists() {
+            eprintln!("run testdata/fetch.sh --census for the Add check");
+            return;
+        }
+        let server = FaultServer::start();
+        server.set_resource(
+            "/cb_2025_us_county_20m.zip",
+            Resource::new(std::fs::read(path).unwrap(), r#""2025""#, "application/zip"),
+        );
+        engine
+            .set_catalog_census_base_url(Some(server.base_url()))
+            .unwrap();
+        let plan=engine.catalog_plan(json!({"dataset_id":expected.selected_id,"area":{"kind":"typed_bounds","bounds":{"west":-86.70,"south":32.47,"east":-86.65,"north":32.51}}}).to_string()).unwrap();
+        assert!(server.requests().is_empty());
+        let id = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+        let done = wait_for(&engine, &id);
+        assert_eq!(done.state, crate::jobs::JobState::Completed, "{done:?}");
+        let result: serde_json::Value =
+            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
+        assert_eq!(result["snapshot"]["dataset_id"], expected.selected_id);
+        assert_eq!(result["snapshot"]["delivered_count"], 1);
+        assert_eq!(result["snapshot"]["feature_key"]["column"], "GEOID");
     }
 
     #[test]

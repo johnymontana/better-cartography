@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
-  "cached_on": "2026-12-28",
+  "cached_on": "2026-12-29",
+  "include_census": true,
   "descriptors": [
     {
       "id": "ffla.montana-lookouts",

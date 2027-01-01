@@ -2,6 +2,7 @@
 # Fetch public fixtures used by tests, docs and evals.
 #
 #   testdata/fetch.sh         # Natural Earth 1:110 m (what the tests use, ~2 MB)
+#   testdata/fetch.sh --census  # two 2025 Census 1:20m boundary ZIPs only (~1 MB)
 #   testdata/fetch.sh --10m   # also 1:10 m countries, rivers and places (~40 MB), the
 #                             # canvas performance case of #10 (canvas_frame_time, benches)
 #   testdata/fetch.sh --natural-earth-world  # also the 1:50M de facto pack
@@ -96,6 +97,28 @@ verify() {
 # A partial or unverified download never stays behind.
 PART=
 trap '[ -z "$PART" ] || rm -f "$PART"' EXIT
+if [ "${1:-}" = "--census" ]; then
+  DEST="$HERE/downloads/census"
+  mkdir -p "$DEST"
+  for level in county state; do
+    file="cb_2025_us_${level}_20m.zip"
+    case "$level" in
+      county) expected=745a193ddcb63337befa83a55c031c0fdd0c16a66fd12b56e2f274829624bb65 ;;
+      state) expected=9340b6d995e971b2b4230518f4fa85e6cd9e7fe6811afabc90a6a8b1191530f6 ;;
+    esac
+    if [ ! -f "$DEST/$file" ]; then
+      PART=$(mktemp "$DEST/.$file.XXXXXX")
+      curl -fsS --max-filesize 1048576 --max-time 60 "https://www2.census.gov/geo/tiger/GENZ2025/shp/$file" -o "$PART"
+      [ "$(actual_sha256 "$PART")" = "$expected" ] || die "$file failed Census SHA-256 verification"
+      mv "$PART" "$DEST/$file"
+      PART=
+    fi
+    [ "$(actual_sha256 "$DEST/$file")" = "$expected" ] || die "$file does not match the pinned 2025 Census edition"
+    echo "verified U.S. Census Bureau $file"
+  done
+  exit 0
+fi
+
 for f in $FILES; do
   if [ -s "$NE/$f.geojson" ]; then
     verify "$f" "$NE/$f.geojson" "present but stale"

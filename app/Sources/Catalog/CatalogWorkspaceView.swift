@@ -61,7 +61,13 @@ struct CatalogWorkspaceView: View {
                         // Keep both subtrees mounted while changing the width.
                         // In particular recipe controls and list scroll survive.
                         HStack(spacing: 0) {
-                            results
+                            Group {
+                                if model.comparingCensus {
+                                    CatalogCensusSection(model: model)
+                                } else {
+                                    results
+                                }
+                            }
                                 .frame(width: compact ? proxy.size.width : 318)
                                 .frame(width: details ? 0 : nil, alignment: .leading)
                                 .clipped().accessibilityHidden(details)
@@ -337,6 +343,7 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
@@ -534,6 +541,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)

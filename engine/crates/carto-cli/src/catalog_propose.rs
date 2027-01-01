@@ -130,6 +130,9 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
             },
             c.plan_id
         ));
+        if let Some(text) = c.review_text() {
+            out.push(format!("review  {text}"));
+        }
         if let Some(review) = &c.release_review {
             out.push(format!("edition review  {}", review.message));
         }
@@ -186,6 +189,23 @@ mod tests {
         let old_json = run(&["propose", p, old, "--json"]).unwrap();
         let proposal: carto_session::CatalogProposal = serde_json::from_str(&old_json[0]).unwrap();
         let candidate = &proposal.candidates[0];
+        let mut example = proposal.clone();
+        let row = &mut example.candidates[0];
+        row.dataset_id = "census.county-2024-20m".into();
+        row.summary = "Check the GEOID".into();
+        assert!(
+            super::proposal_lines(&example)
+                .iter()
+                .any(|s| s == "review  Check the GEOID")
+        );
+        let row = &mut example.candidates[0];
+        row.dataset_id = "wfs.untrusted".into();
+        assert_eq!(row.review_text(), None);
+        row.dataset_id = "opentopography.usgs-1m".into();
+        row.summary = "\x1b[0m".into();
+        assert_eq!(row.review_text(), None);
+        row.summary = "a".repeat(2049);
+        assert_eq!(row.review_text(), None);
         assert_eq!(
             candidate.release_review.as_ref().unwrap().replacement,
             candidate.release_id

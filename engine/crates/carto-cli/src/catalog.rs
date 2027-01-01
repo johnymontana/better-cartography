@@ -74,6 +74,21 @@ pub(crate) enum CatalogAction {
     },
     /// Inspect a plan's local transfer limits, progress and delivery as JSON.
     Transfer { package: PathBuf, plan_id: String },
+    /// Compare national Census editions offline. Optionally preflight table metadata as JSON.
+    Census {
+        /// Geography level, county or state.
+        #[arg(long)]
+        level: String,
+        /// Published annual vintage.
+        #[arg(long)]
+        year: u16,
+        /// Detailed tiger or generalized 500k, 5m, 20m.
+        #[arg(long)]
+        product: String,
+        /// JSON object with level, vintage, geoid_text_width and has_measure. No data rows.
+        #[arg(long)]
+        table: Option<String>,
+    },
     /// Report statewide candidates, source fields, diagnostics and all retained unknowns. Reads no network.
     Lookouts {
         #[arg(long, requires = "layer")]
@@ -300,6 +315,9 @@ pub(crate) enum CatalogAction {
         /// --fixture-base-url's catalog when both are given.
         #[arg(long, hide = true)]
         natural_earth_base_url: Option<String>,
+        /// Explicit loopback transport for Census fixtures.
+        #[arg(long, hide = true)]
+        census_base_url: Option<String>,
         /// Read Copernicus GLO-30's tiles from this URL
         /// (`<url>/<name>/<name>.tif`) instead of
         /// copernicus-dem-30m.s3.amazonaws.com; for testing acquisition on
@@ -1328,6 +1346,7 @@ pub(crate) fn add(
         json,
         fixture_base_url,
         natural_earth_base_url,
+        census_base_url,
         copernicus_base_url,
         max_download_bytes,
         zoom,
@@ -1357,6 +1376,9 @@ pub(crate) fn add(
         session
             .set_catalog_fixture_base_url(Some(url))
             .context("adding the fixture provider")?;
+    }
+    if let Some(url) = &census_base_url {
+        session.set_catalog_census_base_url(Some(url))?;
     }
     if let Some(url) = &natural_earth_base_url {
         session
@@ -1631,6 +1653,28 @@ pub(crate) fn lines(
         CatalogAction::Transfer { package, plan_id } => {
             let status = open(&package)?.catalog_transfer_status(&plan_id)?;
             Ok(vec![serde_json::to_string(&status)?])
+        }
+        CatalogAction::Census {
+            level,
+            year,
+            product,
+            table,
+        } => {
+            let table = table
+                .map(|s| {
+                    serde_json::from_str(&s).map_err(|_| {
+                        anyhow::anyhow!("Expected Census table metadata, without row values.")
+                    })
+                })
+                .transpose()?;
+            let review =
+                Session::new("Census").catalog_census_review(carto_session::CensusRequest {
+                    level,
+                    vintage: year,
+                    product,
+                    table,
+                })?;
+            Ok(vec![serde_json::to_string(&review)?])
         }
         CatalogAction::Library {
             package,
@@ -3091,6 +3135,69 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn catalog_cli_census_compares_and_adds_only_the_selected_edition() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let args = [
+            "census",
+            "--level",
+            "county",
+            "--year",
+            "2025",
+            "--product",
+            "20m",
+        ];
+        let answer: serde_json::Value = serde_json::from_str(&run_lines(&args)[0]).unwrap();
+        assert_eq!(answer["selected_id"], "census.county-2025-20m");
+        assert_eq!(answer["choices"].as_array().unwrap().len(), 4);
+        let refusal =
+            json!({"level":"county","vintage":2024,"geoid_text_width":5,"has_measure":true})
+                .to_string();
+        let mut bad = args.to_vec();
+        bad.extend(["--table", &refusal]);
+        assert!(
+            lines(action(&bad), |_| unreachable!())
+                .unwrap_err()
+                .to_string()
+                .contains("GEOID")
+        );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/downloads/census/cb_2025_us_county_20m.zip");
+        if !path.exists() {
+            eprintln!("run testdata/fetch.sh --census for the Add check");
+            return;
+        }
+        let server = FaultServer::start();
+        server.set_resource(
+            "/cb_2025_us_county_20m.zip",
+            Resource::new(std::fs::read(path).unwrap(), r#""2025""#, "application/zip"),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("Census.bcarto");
+        let mut s = Session::new("Census");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-86.70, 32.47, -86.65, 32.51))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let out = run_lines(&[
+            "add",
+            package.to_str().unwrap(),
+            answer["selected_id"].as_str().unwrap(),
+            "--census-base-url",
+            &server.base_url(),
+        ]);
+        assert!(out.iter().any(|line| line.starts_with("added ")));
+        let s = crate::open_cli_session_in(&package, None).unwrap();
+        let snapshot = s
+            .layer_source(&s.list_layers()[0].id)
+            .unwrap()
+            .unwrap()
+            .snapshot;
+        assert_eq!(snapshot.dataset_id, answer["selected_id"].as_str().unwrap());
+        assert_eq!(snapshot.delivered_count, Some(1));
+        assert!(snapshot.delivered_detail.unwrap().contains("1:20,000,000"));
     }
 
     #[test]

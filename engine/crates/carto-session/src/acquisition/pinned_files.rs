@@ -57,6 +57,9 @@ impl AcquisitionRunner for PinnedFilesRunner {
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
         let (file, asset) = verified_file(plan, descriptor, cx)?;
+        if descriptor.provider_id == "census" {
+            return super::census::prepare(&file, descriptor, asset, cx);
+        }
         if descriptor.id == carto_catalog::lookout::DATASET {
             return super::lookout::prepare(&file, asset, cx);
         }
@@ -153,12 +156,14 @@ pub(super) fn verified_file(
         return Ok((file, hit));
     }
     let mut probe = client.probe(cx, transport)?;
+    super::census::check_size(descriptor, probe.length)?;
 
     cx.enter(Stage::Download)?;
     let mut downloaded = match client.download(cx, transport, &probe, &file) {
         Err(Fetch::Changed) => {
             // The file changed under us: start it again, once.
             probe = client.probe(cx, transport)?;
+            super::census::check_size(descriptor, probe.length)?;
             match client.download(cx, transport, &probe, &file) {
                 Err(Fetch::Changed) => {
                     return Err(AcquisitionFailure::Changed {

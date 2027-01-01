@@ -418,6 +418,40 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.census.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Compare US Census boundaries offline for a level, vintage and product. Check a separate statistics table's GEOID level, vintage, text width and measure before proposing a population map. Sends nothing and starts no join.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/CensusRequest",
+            },
+            Unit::None,
+            "Use level county or state, vintage as a year and product tiger, 500k, 5m or 20m. For known table metadata include table with level, vintage, geoid_text_width and has_measure. Omit personal data and sample values.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/CensusReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#344",
+        tests: &[
+            "catalog_census_describe_is_offline_and_rejects_a_vintage_mismatch",
+            "census_preflight_names_the_failed_key_without_echoing_untrusted_values",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_census_review"],
+            ffi: &["Engine.catalog_census_review"],
+            cli: &["catalog census"],
+            native: &["CatalogCensusSection"],
+        },
+    },
+    Capability {
         id: "catalog.lookout.describe",
         version: 1,
         domain: Domain::Catalog,
@@ -816,6 +850,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.run_acquisition",
                 "Session.set_acquisition_catalog",
                 "Session.set_catalog_fixture_base_url",
+                "Session.set_catalog_census_base_url",
                 "Session.set_catalog_natural_earth_base_url",
                 "Session.set_catalog_copernicus_base_url",
                 "Session.set_catalog_terrain_tiles_base_url",
@@ -824,6 +859,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.catalog_acquisition_run",
                 "Engine.set_catalog_fixture_base_url",
+                "Engine.set_catalog_census_base_url",
             ],
             cli: &["catalog add"],
             native: &["CatalogJobModel", "CatalogJobCard"],

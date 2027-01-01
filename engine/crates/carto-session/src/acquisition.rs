@@ -66,6 +66,9 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod census;
+#[cfg(test)]
+mod census_tests;
 mod checkpoint;
 mod cog;
 mod copernicus;
@@ -74,6 +77,7 @@ mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
 mod gebco;
+mod lookout;
 mod natural_earth;
 mod natural_earth_cache;
 #[cfg(test)]
@@ -86,7 +90,6 @@ mod ogc_features;
 mod ogc_features_tests;
 mod transfer;
 // WMS/WMTS imagery (#348).
-mod lookout;
 mod ogc_imagery;
 #[cfg(test)]
 mod ogc_imagery_tests;
@@ -133,6 +136,7 @@ pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
+    "census",
     "gnis",
     "copernicus",
     "gebco",
@@ -424,6 +428,7 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
     match provider_id {
         "natural-earth" => "#339",
+        "census" => "#344",
         "gnis" | "ffla" => "#991",
         "overture" => "#340",
         "copernicus" => "#353",
@@ -1688,6 +1693,9 @@ fn write_working_copy(
     if cx.cancelled() {
         return Err(SessionError::Cancelled);
     }
+    if descriptor.provider_id == "census" {
+        census::validate(descriptor, &prepared)?;
+    }
     if delivered.lookout.is_some() {
         lookout::type_observer_height(&prepared)?;
     }
@@ -1698,11 +1706,14 @@ fn write_working_copy(
         // corridor or polygon is tested against its shape, and area_rule
         // clip cuts every feature to the area.
         let cut = plan.area_rule == carto_catalog::AreaRule::Clip;
-        count = Some(if plan.area.footprint.is_none() && !cut {
-            prepared.clip_to_lonlat_bounds(plan.area.bounds)?
-        } else {
-            prepared.clip_to_lonlat_shape(&crate::catalog_area::clip_shape_wkt(&plan.area), cut)?
-        });
+        count = Some(
+            if plan.area.footprint.is_none() && !cut && descriptor.provider_id != "census" {
+                prepared.clip_to_lonlat_bounds(plan.area.bounds)?
+            } else {
+                prepared
+                    .clip_to_lonlat_shape(&crate::catalog_area::clip_shape_wkt(&plan.area), cut)?
+            },
+        );
         transformations.push(if cut {
             carto_catalog::CUT_TO_AREA.into()
         } else {

@@ -90,6 +90,14 @@ struct CatalogProposalCard: View {
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if let review = Self.reviewText(c) {
+                ScrollView {
+                    Text(verbatim: review).font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160).scrollBounceBehavior(.basedOnSize)
+            }
             if c.planRequest.serviceOptions?.overture != nil {
                 Text("Release \(c.releaseId) · \(c.summary)")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -111,6 +119,15 @@ struct CatalogProposalCard: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// Only engine-generated guidance. Never render a connected service's
+    /// abstract as trusted advice or parse the content as Markdown.
+    static func reviewText(_ c: CatalogProposalCandidate) -> String? {
+        guard c.datasetId.hasPrefix("census.") || c.datasetId == "opentopography.usgs-1m",
+              !c.summary.isEmpty, c.summary.utf8.count <= 2048,
+              c.summary.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return c.summary
     }
 
     /// The words the plan leaves out (none matched, past the dataset cap,

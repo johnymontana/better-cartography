@@ -9285,6 +9285,7 @@
           "Session.run_acquisition",
           "Session.set_acquisition_catalog",
           "Session.set_catalog_fixture_base_url",
+          "Session.set_catalog_census_base_url",
           "Session.set_catalog_natural_earth_base_url",
           "Session.set_catalog_copernicus_base_url",
           "Session.set_catalog_terrain_tiles_base_url",
@@ -9292,7 +9293,8 @@
         ],
         "ffi": [
           "Engine.catalog_acquisition_run",
-          "Engine.set_catalog_fixture_base_url"
+          "Engine.set_catalog_fixture_base_url",
+          "Engine.set_catalog_census_base_url"
         ],
         "cli": [
           "catalog add"
@@ -9300,6 +9302,53 @@
         "native": [
           "CatalogJobModel",
           "CatalogJobCard"
+        ]
+      }
+    },
+    {
+      "id": "catalog.census.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Compare US Census boundaries offline for a level, vintage and product. Check a separate statistics table's GEOID level, vintage, text width and measure before proposing a population map. Sends nothing and starts no join.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/CensusRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Use level county or state, vintage as a year and product tiger, 500k, 5m or 20m. For known table metadata include table with level, vintage, geoid_text_width and has_measure. Omit personal data and sample values."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/CensusReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#344",
+      "tests": [
+        "catalog_census_describe_is_offline_and_rejects_a_vintage_mismatch",
+        "census_preflight_names_the_failed_key_without_echoing_untrusted_values"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_census_review"
+        ],
+        "ffi": [
+          "Engine.catalog_census_review"
+        ],
+        "cli": [
+          "catalog census"
+        ],
+        "native": [
+          "CatalogCensusSection"
         ]
       }
     },

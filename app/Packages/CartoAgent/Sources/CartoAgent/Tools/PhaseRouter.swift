@@ -430,6 +430,15 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForCensus(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "png", "pdf", "svg", "hide", "rename", "delete", "style", "layer", "layers"]) else { return false }
+        if terms.contains("population") && !terms.isDisjoint(with: ["county", "counties"])
+            && !terms.isDisjoint(with: ["map", "maps"]) { return true }
+        return !terms.isDisjoint(with: ["census", "tiger", "geoid"])
+            && !terms.isDisjoint(with: ["county", "counties", "state", "states", "boundary", "boundaries", "vintage", "population"])
+    }
+
     static func asksForTerrain(_ words: [String]) -> Bool {
         let terms = Set(words)
         return (!terms.isDisjoint(with: ["terrain", "elevation", "copernicus", "terrarium", "dem", "dtm", "dsm"])
@@ -522,17 +531,17 @@ extension PhaseRouter {
         // Named publishers and explicit dataset requests still use descriptor
         // search, even when the user is offline.
         let terms = Set(words)
-        return !terms.isSuperset(of: ["natural", "earth"])
+        return !asksForCensus(words) && !terms.isSuperset(of: ["natural", "earth"])
             && terms.isDisjoint(with: ["overture", "layer", "layers", "dataset", "datasets", "collection", "collections"])
     }
 
-    /// A normal Find request opens descriptor search. The saved-source
-    /// library, transfer journal, place index and selected grid need offline inspections.
+    /// A normal Find request opens descriptor search. Saved sources, transfers,
+    /// Census, place names and selected grid evidence have offline inspections.
     public static func prefersCatalogAssistant(_ draft: String) -> Bool {
         let request = RoutingRequest(text: draft)
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForPlaces(request)
+        return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForPlaces(request)
     }
 
     /// The trusted goal names data or asks for local Catalog evidence.
@@ -541,7 +550,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForTransfer(words) || asksForGebcoEvidence(words) { return true }
+        if asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) { return true }
         if asksForLibrary(words) || asksForPlaces(request) { return true }
         if first == "where", asksForSurvey(words), nonCatalogWords.isDisjoint(with: words),
            words.contains("grid") || words.contains("s1m") { return true }
@@ -603,7 +612,7 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Prioritize requested status tools within the
     /// same five slots used by the bridge and its phase-switch guard.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, places: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, places: Bool = false) -> [String] {
         if gebco { return ["catalog.gebco.describe"] }
         if places { return ["catalog.place.query"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
@@ -612,6 +621,7 @@ extension PhaseRanking {
             ids = ["catalog.terrain.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get"]
         }
         if naturalEarth && !terrain && !survey { ids.insert("catalog.natural_earth.get", at: 1) }
+        if census && !terrain && !survey { ids.insert("catalog.census.describe", at: 1) }
         if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if library { ids.insert("catalog.library.query", at: 1) }
@@ -620,8 +630,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, places: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth, places: places)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, places: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth, census: census, places: places)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

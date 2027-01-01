@@ -1435,6 +1435,7 @@ fn overture_district_refresh_shows_missing_ids_and_dropped_fields_before_apply()
         schema_version: carto_catalog::BUNDLE_SCHEMA_VERSION,
         cached_on: "2026-12-28".into(),
         descriptors: vec![next],
+        include_census: false,
     };
     s.set_acquisition_catalog(Arc::new(Catalog::from_bundle(bundle).unwrap()));
     let preview = s

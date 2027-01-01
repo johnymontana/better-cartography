@@ -22,6 +22,19 @@ struct CatalogPlanProposalTests {
                             arguments: .object([:]), expectedRevision: nil, outcome: outcome)
     }
 
+    @Test func reviewTextIsLimitedToLocalGuidance() throws {
+        let (_, p) = try proposal(Engine())
+        var c = try #require(p.candidates.first)
+        c.datasetId = "census.county-2024-20m"
+        c.summary = "Check the GEOID"
+        #expect(CatalogProposalCard.reviewText(c) == c.summary)
+        c.datasetId = "wfs.untrusted"
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+        c.datasetId = "opentopography.usgs-1m"
+        c.summary = String(repeating: "a", count: 2049)
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+    }
+
     @Test func retiredBuildingsAreOfferedAsAReviewOnly() throws {
         let engine = Engine()
         let revision = engine.revision()
