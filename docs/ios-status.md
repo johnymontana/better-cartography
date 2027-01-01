@@ -26,7 +26,7 @@ notes report is labelled as such.
 |---|---|
 | Decisions | The owner answered two rounds of questions on 2026-12-31. The answers are fixed; they are listed below and on #1500. |
 | Records | ADR 0019, the design contracts, the feasibility record, the roadmap, the `PLAN.md` and `AGENTS.md` amendments and this file: branch `ios/records`, pull request #1503. It is to be merged to main before implementation starts. Its repository pointers were checked at main `5434f1fc8`. |
-| GitHub | Milestone 22, label `area:ios`, index #1500. Slices are filed in the milestone from the roadmap; the owner authorized the filing. The milestone shows which are filed. |
+| GitHub | Milestone 22, label `area:ios`, index #1500. Filed on 2026-12-31, with the owner's authorization: 58 slices (#1532 to #1589) and 28 open owner decisions (#1504 to #1531). [The roadmap](design/ios-roadmap.md) lists them with their order. |
 | Engine on iOS | An unfinished proof on branch `ios/engine-spike`, draft pull request #1501. Its stage notes report, and nobody has independently verified, that static GDAL, PROJ, GEOS and libtiff pass a smoke probe in the simulator; that the engine builds a simulator static library with Skia and bundled DuckDB and packages an XCFramework with Swift bindings; that Rust tests run in the simulator; that a probe with DuckDB spatial linked statically, on one shared copy of GDAL and PROJ, runs in the simulator with transforms bit-identical between DuckDB and the engine; and that a host app draws Metal frames with a stand-in engine. After those notes, the proof's last run linked that library into the host app. Its log and screenshots, read at the handover and not repeated independently, show the engine opening the Tetons sample in the iPhone 17 Pro simulator and drawing it (relief, lakes, rivers, labels), panning and zooming, saving and reopening the document, and the Mac's `carto` opening the package written there. Not done: nothing has run on a device; there is no HTTP transport; the engine's Metal terrain path is not available on iOS in this build, so relief is rendered on the CPU (about 90 s for the first Tetons frame). The proof targets iOS 26.0 and PROJ 9.9.0 and links GEOS statically, each against a decision. Where #1501 and this file differ, #1501 wins. |
 | Product code | None. There is no Reader, no iPad app and no published-map writer yet. |
 | Consistency | ADR 0019, the two design contracts, this file and the feasibility record were written from the final designs on 2026-12-31. Treat a contradiction between them as a defect to fix, not as a decision. |
@@ -378,6 +378,14 @@ not decided. They are numbered as in [ADR 0019](adr/0019-iphone-reader-and-ipad-
 *Open owner decisions*; this table adds what each one blocks. Fixed decisions are under *What
 the owner decided* and are not repeated.
 
+Each open decision is also an issue in milestone 22, titled `[iOS OD nn] Owner decision: …`, and
+the slices cite those ids. [The roadmap](design/ios-roadmap.md) maps the OD ids to the numbers
+used here, gives the issue numbers and says which slices each decision holds. Three hold work
+that could otherwise start soon: OD 07 (#1510, spatial sharing the engine's GDAL and PROJ) holds
+F 05; OD 06 (#1509, the file names and the format freeze) holds R 05; OD 11 (#1514, the Mac's
+document identity at open) holds P 06. OD 08 (#1511, signing and test devices) holds every
+device step, first the sync test.
+
 **Published map and Reader**
 
 | | Decision | Recommendation | Blocks |
@@ -549,3 +557,47 @@ missing relief as an iOS fault.
 - **Build products in a checkout you do not own can vanish.** The main checkout's `app/build`,
   which held the sample the proof staged from, was gone partway through the proof. Stage from
   a copy inside your own worktree.
+
+## Kickoff prompt
+
+To paste into a new coding-agent session started in this repository. It only points at the
+records: this file and the issues hold the facts, and GitHub is the source of truth where they
+differ.
+
+```text
+You are taking over the iOS apps work (milestone 22, "iOS apps — Reader and iPad authoring")
+in this repository.
+
+Read, in this order: AGENTS.md (the process rules and the iOS paragraph under "Product design
+and UX references"); docs/ios-status.md in full; issue #1500 (the index);
+docs/adr/0019-iphone-reader-and-ipad-authoring.md; docs/design/ios-roadmap.md for the order.
+Read docs/design/ios.md and docs/design/published-map.md when a slice cites them.
+
+The owner's decisions are fixed and listed in docs/ios-status.md and on #1500: do not reopen
+them. Decisions still open are issues titled "[iOS OD nn]" and belong to the owner: a slice
+that names one under "Depends on" waits for it, and you do not answer it yourself.
+
+Do these in order:
+1. Confirm the state and report it before changing anything: the records are on main; draft
+   pull request #1501 (branch ios/engine-spike) holds the engine-on-iOS proof. Its results
+   are reported by its own notes and were not independently verified. Re-run the reproduce
+   steps in docs/ios-status.md and say what passes and what does not.
+2. Install the iOS 27 simulator runtime (xcodebuild -downloadPlatform iOS, about 8 GB; check
+   free disk first). Both apps require 27.0; the proof targets 26.0 only as a stopgap.
+3. Work the foundation track first ("[iOS F nn]"), starting from the proof in #1501 rather
+   than repeating it. Then pick agent-ready issues of milestone 22 whose dependencies are
+   closed, in the roadmap's order. One issue, one branch, one pull request.
+
+Rules:
+- The standing process rules in AGENTS.md apply: one correctness review per pull request,
+  then the approved label, then the merge gate. Nothing here extends to releases, signing,
+  pricing or the App Store: those are the owner's.
+- No signing identity is installed. Accept work in the simulator, put the click path and a
+  screenshot in the pull request and write "simulator only". Issues labelled needs-human stay
+  open for the owner.
+- Local-only inference and truthful reporting are mandatory. State what you ran and what it
+  printed; a result you did not run is "reported", not "verified".
+- On this Mac: git over HTTPS, worktrees under .claude/worktrees, and never delete or modify
+  another session's worktree or build folders (docs/ios-status.md, "Working on the owner's
+  development Mac for iOS").
+```
