@@ -29,10 +29,21 @@ case "$mode" in
     echo "Static PROJ and SQLite control only (no GDAL)"
     ;;
   release)
-    : "${GDAL_HOME:?Set GDAL_HOME to the #72 release prefix}"
+    : "${GDAL_HOME:?Set GDAL_HOME to the arm64-osx-release prefix}"
     for archive in gdal proj sqlite3; do test -f "$GDAL_HOME/lib/lib$archive.a"; done
-    export GDAL_STATIC=1 PKG_CONFIG_PATH="$GDAL_HOME/lib/pkgconfig"
-    export SQLITE3_STATIC=1 SQLITE3_LIB_DIR="$GDAL_HOME/lib" SQLITE3_NO_PKG_CONFIG=1
+    # Only the measured vcpkg archives. Work around gdal.pc treating framework
+    # flags as library names and listing SDK stubs pkg-config-rs cannot parse.
+    pc="$CARGO_TARGET_DIR/pc"
+    mkdir -p "$pc"
+    sed -E -e "s|^prefix=.*|prefix=$GDAL_HOME|" \
+      -e 's/"-l-framework ([A-Za-z]+)"/-framework \1/g' \
+      -e 's@[^ ]*/lib(m|iconv|charset)\.tbd@-l\1@g' \
+      "$GDAL_HOME/lib/pkgconfig/gdal.pc" > "$pc/gdal.pc"
+    export PKG_CONFIG_LIBDIR="$GDAL_HOME/lib/pkgconfig:$GDAL_HOME/share/pkgconfig"
+    export GDAL_STATIC=1 PKG_CONFIG_PATH="$pc:$PKG_CONFIG_LIBDIR"
+    export PROJ_DATA="$GDAL_HOME/share/proj" GDAL_DATA="$GDAL_HOME/share/gdal"
+    export SQLITE3_STATIC=1 SQLITE3_LIB_DIR="$GDAL_HOME/lib"
+    unset SQLITE3_NO_PKG_CONFIG
     ;;
   *) echo "Usage: $0 host|ios|static-control|release" >&2; exit 2 ;;
 esac
