@@ -628,10 +628,10 @@ M3.5 Terrain v2 → M5.5 → M6 → M7**.
 
 Use this order for issue selection regardless of GitHub milestone number. M2 v1 and the
 M3 preview are done. M3.1 and M4 await owner acceptance (#50 and #58).
-**Paused UI replacement.** [Studio UI replacement, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
+**Active UI replacement.** [Studio UI replacement, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
 has a [design kit](design/studio-v1/README.md), [contract](docs/design/studio.md) and
 [execution index #1218](https://github.com/johnymontana/better-cartography/issues/1218).
-The owner authorized this independent work on 2026-12-28 and paused it on 2026-12-30. Check the [handoff](docs/design/studio-roadmap.md#pause-and-resumption) before resuming. M5.1 Studio production retains its own scope and position.
+The owner authorized this work alongside the existing sequence on 2026-12-28. M5.1 Studio production retains its own scope and position.
 
 **M5.2 implementation may begin now while M5 human verification is pending.**
 Keep the [M5 checks](docs/m5-status.md#what-remains) and acceptance issues open until

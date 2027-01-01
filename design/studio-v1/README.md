@@ -2,7 +2,7 @@
 
 [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) · [Execution index](https://github.com/johnymontana/better-cartography/issues/1218) · [Production contract](../../docs/design/studio.md) · [Task order](../../docs/design/studio-roadmap.md)
 
-**Full replacement target · implementation paused 2026-12-30.** The three views belong to the same Better Cartography document. Start here for the new interface. The production application remains in `app/`. This independent study uses a separate bundle ID and synthetic interactions.
+**Active full replacement target.** The three views belong to the same Better Cartography document. Start here for the new interface. The production application remains in `app/`. This independent study uses a separate bundle ID and synthetic interactions.
 
 | Workbench · ⌘1 | Drawing Board · ⌘2 | Proof Room · ⌘3 |
 | --- | --- | --- |

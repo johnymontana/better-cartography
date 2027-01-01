@@ -94,8 +94,8 @@ apply. Permission to begin M5.2 does not extend to later milestones or releases.
 ## Product design and UX references
 
 [Studio UI, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
-is **paused by owner request** as of 2026-12-30. Resume only on owner direction.
-Check the index and open PRs first. The other milestones keep their relative order. It is separate from M5.1 Studio production.
+is **active by owner request** as of 2026-12-28. Work through its dependencies independently
+of the other milestones, whose relative order is unchanged. It is separate from M5.1 Studio production.
 For milestone 20 use [the index #1218](https://github.com/johnymontana/better-cartography/issues/1218),
 [Studio v1](design/studio-v1/README.md), the [contract](docs/design/studio.md),
 [dependencies](docs/design/studio-roadmap.md) and [route inventory](docs/design/studio-routes.md).

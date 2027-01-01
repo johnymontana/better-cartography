@@ -2,16 +2,7 @@
 
 [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) · [Owner acceptance #1218](https://github.com/johnymontana/better-cartography/issues/1218) · [Contract](studio.md) · [Existing routes](studio-routes.md) · [Design kit](../../design/studio-v1/README.md)
 
-**Paused by owner request on 2026-12-30.** The index maps 64 tasks including the design handoff. It does not change the sequence in [AGENTS.md](../../AGENTS.md). The issue label `agent-ready` describes implementation detail. It does not grant permission to start. The epic remains `needs-human`.
-
-## Pause and resumption
-
-Leave Studio unscheduled until the owner resumes it. Other workstreams keep their existing order. The [index](https://github.com/johnymontana/better-cartography/issues/1218) tracks the live merge state, independent checks and the candidate for acceptance.
-
-1. Start from current main. The publication workflow [#1438](https://github.com/johnymontana/better-cartography/pull/1438) and field projects [#1439](https://github.com/johnymontana/better-cartography/pull/1439) reached main at `51a9587e5`. The [Q05 route audit](https://github.com/johnymontana/better-cartography/pull/1440) covers that baseline. Compare subsequent changes against the merged audit before resuming. Retest changed workflows on the new candidate.
-2. Reconcile new commands and contextual paths against [the route inventory](studio-routes.md) before [Q06](https://github.com/johnymontana/better-cartography/issues/1296). Check clean and upgraded preferences, saved projects and relaunch in production Debug and Release. Preserve the separate Layout availability setting under D-7. Update in-product Help and current screenshots.
-3. Run the [completion matrix](studio.md#completion) on one final candidate. Isolate fixtures in the combined hosted suite, including repeated elevation input and package names. Run the installed profile separately. The on-device system model reached its context limit before a scoped proposal. Manual publication succeeded and cannot certify the model path. The owner reserved the VoiceOver walkthrough. Keep remaining accessibility, performance, release, offline and print checks explicit on the index.
-4. Leave #1218 open for the owner's decision. Studio implementation does not qualify #913, #914, #390, #391, #509 or #511.
+**Active by owner request on 2026-12-28.** The index maps 64 tasks including the design handoff. It does not change the sequence in [AGENTS.md](../../AGENTS.md). The issue label `agent-ready` describes implementation detail. It does not grant permission to start. The epic remains `needs-human`.
 
 ## Working order
 
@@ -130,6 +121,15 @@ IDs such as W05 are stable cross-references. The dependency column uses those ID
 | [Q04 · #1294](https://github.com/johnymontana/better-cartography/issues/1294) | complete data-intensive and illustration journeys on upgraded projects | C08, C09, D06, L08, L09, L10, P07, S05, W06, W07, W08, W09 | 01, 06–07, 10, 15 · #1136–1137 |
 | [Q05 · #1295](https://github.com/johnymontana/better-cartography/issues/1295) | reach every supported command in the redesigned interface | A03, Q01, Q02, Q03, Q04 | 01–19 · full parity |
 | [Q06 · #1296](https://github.com/johnymontana/better-cartography/issues/1296) | launch only Studio with old preferences and existing documents intact | Q05 | 01, 10, 15 · cutover |
+
+## After Q05
+
+[Q06 · #1296](https://github.com/johnymontana/better-cartography/issues/1296) follows the [Q05 route audit](https://github.com/johnymontana/better-cartography/pull/1440). [Owner acceptance #1218](https://github.com/johnymontana/better-cartography/issues/1218) remains open. The index tracks the live merge state, independent checks and the candidate for acceptance.
+
+1. Start Q06 from current main. The publication workflow [#1438](https://github.com/johnymontana/better-cartography/pull/1438) and field projects [#1439](https://github.com/johnymontana/better-cartography/pull/1439) reached main at `51a9587e5`. The Q05 audit covers main through `400cf1343`, including the guided reviews and Catalog sources recorded in the [current-main delta](studio-routes.md#command-prerequisites-and-native-checks). Compare subsequent changes against the merged audit. Retest changed workflows on the new candidate.
+2. Reconcile new commands and contextual paths against [the route inventory](studio-routes.md#how-to-reconcile) in Q06. A change that adds a menu command adds its inventory row in the same pull request. Check clean and upgraded preferences, saved projects and relaunch in production Debug and Release. Preserve the separate Layout availability setting under D-7. Update in-product Help and current screenshots.
+3. Run the [completion matrix](studio.md#completion) on one final candidate. Isolate fixtures in the combined hosted suite, including repeated elevation input and package names. Run the installed profile separately. The on-device system model reached its context limit before a scoped proposal. Manual publication succeeded and cannot certify the model path. The owner reserved the VoiceOver walkthrough. Keep remaining accessibility, performance, release, offline and print checks explicit on the index.
+4. Leave #1218 open for the owner's decision. Studio implementation does not qualify #913, #914, #390, #391, #509 or #511.
 
 ## Adjacent ownership
 
