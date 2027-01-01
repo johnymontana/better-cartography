@@ -81,6 +81,38 @@ struct AgentProposalTests {
         #expect(record.displayChanges(variant: "B").last?.after == "5 omitted")
     }
 
+    @Test func parkingAComparisonMakesTheCatalogPlanAvailableWithoutDiscardingEitherReview() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "park-with-catalog")
+        let design = document.proposalModel
+        let ask = AgentComposerPresentation()
+        let overlay = AgentCanvasOverlay(document: document, presentation: ask)
+        let revision = document.engine.revision()
+        let jobs = document.engine.jobList().count
+        let json = try document.engine.catalogPropose(
+            requestJson: #"{"text":"Get trails and huts for this valley","area":{"kind":"map_extent"}}"#)
+        let completion = AgentToolCompletion(
+            key: .init(runID: UUID(), index: 1), operationID: "catalog.proposal.get",
+            arguments: .object([:]), expectedRevision: nil,
+            outcome: .success(revision: revision, result: try JSONValue.parse(json), summary: ""))
+        let plan = document.catalogPlanProposal
+        plan.accept(completion, expectedIncarnation: document.engine.documentLifecycleControl().incarnationId())
+        #expect(plan.hasCard && !overlay.showsCatalogPlan)
+        design.hideCard()
+        #expect(overlay.showsCatalogPlan && design.hasProposal && !design.hasComparison)
+        ask.isPage = true
+        #expect(!overlay.showsCatalogPlan)
+        ask.isPage = false
+        design.showCard()
+        #expect(!overlay.showsCatalogPlan && plan.hasCard)
+        #expect(document.engine.revision() == revision && document.engine.jobList().count == jobs)
+        await design.apply()
+        #expect(design.hasAppliedCard && !overlay.showsCatalogPlan)
+        design.hideCard()
+        #expect(overlay.showsCatalogPlan && design.hasAppliedCard)
+    }
+
     @Test func previewVisibilityAndDiscardLeaveMapHistoryAndDirtyStateAlone() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

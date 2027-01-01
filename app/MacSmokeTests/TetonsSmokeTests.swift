@@ -369,6 +369,61 @@ struct Journey {
         try await wait("Connections sheet did not close") { window.attachedSheet == nil }
     }
 
+    /// The same Add Source draft as the sidebar, backed by a loopback
+    /// service. Never touch the Mac account's real saved references.
+    func inspectSource(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
+        let config = try XCTUnwrap(ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"])
+        guard URL(fileURLWithPath: config).standardizedFileURL.path == root.appending(path: "source-test").standardizedFileURL.path else {
+            throw Failure("Add Source needs the isolated smoke configuration")
+        }
+        let address = try String(contentsOf: root.appending(path: "ogc-address"), encoding: .utf8)
+        guard address.hasPrefix("http://127.0.0.1:") else { throw Failure("Expected loopback address") }
+        let engine = sample.engine
+        let before = engine.revision()
+        let empty = try await CatalogLibraryPage.read(engine: engine, scope: "user")
+        XCTAssertTrue(empty.items.isEmpty)
+        let review = model.sourceReview
+        for shouldSave in [false, true] {
+            model.sourceCandidate = address
+            model.addingSource = true
+            try await wait("Add Source handoff") { window.attachedSheet != nil && review.url == address }
+            XCTAssertNil(review.report)
+            review.inspect(engine: engine)
+            try await wait("Service listing") { review.control == nil }
+            let listing = try XCTUnwrap(review.report, review.error ?? "No report")
+            XCTAssertEqual(listing.uninspected.count, 40)
+            XCTAssertTrue(listing.description.datasets.isEmpty)
+            let name = try XCTUnwrap(listing.uninspected.dropFirst(30).first?.name)
+            XCTAssertEqual(name, "stations-31")
+            review.query = name
+            review.inspect(engine: engine, collection: name)
+            try await wait("Sample the selected collection") { review.control == nil }
+            let record = try XCTUnwrap(review.report?.description.datasets.first, review.error ?? "No dataset")
+            review.selected = [record.id]
+            XCTAssertThrowsError(try engine.catalogDescribe(datasetId: record.id))
+            // The loopback service can finish before the opening animation.
+            // Exercise Cancel and Save from the same visible review state.
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            try await wait("Visible Add Source review") { sheet.isVisible && sheet.sheetParent === window }
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(sheet, shouldSave ? "catalog-intake" : "catalog-intake-cancel")
+            if shouldSave {
+                let inspection = try XCTUnwrap(review.receipt)
+                XCTAssertTrue(try engine.catalogAcceptInspection(inspection: inspection, datasetIds: [record.id],
+                                                                scope: empty.scope, version: empty.version))
+            }
+            model.addingSource = false
+            XCTAssertNil(review.receipt)
+            XCTAssertNil(review.report)
+            XCTAssertTrue(review.url.isEmpty && review.selected.isEmpty)
+            try await wait("Detach Add Source sheet") { window.attachedSheet == nil }
+            try log(shouldSave ? "Saved selected source and cleared the inspection." : "Cancelled Add Source and cleared the inspection.")
+            let after = try await CatalogLibraryPage.read(engine: engine, scope: "user")
+            XCTAssertEqual(after.items.compactMap(\.datasetId), shouldSave ? [record.id] : [])
+            XCTAssertEqual(engine.revision(), before)
+        }
+    }
+
     func reviewCatalogCoverage() async throws {
         // Open the sample in Catalog before displaying its window. Keep the
         // workspace mounted and finish each area's read-only preview before
@@ -460,6 +515,7 @@ struct Journey {
             try capture(window, "catalog-search")
             try await verifyOfflineCatalogPaging(sample)
             try await compareElevation(sample, controller: controller, window: window)
+            try await inspectSource(sample, model: catalog, window: window)
         }
 
         try await inspectConnections(sample, window)
@@ -781,7 +837,7 @@ struct Journey {
         XCTAssertEqual(live.map(\.text), [expected])
         let key = try XCTUnwrap(live.first?.operationKey)
         let mounted = document.chatModel
-        controller.showInspector(tab: .assistant)
+        try showAssistantInspector(controller)
         mounted.reload(conversationID: conversation)
         try await wait("Assistant history") { !mounted.loadingHistory }
         let restored = mounted.rows.filter { $0.kind == .skill }
@@ -857,6 +913,15 @@ struct Journey {
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
         try await composePage(document, chat: chat, controller: controller, window: window)
         controller.showStyle(nil)
+    }
+
+    /// The full transcript, workflow and brief live in the Assistant inspector.
+    /// Show Assistant opens the floating Ask editor in Studio.
+    private func showAssistantInspector(_ controller: MapWindowController) throws {
+        controller.showInspector(tab: .assistant)
+        guard controller.inspector?.presentedTabs.contains(.assistant) == true else {
+            throw Failure("Assistant inspector did not open")
+        }
     }
 
     /// Inspect actual page data and render a page proof, independently of
@@ -1282,7 +1347,7 @@ struct Journey {
         guard model.canApply, model.record?.targets == [rivers] else {
             throw Failure(model.message ?? "No river-only comparison")
         }
-        controller.showInspector(tab: .assistant)
+        try showAssistantInspector(controller)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Show river request") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
@@ -2203,10 +2268,19 @@ struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         catalog.interpreter = nil
-        controller.showInspector(tab: .assistant)
-        try await wait("Workflow history") { !chat.loadingHistory }
+        controller.askAssistant(nil)
+        XCTAssertTrue(controller.composerPresentation.isPresented)
+        let host = try XCTUnwrap(controller.canvas?.assistantOverlay)
         chat.composer = goal
-        chat.submitComposer()
+        var editor: AgentComposerTextView?
+        try await wait("Workflow history and Ask editor") {
+            editor = find(host) { (field: AgentComposerTextView) in
+                field.window === window && !field.isHiddenOrHasHiddenAncestor && field.acceptsFirstResponder && field.string == goal
+            }
+            return !chat.loadingHistory && editor != nil
+        }
+        let submit = try XCTUnwrap(editor?.submit)
+        submit()
         try await wait("Catalog suggestion") { !chat.busy }
         let review = try XCTUnwrap(chat.workflow, chat.unavailable ?? chat.activity)
         XCTAssertEqual(review.phase, .suggested)
@@ -2246,7 +2320,7 @@ struct Journey {
         XCTAssertTrue(unproven.layers.isEmpty)
         XCTAssertEqual(provider.model.turnsPlayed, 1)
         controller.showMap()
-        controller.showInspector(tab: .assistant)
+        try showAssistantInspector(controller)
         try await wait("Workflow history after Add") { !chat.loadingHistory }
         chat.designWorkflow(review.id, document: document)
         try await wait("Unapplied design") { !chat.busy && !document.proposalModel.isBusy }
@@ -2349,7 +2423,7 @@ struct Journey {
         let revision = document.engine.revision()
         let canUndo = document.engine.canUndo()
         let chat = document.chatModel
-        controller.showInspector(tab: .assistant)
+        try showAssistantInspector(controller)
         // The brief only accepts labels from a frame drawn at the current size.
         window.contentView?.layoutSubtreeIfNeeded()
         try await wait("Assistant history and settled labels for the reopened map", timeout: .seconds(300)) {
@@ -2407,7 +2481,7 @@ struct Journey {
         otherWindow.setContentSize(NSSize(width: 1320, height: 1260))
         otherWindow.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(otherWindow.windowController as? MapWindowController)
-        controller.showInspector(tab: .assistant)
+        try showAssistantInspector(controller)
         let other = copy.chatModel
         other.reload()
         try await wait("Second sample history") { !other.loadingHistory }

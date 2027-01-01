@@ -189,6 +189,7 @@ struct CatalogSchemas {
     recipe_summary: RecipeSummary,
     recipe_plan: RecipePlan,
     service_description: ServiceDescription,
+    service_inspection: ServiceInspection,
     stac_collection: StacCollection,
     service_options: ServiceOptions,
     scene_search: SceneSearch,

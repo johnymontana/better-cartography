@@ -10125,10 +10125,12 @@
       "bindings": {
         "session": [
           "Session.catalog_library_edit",
+          "Session.catalog_register_selection",
           "Session.catalog_folder_bookmark"
         ],
         "ffi": [
           "Engine.catalog_library_edit",
+          "Engine.catalog_accept_inspection",
           "Engine.catalog_folder_bookmark",
           "PreparedPackageContents.catalog_folder_bookmarks"
         ],
@@ -11087,6 +11089,70 @@
         ],
         "cli": [
           "catalog service describe"
+        ],
+        "native": [
+          "CatalogServiceSheet"
+        ]
+      }
+    },
+    {
+      "id": "catalog.service_url.list",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Add Source lists uninspected collections after explicit contact approval. Inspect one collection separately. No registration, storage or map change. The host owns the address, results and every selection.",
+      "arguments": [
+        {
+          "name": "url",
+          "type": "url",
+          "unit": "none",
+          "required": true,
+          "doc": "The user-reviewed service address."
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "One identifier from the listing."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/ServiceInspection"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1146",
+      "tests": [
+        "intake_lists_forty_and_only_registers_collection_31_after_review",
+        "intake_refuses_secrets_and_does_not_follow_foreign_or_arbitrary_links",
+        "intake_wfs_lists_types_before_any_schema_request",
+        "intake_is_host_only_and_sends_nothing_from_assistant",
+        "catalog_cli_service_describe_and_add_on_loopback",
+        "catalog_ffi_describes_a_service_off_lock"
+      ],
+      "bindings": {
+        "session": [
+          "inspect_service",
+          "Session.catalog_inspection_duplicates"
+        ],
+        "ffi": [
+          "Engine.catalog_inspect_service",
+          "Engine.catalog_inspection_duplicates",
+          "CatalogInspection.report_json",
+          "ServiceDescribeControl.cancel"
+        ],
+        "cli": [
+          "catalog service inspect"
         ],
         "native": [
           "CatalogServiceSheet"

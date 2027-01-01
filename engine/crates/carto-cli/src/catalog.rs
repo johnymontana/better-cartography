@@ -667,6 +667,13 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
 /// `carto catalog service …`.
 #[derive(Subcommand, Debug)]
 pub(crate) enum ServiceAction {
+    /// List collections without registering any. Add --collection to inspect
+    /// one. This explicitly contacts the named service, never a credential.
+    Inspect {
+        url: String,
+        #[arg(long)]
+        collection: Option<String>,
+    },
     /// Describe a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service:
     /// `service <kind> <version> <url>  <title>`, `retrieved <date>`, one
     /// line per dataset (`<dataset_id>  <title>  <geometry>  licence
@@ -1841,6 +1848,17 @@ pub(crate) fn lines(
                 return Ok(vec![serde_json::to_string(&search)?]);
             }
             Ok(scene_lines(&search))
+        }
+        CatalogAction::Service {
+            action: ServiceAction::Inspect { url, collection },
+        } => {
+            let report = carto_session::inspect_service(
+                &url,
+                collection.as_deref(),
+                &carto_session::AcquisitionLimits::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            Ok(vec![serde_json::to_string(&report)?])
         }
         CatalogAction::Service {
             action: ServiceAction::Describe { url, json },
@@ -4476,6 +4494,23 @@ mod tests {
         let p = package.to_str().unwrap();
         let open = |p: &Path| crate::open_cli_session_in(p, None);
 
+        let listing: carto_session::ServiceInspection =
+            serde_json::from_str(&run_lines(&["service", "inspect", &base])[0]).unwrap();
+        assert_eq!(listing.uninspected[0].name, "places");
+        assert!(listing.description.datasets.is_empty());
+        let target: carto_session::ServiceInspection = serde_json::from_str(
+            &run_lines(&["service", "inspect", &base, "--collection", "places"])[0],
+        )
+        .unwrap();
+        assert_eq!(target.description.datasets.len(), 1);
+        let before = server.requests().len();
+        let error = lines(
+            action(&["service", "inspect", &format!("{base}?key=bad-secret")]),
+            open,
+        )
+        .unwrap_err();
+        assert!(!error.to_string().contains("bad-secret"));
+        assert_eq!(before, server.requests().len());
         let out = run_lines(&["service", "describe", &base]);
         assert_eq!(
             out[0],

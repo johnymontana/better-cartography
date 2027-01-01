@@ -13,11 +13,18 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
+mkdir "$root/source-test"
 xcodegen generate --spec project-smoke.yml
+python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
+source_server_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
+  if [[ -n "${source_server_pid:-}" ]]; then
+    kill "$source_server_pid" 2>/dev/null || true
+    wait "$source_server_pid" 2>/dev/null || true
+  fi
   if [[ -n "${fixture_pid:-}" ]]; then
     kill "$fixture_pid" 2>/dev/null || true
     wait "$fixture_pid" 2>/dev/null || true
@@ -40,10 +47,18 @@ for _ in {1..300}; do
     fixture_pid=""
     fixture_failed "exit $fixture_status"
   fi
-  [[ -s "$root/fixture-port" ]] && break
+  if [[ -n "${source_server_pid:-}" ]] && ! kill -0 "$source_server_pid" 2>/dev/null; then
+    source_status=0
+    wait "$source_server_pid" || source_status=$?
+    source_server_pid=""
+    echo "Add Source fixture exited before launch (status $source_status)." | tee -a "$evidence/smoke.log" >&2
+    exit 1
+  fi
+  [[ -s "$root/fixture-port" && -s "$root/ogc-address" ]] && break
   sleep 0.1
 done
 [[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
+[[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -123,7 +138,8 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
              "catalog-gebco-plan", "catalog-gebco",
-             "catalog-3dep-surveys", "catalog-3dep-review"):
+             "catalog-3dep-surveys", "catalog-3dep-review",
+             "catalog-intake", "catalog-intake-cancel"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

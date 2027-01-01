@@ -82,6 +82,9 @@
     "service_description": {
       "$ref": "#/$defs/ServiceDescription"
     },
+    "service_inspection": {
+      "$ref": "#/$defs/ServiceInspection"
+    },
     "stac_collection": {
       "$ref": "#/$defs/StacCollection"
     },
@@ -167,6 +170,7 @@
     "recipe_summary",
     "recipe_plan",
     "service_description",
+    "service_inspection",
     "stac_collection",
     "service_options",
     "scene_search",
@@ -5442,6 +5446,52 @@
       "required": [
         "name",
         "reason"
+      ]
+    },
+    "ServiceInspection": {
+      "description": "A single read-only Add Source response. Only inspected descriptors can\nbe selected for registration. A partial list is never interpreted as a\nreplacement for a previously saved source.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/ServiceDescription"
+        },
+        "uninspected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListedCollection"
+          }
+        },
+        "incomplete": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "uninspected",
+        "incomplete"
+      ]
+    },
+    "ListedCollection": {
+      "description": "A provider's listing, before asking for a schema or sampling a feature.\nNeither field is an instruction, an address, or evidence of compatibility.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
       ]
     },
     "SceneSearch": {

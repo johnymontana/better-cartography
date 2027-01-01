@@ -71,6 +71,26 @@ struct CatalogSearchModelTests {
         return (CatalogSearchModel(document: document, client: client, launcher: launcher), document)
     }
 
+    @Test func closingAddSourceCancelsTheTicketAndForgetsTheDraftWithoutWaitingForTheView() {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let ticket = ServiceDescribeControl()
+        catalog.sourceCandidate = "https://example.org/ogc"
+        catalog.addingSource = true
+        let draft = catalog.sourceReview
+        draft.url = catalog.sourceCandidate
+        draft.query = "stations"
+        draft.selected = ["stations-31"]
+        draft.control = ticket
+        catalog.addingSource = false
+        #expect(ticket.isCancelled())
+        #expect(draft.control == nil)
+        #expect(draft.url.isEmpty && draft.query.isEmpty && draft.selected.isEmpty)
+        #expect(catalog.sourceCandidate.isEmpty)
+        #expect(document.engine.revision() == revision)
+    }
+
     @Test func searchSelectDescribesAndPlansOnceWithoutAnythingElse() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)

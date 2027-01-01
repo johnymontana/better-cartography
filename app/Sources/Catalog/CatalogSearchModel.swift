@@ -105,6 +105,21 @@ struct CatalogFilterChip: Identifiable, Equatable, Sendable {
 /// nothing and starts nothing: Add goes to `launcher`, the single call site.
 @MainActor @Observable
 final class CatalogSearchModel {
+    // Ephemeral host-only handoff. Never part of Catalog search, map state,
+    // a model prompt or a request until the user chooses Inspect.
+    var sourceCandidate = ""
+    var addingSource = false {
+        didSet {
+            guard oldValue && !addingSource else { return }
+            // Invalidate the ticket when the presenter closes, even if
+            // AppKit is still animating a change in sheet height.
+            sourceReview.clearReport()
+            sourceReview.url = ""
+            sourceCandidate = ""
+        }
+    }
+    let sourceReview = CatalogSourceReview()
+
     let document: MapDocument
     @ObservationIgnored private let client: any CatalogEngineClient
     @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
@@ -303,7 +318,12 @@ final class CatalogSearchModel {
     /// A service was described (#349): its datasets are in the engine's
     /// catalog now; browse them. A STAC catalog's collections are imagery
     /// (#835), listed under Open Data → Imagery beside the bundled ones.
-    func servicesDescribed(kind: String? = nil) {
+    func servicesDescribed(kind: String? = nil, selected: String? = nil) {
+        if let selected {
+            if kind != "stac" { hasServices = true }
+            reviewSavedSource(selected)
+            return
+        }
         if kind == "stac" {
             browse(.imagery)
             return
