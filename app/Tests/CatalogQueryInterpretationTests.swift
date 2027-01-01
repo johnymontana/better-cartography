@@ -24,11 +24,12 @@ struct StubCatalogInterpreter: CatalogQueryInterpreting {
 
 @MainActor
 struct CatalogQueryInterpretationTests {
-    /// One fixed phrase: the canned model reply and the chips both paths give.
+    /// Keywords can tie across collections when the model supplies a more specific data term.
     struct Phrase: Sendable {
         let text: String
         let modelJSON: String
         let collection: CatalogCollection
+        var keywordCollection: CatalogCollection? = nil
         let categoryWords: String
         let areaTitle: String
         let release: String?
@@ -38,7 +39,7 @@ struct CatalogQueryInterpretationTests {
     nonisolated static let phrases: [Phrase] = [
         Phrase(text: "huts, viewpoints and water sources along the route",
                modelJSON: #"{"dataTerms":["places"],"categories":["huts","viewpoints","water"],"area":"route_corridor","placeName":null,"corridorM":500,"release":null}"#,
-               collection: .overture(product: "places"), categoryWords: "huts viewpoints water",
+               collection: .overture(product: "places"), keywordCollection: .suggested, categoryWords: "huts viewpoints water",
                areaTitle: "Map extent", release: nil, unresolved: true),
         Phrase(text: "rivers and lakes in the current view",
                modelJSON: #"{"dataTerms":["hydrography"],"categories":["rivers","lakes"],"area":"current_view","placeName":null,"corridorM":null,"release":null}"#,
@@ -66,7 +67,8 @@ struct CatalogQueryInterpretationTests {
     private func expectChips(_ model: CatalogSearchModel, _ phrase: Phrase, source: CatalogInterpretationSource,
                              sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(model.interpretation?.source == source, "\(phrase.text)", sourceLocation: sourceLocation)
-        #expect(model.collection == phrase.collection, "\(phrase.text): \(model.collection)", sourceLocation: sourceLocation)
+        let expected = source == .keywords ? (phrase.keywordCollection ?? phrase.collection) : phrase.collection
+        #expect(model.collection == expected, "\(phrase.text): \(model.collection)", sourceLocation: sourceLocation)
         #expect(model.categoryWords == phrase.categoryWords, "\(phrase.text)", sourceLocation: sourceLocation)
         #expect(model.areaKind.title == phrase.areaTitle, "\(phrase.text)", sourceLocation: sourceLocation)
         #expect(model.interpretation?.releaseHint == phrase.release, "\(phrase.text)", sourceLocation: sourceLocation)
@@ -281,6 +283,9 @@ struct CatalogQueryInterpretationTests {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
         defer { document.close() }
+        // Natural Earth matches "viewpoint" and "water" across its editions.
+        model.chooseCollection(.overture(product: "places"))
+        await model.settle()
         model.submitQuery("huts, viewpoints and water sources along the route")
         await model.settleInterpretation()
         let before = model.visibleHits.map(\.datasetId)

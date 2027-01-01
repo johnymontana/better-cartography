@@ -639,8 +639,8 @@ struct Journey {
         let savedController = try XCTUnwrap(savedWindow.windowController as? MapWindowController)
         // Leave room for the sidebar, detail and plan in the capture.
         let libraryFrame = savedWindow.frame
-        savedWindow.setContentSize(NSSize(width: 1440, height: 960))
         savedController.showCatalog()
+        savedWindow.setContentSize(NSSize(width: 1440, height: 960))
         let libraryModel = try XCTUnwrap(savedController.catalogWorkspace?.model)
         libraryModel.browse(.projectFolder)
         try await wait("Project library did not mount") {
@@ -648,9 +648,10 @@ struct Journey {
         }
         try await Task.sleep(for: .milliseconds(700))
         try capture(savedWindow, "catalog-library")
-        savedController.showMap()
         savedWindow.setFrame(libraryFrame, display: true)
-        // Wait for the resized terrain preview before allocating export tiles.
+        savedController.showMap()
+        // The library resize schedules a new terrain preview. Wait for that
+        // final frame at the restored size before allocating the export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         // Export while the two Final surfaces still match this viewport.
         // Opening the brief resizes the canvas and starts new terrain requests.
@@ -1655,7 +1656,7 @@ struct Journey {
                 $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback
             }
             guard terrainIDs.isSubset(of: Set(ready.map(\.layerId))) else { return }
-            captureResult = Result { try readback(texture, on: queue, name: name + "-metal") }
+            captureResult = Result { try write(SmokeCanvas.image(texture, on: queue), name + "-metal") }
         }
         defer { renderer.captureSettledTexture = nil }
         // A cold reopen rebuilds both the original surface and the derived
@@ -2498,10 +2499,15 @@ struct Journey {
         try capture(otherWindow, "visitor-plan-needs-elevation")
         try log("A verified elevation source was reused. Only the copy without terrain requested elevation.")
     }
+}
 
+@MainActor
+enum SmokeCanvas {
     /// Queue the copy behind Skia's writes, before the drawable is presented.
-    /// Only the application-hosted test reads the canvas texture.
-    func readback(_ texture: any MTLTexture, on queue: any MTLCommandQueue, name: String) throws {
+    /// Only the smoke host can access the app's own drawable.
+    static func image(_ texture: any MTLTexture, on queue: any MTLCommandQueue,
+                      requiredFills: Set<UInt32> = [],
+                      checkLines: ((Data, Int, Int, Int) throws -> Void)? = nil) throws -> NSBitmapImageRep {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
             throw Failure("Unexpected canvas dimensions or format")
@@ -2518,19 +2524,39 @@ struct Journey {
         copy.waitUntilCompleted()
         guard copy.status == .completed else { throw Failure("Metal readback failed") }
         let bytes = Data(bytes: buffer.contents(), count: stride * h)
-        var colors = Set<UInt8>()
-        for y in Swift.stride(from: 0, to: h, by: 8) {
-            for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
+        if let checkLines, requiredFills.isEmpty {
+            try checkLines(bytes, w, h, stride)
+        } else if requiredFills.isEmpty {
+            var colors = Set<UInt8>()
+            for y in Swift.stride(from: 0, to: h, by: 8) {
+                for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
+            }
+            guard colors.count >= 17 else { throw Failure("Blank or nearly blank Metal canvas") }
+        } else {
+            // Read opaque BGRA pixels directly, before any display profile conversion.
+            var counts = Dictionary(uniqueKeysWithValues: requiredFills.map { ($0, 0) })
+            for y in Swift.stride(from: 0, to: h, by: 2) {
+                for x in Swift.stride(from: 0, to: w, by: 2) {
+                    let offset = y * stride + x * 4
+                    guard bytes[offset + 3] == 255 else { continue }
+                    let rgb = UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 1]) << 8 | UInt32(bytes[offset])
+                    counts[rgb]? += 1
+                }
+            }
+            for (rgb, count) in counts where count < 8 {
+                throw Failure("Expected map fill #\(String(rgb, radix: 16)), found only \(count) samples")
+            }
         }
-        guard colors.count > 16 else { throw Failure("Blank or nearly blank Metal canvas") }
         let source = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
         let info = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
         let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
                                           bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info,
                                           provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-        try write(NSBitmapImageRep(cgImage: image), name)
+        return NSBitmapImageRep(cgImage: image)
     }
+}
 
+private extension Journey {
     func focusForMenu(_ window: NSWindow) async throws {
         // On a developer desktop Xcode can start the isolated smoke host
         // in the background. Ask Launch Services to foreground this exact

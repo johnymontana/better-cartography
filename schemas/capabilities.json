@@ -10191,6 +10191,54 @@
       }
     },
     {
+      "id": "catalog.natural_earth.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Compare Natural Earth scales and per-layer editions for intended ground and print widths. Explain unavailable variants without changing the boundary viewpoint. Offline, no job or change.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/NaturalEarthRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Theme, ground_width_km and print_width_mm. Optional scale_millions is 110, 50 or 10. For countries require explicit boundary de_facto, iso or united_kingdom."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/NaturalEarthComparison"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1148",
+      "tests": [
+        "catalog_natural_earth_policy_and_shared_fixtures",
+        "catalog_ffi_natural_earth_round_trips",
+        "catalog_cli_natural_earth_round_trips"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_natural_earth_compare"
+        ],
+        "ffi": [
+          "Engine.catalog_natural_earth_compare"
+        ],
+        "cli": [
+          "catalog natural-earth"
+        ],
+        "native": [
+          "CatalogNaturalEarthView"
+        ]
+      }
+    },
+    {
       "id": "catalog.offline.describe",
       "version": 1,
       "domain": "catalog",

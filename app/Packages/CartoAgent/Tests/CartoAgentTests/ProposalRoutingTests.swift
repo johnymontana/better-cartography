@@ -446,6 +446,22 @@ struct ProposalRoutingTests {
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
     }
 
+    @Test func naturalEarthPrintIntentIsBoundToTheHostGoal() throws {
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let goal = RoutingRequest(text: "Get rivers for this world map")
+        bridge.turn.requireRoute(forGoal: goal, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: goal).map(\.name)
+        #expect(names.contains("catalog_natural_earth_get") && !names.contains("catalog_acquisition_run"))
+        let propose = try #require(bridge.catalog.tool(named: "catalog_proposal_get"))
+        let wrong = #"{"text":"Get de facto countries","area":"map_extent"}"#
+        #expect(propose.invoke(argumentsJSON: wrong).outcome.tag == "denied")
+        let args = #"{"text":"Get rivers for this world map","area":"map_extent"}"#
+        let outcome = propose.invoke(argumentsJSON: args).outcome
+        let plan = try #require(ProposedCatalogPlan(operationID: "catalog.proposal.get", arguments: JSONValue.parse(args), outcome: outcome))
+        #expect(plan.printIntent.contains("1:110M") && plan.printIntent.contains("5.0.0"))
+    }
+
     @Test func catalogAreaNeedsAHumanAnswerAndTheRouteRejectsOtherReads() throws {
         let engine = Engine()
         let bridge = try ToolBridge(invoker: engine, runID: UUID())

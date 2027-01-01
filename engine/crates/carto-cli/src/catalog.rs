@@ -474,6 +474,11 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: StacAction,
     },
+    /// Compare Natural Earth source scales for a given print size, offline.
+    NaturalEarth {
+        #[command(flatten)]
+        args: crate::catalog_natural_earth::Args,
+    },
     /// Two or three datasets side by side for the package's map extent (or
     /// a view snapshot, a typed place, or #778's typed bounds, route
     /// corridor or selected polygon), offline (#779): one line per
@@ -1912,6 +1917,7 @@ pub(crate) fn lines(
             );
             Ok(out)
         }
+        CatalogAction::NaturalEarth { args } => crate::catalog_natural_earth::lines(args),
         CatalogAction::Compare { args } => crate::catalog_compare::lines(args, open),
         CatalogAction::Propose { args } => crate::catalog_propose::lines(args, open),
         refresh_action @ CatalogAction::Refresh { .. } => {
@@ -3458,15 +3464,12 @@ mod tests {
                 "{bad:?}"
             );
         }
-        // A known estimate keeps its qualifier.
+        // Natural Earth quotes the full download only for a cache miss.
         let ne = run_lines(&["plan", p, "natural-earth.ne_110m_admin_0_countries"]);
-        assert!(
-            ne[9].starts_with("download ")
-                && ne[9].ends_with(
-                    " bytes (the whole pinned file, measured; downloaded whatever the area)"
-                ),
-            "{}",
-            ne[9]
+        assert_eq!(
+            ne[9],
+            "download 838726 bytes (the full pinned file on a cache miss. \
+             A verified local copy needs no transfer)"
         );
         let land = run_lines(&["plan", p, "overture.land_cover"]);
         assert!(

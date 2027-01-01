@@ -28,6 +28,9 @@ struct CatalogDetailView: View {
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if let edition = d.naturalEarth {
+                        CatalogNaturalEarthView(model: model, edition: edition)
+                    }
                     if let choice = CatalogGebco(id: d.id) {
                         CatalogGebcoOptions(model: model, choice: choice, descriptor: d)
                     }

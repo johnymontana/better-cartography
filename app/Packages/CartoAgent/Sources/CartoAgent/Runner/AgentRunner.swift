@@ -1088,7 +1088,7 @@ public actor AgentRunner {
             // can review. Nothing was sent or added; Add is the user's, in the catalog.
             let blocked = plan.blocked == 0 ? "" : " \(plan.blocked) of them blocked; the catalog shows why."
             let omitted = ProposedCatalogPlan.omissions(unmatched: plan.unmatched, uncovered: plan.uncovered, notSearched: plan.notSearched)
-            await finish(stage: .completed, message: "Proposed \(plan.titles.joined(separator: ", ")) for one frozen area.\(blocked)\(omitted) Nothing was downloaded or added; choose Open in Catalog to review and Add.")
+            await finish(stage: .completed, message: "Proposed \(plan.titles.joined(separator: ", ")) for one frozen area.\(plan.printIntent)\(blocked)\(omitted) Nothing was downloaded or added; choose Open in Catalog to review and Add.")
             return
         }
         if let staged = snapshot.stagedProposal {

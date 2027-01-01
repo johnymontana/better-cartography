@@ -1854,6 +1854,7 @@ impl ConformanceSubject for Subject {
         let (hook_job, hook_control, reached) =
             (job.clone(), control.clone(), self.reached.clone());
         let options = AcquisitionOptions {
+            natural_earth_cache: None,
             limits: AcquisitionLimits {
                 request_timeout: control.request_timeout,
                 ..AcquisitionLimits::default()

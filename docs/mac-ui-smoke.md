@@ -53,6 +53,15 @@ Run this separately from other Xcode builds in the same worktree.
 
 ## What MacSmoke checks
 
+- Browse Natural Earth in a fresh Catalog. Compare scales, reject the UK
+  viewpoint at 1:110M and choose de facto. Add Rivers from an isolated,
+  preverified cache and use Prepare Offline. Check the edition, credit and
+  retained digest. Compare the regional recommendation without changing
+  the chosen edition and verify river strokes in the fitted Metal canvas.
+  See `natural-earth-scales.png`, `natural-earth-inset.png`,
+  `natural-earth-offline.png` and `natural-earth-rivers.png`.
+  The test uses no public endpoints.
+
 - Search the Tetons map for **1 m DEM** with local interpretation disabled.
   Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
   Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three

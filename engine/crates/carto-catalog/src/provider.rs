@@ -454,6 +454,9 @@ impl Provider for BundledProvider {
                         "the release has {n} features; how many reach into the area is counted \
                          when the job clips the file"
                     )),
+                    (None, _) if descriptor.id == crate::natural_earth::RELIEF_ID => {
+                        Estimate::unknown("shaded relief has raster cells, not features")
+                    }
                     (None, _) => Estimate::unknown("the release's features were not counted"),
                 };
                 Estimates {
@@ -462,7 +465,11 @@ impl Provider for BundledProvider {
                     download_bytes: match bytes {
                         Some(n) => Estimate::known_with(
                             n,
-                            "the whole pinned file, measured; downloaded whatever the area",
+                            if descriptor.natural_earth.is_some() {
+                                "the full pinned file on a cache miss. A verified local copy needs no transfer"
+                            } else {
+                                "the whole pinned file, measured; downloaded whatever the area"
+                            },
                         ),
                         None => Estimate::unknown("the pinned file was not measured"),
                     },

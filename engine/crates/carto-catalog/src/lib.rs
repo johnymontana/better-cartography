@@ -31,7 +31,7 @@ mod copernicus;
 mod descriptor;
 pub mod gebco;
 pub mod lookout;
-mod natural_earth;
+pub mod natural_earth;
 mod ogc_imagery;
 mod overture;
 mod plan;
@@ -167,6 +167,8 @@ struct CatalogSchemas {
     registry_record: registry::Record,
     registry_review: registry::Review,
     descriptor: DatasetDescriptor,
+    natural_earth_request: natural_earth::NaturalEarthRequest,
+    natural_earth_comparison: natural_earth::NaturalEarthComparison,
     area: Area,
     area_kind: AreaKind,
     plan_request: PlanRequest,

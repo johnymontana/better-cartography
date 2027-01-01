@@ -74,6 +74,8 @@ mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
 mod gebco;
+mod natural_earth;
+mod natural_earth_cache;
 #[cfg(test)]
 mod natural_earth_tests;
 mod offline;
@@ -187,6 +189,8 @@ pub trait Sleeper: Send + Sync {
 /// stage under their locked checkpoint, all others in temporary storage.
 #[derive(Clone, Default)]
 pub struct AcquisitionOptions {
+    #[cfg(test)]
+    pub natural_earth_cache: Option<PathBuf>,
     pub limits: AcquisitionLimits,
     /// Temporary root for acquisitions without a durable checkpoint.
     pub staging_dir: Option<PathBuf>,
@@ -467,6 +471,9 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 /// cannot be by stages alone.
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
+        "natural-earth" if descriptor.id == carto_catalog::natural_earth::RELIEF_ID => {
+            Runner::Raster(&natural_earth::ReliefRunner)
+        }
         "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
@@ -495,6 +502,9 @@ pub(crate) fn planned_delivery(
     plan: &AcquisitionPlan,
 ) -> carto_catalog::Estimate<String> {
     use carto_catalog::Estimate;
+    if let Some(edition) = &descriptor.natural_earth {
+        return Estimate::known(edition.detail());
+    }
     match descriptor.provider_id.as_str() {
         "gebco" => Estimate::known(gebco::detail(descriptor)),
         "copernicus" => {
@@ -1553,6 +1563,8 @@ pub(crate) fn prepare_role(
         cancel: &cancel,
         staging: staging.path(),
         limits: &options.limits,
+        #[cfg(test)]
+        natural_earth_cache: options.natural_earth_cache.as_deref(),
         sleeper: options
             .sleeper
             .as_deref()
