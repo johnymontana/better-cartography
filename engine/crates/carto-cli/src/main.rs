@@ -89,7 +89,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Verify and query published maps.
+    /// Manage Reader publish profiles, check a project or inspect published maps.
     Publish {
         #[command(subcommand)]
         action: publish::PublishAction,
@@ -1655,7 +1655,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let events = cli.events;
     match cli.command {
-        Command::Publish { action } => publish::run(action)?,
+        Command::Publish { action } => publish::run(action, events)?,
         Command::Field { action } => publish::run_field(action)?,
         Command::Terrain { action } => terrain::run(action, events)?,
         Command::Package {

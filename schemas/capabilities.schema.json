@@ -277,6 +277,11 @@
           "description": "Per-feature overrides of vector layers (#876).",
           "type": "string",
           "const": "feature"
+        },
+        {
+          "description": "Published maps and Reader profiles (#1548).",
+          "type": "string",
+          "const": "publish"
         }
       ]
     },

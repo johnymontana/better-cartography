@@ -1,11 +1,24 @@
-//! Read-only published map and field commands and conformance generators.
-use anyhow::{Result, ensure};
+//! Publish profiles in the authoring document, published files and conformance generators.
+use crate::{open_cli_session, save_cli_session};
+use anyhow::{Context, Result, ensure};
 use carto_published::{Reader, field, fixtures};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use std::{collections::HashSet, path::PathBuf};
 
 #[derive(Subcommand)]
 pub enum PublishAction {
+    /// List the package's Reader profiles as JSON, or set or remove one.
+    Profiles(ProfileArgs),
+    /// Report findings and size estimates without writing a published map.
+    Check {
+        package: PathBuf,
+        /// Profile name or UUID.
+        #[arg(long)]
+        profile: String,
+        /// Print compact JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Read a map. Every open checks the digest and validates the payloads.
     Inspect {
         file: PathBuf,
@@ -54,6 +67,34 @@ pub enum PublishAction {
     MakeFixtures { dir: PathBuf },
 }
 
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+pub struct ProfileArgs {
+    #[command(subcommand)]
+    action: Option<ProfileAction>,
+    #[arg(required = true)]
+    package: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum ProfileAction {
+    /// Save a Reader profile and print the stored profile including its ID.
+    Set {
+        package: PathBuf,
+        /// Profile JSON. Omit id to create a profile, or keep the ID to update it.
+        /// Example: {"name":"Field","destination":{"reader_map":{}}}
+        #[arg(long)]
+        json: String,
+    },
+    /// Remove a profile from the project.
+    Remove {
+        package: PathBuf,
+        /// Profile name or UUID.
+        #[arg(long)]
+        profile: String,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum FieldAction {
     /// Validate the file and print its binding and summary, without importing.
@@ -87,8 +128,49 @@ fn hidden(reader: &Reader, names: Vec<String>) -> Result<HashSet<String>> {
     Ok(names.into_iter().collect())
 }
 
-pub fn run(action: PublishAction) -> Result<()> {
+fn profiles(args: ProfileArgs, events: bool) -> Result<()> {
+    match args.action {
+        None => {
+            let session = open_cli_session(&args.package.context("missing package")?)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(session.publish_profiles())?
+            );
+        }
+        Some(ProfileAction::Set { package, json }) => {
+            let mut session = open_cli_session(&package)?;
+            let revision = session.revision();
+            let profile = session.set_publish_profile_json(&json)?;
+            if session.revision() != revision {
+                save_cli_session(&mut session, &package, events)?;
+            }
+            println!("{}", serde_json::to_string(&profile)?);
+        }
+        Some(ProfileAction::Remove { package, profile }) => {
+            let mut session = open_cli_session(&package)?;
+            session.remove_publish_profile(&profile)?;
+            save_cli_session(&mut session, &package, events)?;
+            println!("removed publish profile {profile}");
+        }
+    }
+    Ok(())
+}
+
+pub fn run(action: PublishAction, events: bool) -> Result<()> {
     match action {
+        PublishAction::Profiles(args) => profiles(args, events)?,
+        PublishAction::Check {
+            package,
+            profile,
+            json,
+        } => {
+            let report = open_cli_session(&package)?.check_publish(&profile)?;
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        }
         PublishAction::Inspect { file, verify } => {
             let reader = Reader::open(&file)?;
             if verify {

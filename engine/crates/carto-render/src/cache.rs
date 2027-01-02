@@ -250,6 +250,7 @@ impl Key {
             // Ground measurements do not change map drawing.
             measurement_policy: _,
             export_presets: _,
+            publish_profiles: _,
             catalog_sources: _,
             unknown_fields: _,
         } = &self.project;
@@ -292,6 +293,7 @@ fn same_project(a: &Project, b: &Project) -> bool {
         // Ground measurements do not change map drawing.
         measurement_policy: _,
         export_presets: _,
+        publish_profiles: _,
         catalog_sources: _,
         unknown_fields: _,
     } = a;

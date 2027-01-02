@@ -36,6 +36,7 @@ pub(super) const ROWS: &[Capability] = &[
                     "art",
                     "color",
                     "feature",
+                    "publish",
                 ],
             },
             Unit::None,

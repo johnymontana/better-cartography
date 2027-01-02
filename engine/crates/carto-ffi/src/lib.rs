@@ -3723,6 +3723,7 @@ mod editable;
 mod gpx;
 mod intake;
 mod profile;
+mod publish;
 mod raster_prepare;
 pub use derived::DerivedResultJob;
 pub use raster_prepare::RasterPreparationJob;

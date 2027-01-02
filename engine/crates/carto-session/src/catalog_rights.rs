@@ -185,15 +185,14 @@ impl Session {
         Ok(window)
     }
 
-    pub(crate) fn require_print_rights(
+    /// Page exports and Reader maps use the same visible, unclipped credit text.
+    pub(crate) fn visible_print_credits<'a>(
         &self,
         project: &Project,
-        page: &Page,
-    ) -> Result<HazardWindow, SessionError> {
-        let mut window = HazardWindow::default();
-        let nodes = visible_nodes(&page.items);
+        page: &'a Page,
+    ) -> Vec<&'a str> {
         let mut visible = Vec::new();
-        for node in &nodes {
+        for node in visible_nodes(&page.items) {
             if let ArtKind::Attribution { credits, .. } = &node.kind
                 && node.appearance.slots().iter().any(|slot| {
                     slot.kind.is_fill() && carto_render::artwork_slot_has_ink(slot, &self.assets)
@@ -211,13 +210,23 @@ impl Session {
                 visible.extend(credits.iter().map(String::as_str));
             }
         }
+        visible
+    }
+
+    pub(crate) fn require_print_rights(
+        &self,
+        project: &Project,
+        page: &Page,
+    ) -> Result<HazardWindow, SessionError> {
+        let mut window = HazardWindow::default();
+        let visible = self.visible_print_credits(project, page);
         let intended = CatalogUse::Printing(&visible);
         for (frame, scale) in
             crate::art::attribution::framed_projects(project, page, AttributionScope::Page).0
         {
             window.include(self.require_layer_uses(&frame.layers, Some(scale), intended)?);
         }
-        for node in nodes {
+        for node in visible_nodes(&page.items) {
             if let Some(source) = &node.provenance
                 && let Some(layer) = project.layer(source.layer)
             {

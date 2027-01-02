@@ -8761,7 +8761,8 @@
             "page",
             "art",
             "color",
-            "feature"
+            "feature",
+            "publish"
           ],
           "unit": "none",
           "required": false,
@@ -25298,6 +25299,189 @@
         "native": [
           "ProjectionPickerModel"
         ]
+      }
+    },
+    {
+      "id": "publish.profile.check",
+      "version": 1,
+      "domain": "publish",
+      "kind": "inspect",
+      "summary": "Check a saved profile for rights, publication limits, estimated file sizes and Reader compatibility without publishing.",
+      "arguments": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Profile UUID or exact name from publish.profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Profile ID and name, findings, byte estimates by sheet, density and quality, minimum Reader, release status, review digest, blocked and requires_acceptance flags."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#1552"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1552",
+      "tests": [
+        "publish_profile_check_tracks_finding_changes"
+      ],
+      "bindings": {
+        "session": [
+          "Session.check_publish"
+        ],
+        "ffi": [
+          "Engine.check_publish"
+        ],
+        "cli": [
+          "publish check"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "publish.profile.list",
+      "version": 1,
+      "domain": "publish",
+      "kind": "inspect",
+      "summary": "List saved Reader map profiles with their IDs, names and publication settings.",
+      "arguments": [],
+      "result": {
+        "type": "array",
+        "of": {
+          "type": "json",
+          "schema": "project.schema.json#/$defs/PublishProfile"
+        }
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#1552"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1552",
+      "tests": [
+        "publish_profile_edits_undo_and_redo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.publish_profiles"
+        ],
+        "ffi": [
+          "Engine.publish_profiles"
+        ],
+        "cli": [
+          "publish profiles"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "publish.profile.remove",
+      "version": 1,
+      "domain": "publish",
+      "kind": "action",
+      "summary": "Remove a saved Reader map profile as one undoable edit. Published files remain intact.",
+      "arguments": [
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Profile UUID or exact name from publish.profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "No value on success."
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#1552"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1552",
+      "tests": [
+        "publish_profile_edits_undo_and_redo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.remove_publish_profile"
+        ],
+        "ffi": [
+          "Engine.remove_publish_profile"
+        ],
+        "cli": [
+          "publish profiles remove"
+        ],
+        "native": []
+      }
+    },
+    {
+      "id": "publish.profile.set",
+      "version": 1,
+      "domain": "publish",
+      "kind": "action",
+      "summary": "Save a Reader map profile in the document as one undoable edit. Return the stored profile.",
+      "arguments": [
+        {
+          "name": "profile",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/PublishProfile",
+          "unit": "none",
+          "required": true,
+          "doc": "Reader map profile. Keep the same ID to update an existing profile."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "project.schema.json#/$defs/PublishProfile"
+      },
+      "availability": {
+        "state": "pending-adapter",
+        "owner": "#1552"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1552",
+      "tests": [
+        "publish_profile_edits_undo_and_redo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_publish_profile",
+          "Session.set_publish_profile_json"
+        ],
+        "ffi": [
+          "Engine.set_publish_profile"
+        ],
+        "cli": [
+          "publish profiles set"
+        ],
+        "native": []
       }
     },
     {
