@@ -94,12 +94,15 @@ pub struct JournalHeader {
     pub cancel: Option<JobCancelAddress>,
 }
 
-/// Where this Mac keeps job journals: `$CARTO_JOB_JOURNAL_DIR` when it is set
+/// The host-supplied journal directory, if configured. Otherwise `$CARTO_JOB_JOURNAL_DIR` when it is set
 /// (an empty value turns journaling off: `None`), else
 /// `$HOME/Library/Application Support/Better Cartography/Jobs`; `None`
 /// without a home directory. The CLI's default root; the app passes it
 /// through `Engine.set_job_journal_directory(nil)`.
 pub fn default_job_journal_directory() -> Option<PathBuf> {
+    if let Some(root) = &carto_terrain::process_resources().journal_root {
+        return Some(PathBuf::from(root));
+    }
     match std::env::var_os(JOB_JOURNAL_DIR_ENV) {
         Some(value) if value.is_empty() => None,
         Some(value) => Some(PathBuf::from(value)),

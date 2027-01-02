@@ -103,8 +103,14 @@ final class AgentHikingGuide {
                 throw EngineError.Failed(message: "Check geometry, row count and source CRS for \(role.rawValue).")
             }
             if role == .contours {
-                guard let lineage, lineage.contour, lineage.sourceLayerId == elevation, lineage.featureCount > 0 else {
+                guard let elevation, let lineage, lineage.contour, lineage.sourceLayerId == elevation,
+                      lineage.featureCount > 0 else {
                     throw EngineError.Failed(message: "Choose contours derived from the confirmed elevation layer.")
+                }
+                let report = try CatalogJSON.decode(TerrainSourceConflicts.self,
+                    from: engine.terrainSourceConflicts(layerId: elevation, sourcesJson: nil))
+                guard report.layerId == elevation, report.currentDerivedLayerIDs.contains(id) else {
+                    throw EngineError.Failed(message: "These contours use an earlier DEM. Hide them and generate contours from the current elevation source.")
                 }
             } else if role == .trails, let source = summary?.source {
                 guard WorkflowData.role(for: source.datasetId) == .trails,

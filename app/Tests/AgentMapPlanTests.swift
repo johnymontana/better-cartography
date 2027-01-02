@@ -234,6 +234,7 @@ struct AgentMapPlanTests {
         #expect(guide.inputs[.trails] == nil && guide.inputs[.sites]?.id == ids[1])
         if westShore {
             #expect(!guide.complete && guide.inputs[.elevation] != nil && guide.inputs[.contours] != nil)
+            try await checkReplacedElevation(repo, document: document, guide: guide, chat: chat)
         }
         chat.newConversation()
         #expect(chat.hike == nil)
@@ -268,6 +269,105 @@ struct AgentMapPlanTests {
         let index = try document.engine.queryTable(layerId: lines, query: .init(offset: 0, limit: 1,
             sort: nil, filter: "is_index AND elevation_m = 2200"))
         #expect(index.total > 0 && guide.complete)
+    }
+
+    private func checkReplacedElevation(_ repo: URL, document: MapDocument,
+                                        guide: AgentHikingGuide, chat: AgentChatModel) async throws {
+        let engine = document.engine
+        let source = try #require(guide.inputs[.elevation]?.id)
+        let lines = try #require(guide.inputs[.contours]?.id)
+        let sites = try #require(guide.inputs[.sites])
+        // Change the test interpretation of the untagged TIFF, keeping the
+        // grid and layer ID identical. The old lines still record metre heights.
+        let replacement = TerrainSourceSpec(location: .linkedFile(path: repo.appending(path: "testdata/hiking/elevation.tif").path),
+            band: 1, assumeHorizontalCrs: nil, assumeVerticalUnit: .internationalFeet, attribution: "")
+        let report = try CatalogJSON.decode(TerrainSourceConflicts.self,
+            from: engine.terrainSourceConflictsForSpecs(layerId: source, sources: [replacement]))
+        #expect(report.currentDerivedLayerIDs.contains(lines))
+        let options = TerrainReplacementOptions(sources: [replacement], fromLayerId: nil, copyIntoMap: false,
+            accept: report.conflicts.filter(\.blocking).map(\.code))
+        let operation = try engine.beginTerrainSourceReplacement(layerId: source, options: options, control: TerrainOperationControl())
+        let prepared = try await Task.detached { try operation.prepare() }.value
+        let replaced = document.performEngineEdit("Replace DEM", onError: { Issue.record($0) }) { engine in
+            let layer = try engine.commitPreparedTerrainSource(prepared: prepared)
+            #expect(layer.id == source)
+            return true
+        }
+        try #require(replaced)
+        document.state.selectedLayerIDs = [source]
+        await guide.check(.elevation, document: document, chat: chat)
+        try #require(guide.inputs[.elevation]?.id == source)
+        #expect(guide.inputs[.sites] == sites && guide.inputs[.contours] == nil)
+        document.state.selectedLayerIDs = [lines]
+        #expect(try engine.terrainVectorLineage(layerId: lines)?.sourceLayerId == source)
+        await guide.check(.contours, document: document, chat: chat)
+        #expect(guide.inputs[.contours] == nil && guide.message?.contains("earlier DEM") == true)
+        let plan = try #require(ContourPlan("Add 20 m contours with each fifth line emphasized"))
+        #expect(throws: (any Error).self) { _ = try AgentContourReview.evidence(source, plan: plan, engine: engine) }
+        let hidden = document.performEngineEdit("Keep old contours hidden", onError: { Issue.record($0) }) { engine in
+            try engine.setLayerVisibility(id: lines, visible: false)
+            return true
+        }
+        try #require(hidden)
+        _ = try AgentContourReview.evidence(source, plan: plan, engine: engine)
+    }
+
+    @MainActor private final class VisitorPreparation {
+        var interrupt: () -> Void = {}
+        var entered = false
+        func run() { entered = true; interrupt() }
+    }
+
+    @Test(arguments: [true, false])
+    func visitorPreparationSettlesAfterStopOrMapChange(stop: Bool) async throws {
+        let scope = try #require(ConversationFixtureScope.current)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Plan-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        scope.own(root)
+        let document = try await BundledSampleLoader.makeDocument(bundle: Bundle(for: MapDocument.self))
+        defer { document.close() }
+        let terrain = try #require(document.engine.listLayers().first { $0.kind == "terrain" })
+        let settings = AgentChatSettings(defaults: try #require(UserDefaults(suiteName: "Plan-\(UUID())")))
+        settings.mode = .full
+        let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
+        scope.whenQuiescent { session.forget() }
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let preparation = VisitorPreparation()
+        // Interrupt the actual preparation boundary without racing a sleep or starting a provider.
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, session: session,
+                                              settings: settings, prepareProfile: { _ in
+            await preparation.run()
+            return ModelProfile(id: "visitor", name: "Fixture",
+                                text: .init(kind: .mlx, repo: "test/visitor", revision: "pinned"), vision: nil)
+        })
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        preparation.interrupt = { [weak chat] in
+            if stop { chat?.stop() }
+            else {
+                #expect(document.performEngineEdit("Manual opacity") {
+                    try $0.setLayerOpacity(id: terrain.id, opacity: terrain.opacity == 1 ? 0.5 : 1)
+                })
+            }
+        }
+        chat.composer = "Make an A4 visitor PDF for families"
+        chat.submitComposer()
+        try await settle(chat)
+        let plan = try #require(chat.mapBrief?.plan)
+        chat.startVisitor(plan, document: document)
+        let id = try #require(chat.visitor?.id)
+        chat.nextVisitor(id, document: document)
+        try await settle(chat)
+        #expect(preparation.entered)
+        #expect(!chat.stopping && chat.stage == .cancelled && chat.activity == "Stopped before inference")
+        guard case .held(let reason)? = chat.visitor?.phase else {
+            Issue.record("Interrupted visitor review did not hold")
+            return
+        }
+        #expect(reason.contains(stop ? "Stopped" : "changed during preparation"))
+        let history = try await backend.history(conversationID: plan.origin.conversationID)
+        #expect(history.runs.isEmpty)
     }
 
     @Test func failedDesignPreparationLeavesTheCorrectedPlanAndManualEditsAvailable() async throws {
