@@ -114,6 +114,7 @@ mod recipe;
 mod refresh;
 pub mod registry;
 mod render;
+mod scene_view;
 mod service;
 mod stac;
 mod style;
@@ -604,6 +605,7 @@ pub fn manifest() -> &'static [Capability] {
             style::ROWS,
             terrain::ROWS,
             terrain_scene::ROWS,
+            scene_view::ROWS,
             tile::ROWS,
             view::ROWS,
             visibility::ROWS,

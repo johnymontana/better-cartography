@@ -12,7 +12,9 @@ final class StudioPreviewModel {
     private(set) var backend = ""
     private(set) var notice: String?
     private(set) var control: TerrainOperationControl?
-    var tilted = true
+    private(set) var crop: TerrainSceneExtent?
+    private(set) var showColors = true
+    private(set) var displayedRevision: UInt64?
     private(set) var camera: SceneCamera?
     var hit: ScenePoint?
     var picked = false
@@ -30,6 +32,7 @@ final class StudioPreviewModel {
     @discardableResult
     func render(_ surface: SceneSurfaceRead, document: MapDocument,
                 revision: UInt64, camera: SceneCamera? = nil,
+                crop: TerrainSceneExtent? = nil, showColors: Bool = true,
                 debounce: Bool = false) -> Task<Void, Never>? {
         stop()
         notice = nil
@@ -38,7 +41,7 @@ final class StudioPreviewModel {
         let token = ticket
         let engine = document.engine
         let owner = engine.documentLifecycleControl()
-        let tilt = tilted
+        let pose = camera.map { SavedViewPose(camera: $0, crop: crop, showColors: showColors) }
         do {
             let stop = try TerrainOperationControl()
             control = stop
@@ -48,10 +51,10 @@ final class StudioPreviewModel {
                     try Task.checkCancellation()
                     let (result, info) = try await Task.detached(priority: .userInitiated) {
                         let value: ScenePreviewRead
-                        if let camera {
-                            value = try surface.projectCamera(camera: camera, control: stop)
+                        if let pose {
+                            value = try surface.projectSceneView(pose: pose, control: stop)
                         } else {
-                            value = try surface.preview(tilted: tilt, control: stop)
+                            value = try surface.preview(tilted: true, control: stop)
                         }
                         return (value, value.image())
                     }.value
@@ -66,6 +69,9 @@ final class StudioPreviewModel {
                     self.image = image
                     self.frame = result
                     self.camera = result.camera()
+                    self.displayedRevision = revision
+                    self.crop = crop
+                    self.showColors = showColors
                     self.backend = "\(info.backend) · \(info.triangles.formatted()) triangles"
                     self.notice = info.warning
                 } catch {
@@ -94,6 +100,7 @@ struct StudioScenePreview: View {
     @State private var dragBase: ScenePreviewRead?
     @State private var cancelled = false
     @State private var detailed = false
+    @State private var pendingPose: SavedViewPose?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -127,6 +134,11 @@ struct StudioScenePreview: View {
                         Button("Reset") { reset() }
                     }
                     canvas(image)
+                        .disabled(preview.displayedRevision != revision)
+                        .opacity(preview.displayedRevision == revision ? 1 : 0.45)
+                    if preview.displayedRevision != revision {
+                        Text("Previous revision · refresh terrain to continue").foregroundStyle(.secondary)
+                    }
                     Text(preview.backend).font(.caption).foregroundStyle(.secondary)
                     if let hit = preview.hit {
                         HStack {
@@ -156,6 +168,9 @@ struct StudioScenePreview: View {
                     }
                     Text("Heading \(camera.headingDeg.formatted())° · Depression \(camera.depressionDeg.formatted())° · Height \(camera.exaggeration.formatted())×")
                         .monospacedDigit()
+                    StudioSavedViews(document: document, sceneID: scene.sceneId, camera: camera,
+                        currentCrop: preview.crop, showColors: preview.showColors, apply: apply)
+                        .disabled(preview.displayedRevision != revision || preview.control != nil)
                     DisclosureGroup("Camera settings", isExpanded: $detailed) {
                         SceneCameraEditor(camera: camera) { render($0) }
                     }
@@ -167,7 +182,17 @@ struct StudioScenePreview: View {
             }.padding(16)
         }
         .onAppear { refresh() }
-        .onChange(of: surface.result != nil) { if surface.result != nil { render(preview.camera) } }
+        .onChange(of: revision) {
+            preview.stop()
+            dragBase = nil
+            surface.inspect(document.engine, sceneID: scene.sceneId, revision: revision)
+        }
+        .onChange(of: surface.result.map { ObjectIdentifier($0) }) {
+            guard surface.result != nil else { return }
+            if let pendingPose { apply(pendingPose.camera, pendingPose.crop, pendingPose.showColors) }
+            else if let camera = preview.camera { render(camera) }
+            else { reset() }
+        }
         .onDisappear { preview.stop(); surface.clear() }
     }
 
@@ -248,11 +273,30 @@ struct StudioScenePreview: View {
         else { surface.inspect(document.engine, sceneID: scene.sceneId, revision: revision) }
     }
 
-    private func reset() { render(nil) }
+    private func reset() {
+        if let saved = try? document.engine.sceneViews(sceneId: scene.sceneId),
+           let view = saved.views.first(where: { $0.isDefault }) {
+            apply(view.pose.camera, view.pose.crop, view.pose.showColors)
+        } else if let grid = surface.result {
+            preview.render(grid, document: document, revision: revision)
+        }
+    }
+
+    private func apply(_ camera: SceneCamera, _ crop: TerrainSceneExtent?, _ showColors: Bool) {
+        // An edit can complete before SwiftUI receives the new document revision.
+        guard document.engine.revision() == revision, let grid = surface.result else {
+            pendingPose = SavedViewPose(camera: camera, crop: crop, showColors: showColors)
+            return
+        }
+        pendingPose = nil
+        preview.render(grid, document: document, revision: revision, camera: camera,
+                       crop: crop, showColors: showColors)
+    }
 
     private func render(_ camera: SceneCamera?, debounce: Bool = false) {
         if let grid = surface.result {
-            preview.render(grid, document: document, revision: revision, camera: camera, debounce: debounce)
+            preview.render(grid, document: document, revision: revision, camera: camera,
+                           crop: preview.crop, showColors: preview.showColors, debounce: debounce)
         }
     }
 }

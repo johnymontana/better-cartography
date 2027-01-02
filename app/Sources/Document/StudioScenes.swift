@@ -204,7 +204,7 @@ struct StudioScenes: View {
                         }.padding(.horizontal, 16).padding(.top, 10)
                         if viewing, model.active, scene.sourceCurrent, let catalog = model.catalog {
                             StudioScenePreview(document: model.document, scene: scene, revision: catalog.revision)
-                                .id("\(scene.sceneId)-\(catalog.revision)")
+                                .id("\(scene.sceneId)-\(model.document.engine.documentLifecycleControl().incarnationId())")
                         } else {
                             summary(scene)
                         }

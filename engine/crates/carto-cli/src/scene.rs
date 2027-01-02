@@ -9,6 +9,11 @@ use crate::{open_cli_session, parse_extent, save_cli_session};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SceneAction {
+    /// Save, recall and manage independent camera views.
+    View {
+        #[command(subcommand)]
+        action: crate::scene_view::ViewAction,
+    },
     /// Print scenes, available terrain sources and the document revision as JSON.
     List { package: PathBuf },
     /// Inspect a verified physical grid. Window indices are absolute, from the north-west.
@@ -147,6 +152,7 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             println!("{}", serde_json::to_string(&surface)?);
             return Ok(());
         }
+        SceneAction::View { action } => return crate::scene_view::run(action, events),
         SceneAction::List { package } => open_cli_session(&package)?,
         SceneAction::Create {
             package,

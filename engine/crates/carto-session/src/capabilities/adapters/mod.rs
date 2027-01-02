@@ -138,6 +138,7 @@ mod proposal;
 mod recipe;
 mod refresh;
 mod render;
+mod scene_view;
 mod service;
 #[cfg(test)]
 mod shared_tests;
@@ -166,6 +167,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     proposal::HANDLERS,
     terrain::HANDLERS,
     terrain_scene::HANDLERS,
+    scene_view::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,

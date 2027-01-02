@@ -6,7 +6,7 @@ use serde_json::json;
 
 // A committed, prepared source descriptor with real grid precision and
 // manifest identities. No source files or GDAL installation are required.
-fn prepared() -> (Project, LayerId) {
+pub(super) fn prepared() -> (Project, LayerId) {
     let document = serde_json::from_str(include_str!(
         "../../../../../testdata/terrain/local-illumination/recipes/source-document.json"
     ))

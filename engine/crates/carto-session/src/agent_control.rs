@@ -1030,6 +1030,14 @@ const SAFE_ACTIONS: &[&str] = &[
     // #1269: revision-checked scene metadata edits through History only.
     "terrain.scene.add",
     "terrain.scene.rename",
+    // Saved views are revision-gated commands. The session refuses agent lock changes.
+    "terrain.scene_view.save",
+    "terrain.scene_view.add_copy",
+    "terrain.scene_view.rename",
+    "terrain.scene_view.set",
+    "terrain.scene_view.revert",
+    "terrain.scene_view.set_default",
+    "terrain.scene_view.set_lock",
     "terrain.editor.preview",
     "terrain.baseline.revert",
     "terrain.builtin_preset.apply",

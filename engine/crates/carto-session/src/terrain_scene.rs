@@ -218,7 +218,7 @@ impl Session {
     }
 
     // Roll back the command if it would leave a valid but unsavable document.
-    fn commit_scene_edit(&mut self, edit: Box<dyn Command>) -> Result<(), SessionError> {
+    pub(crate) fn commit_scene_edit(&mut self, edit: Box<dyn Command>) -> Result<(), SessionError> {
         // Check the engine build before touching history. A launch-time
         // environment variable must never enable a distributed binary.
         let development =

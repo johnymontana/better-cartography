@@ -201,6 +201,10 @@ pub struct Scene {
     pub crop: Bbox,
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub style_scale_denominator: f64,
+    /// Omitted on writer 32. A registry always owns at least one saved pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "crate::scene_view::SceneViews")]
+    pub views: Option<crate::scene_view::SceneViews>,
 }
 
 pub fn validate_scene_name(name: &str) -> Result<(), String> {
@@ -241,6 +245,7 @@ impl Scene {
             crop: crop.unwrap_or_else(|| surface.extent()),
             surface,
             style_scale_denominator,
+            views: None,
         };
         scene.validate()?;
         Ok(scene)
@@ -283,11 +288,15 @@ impl Project {
 
 pub(crate) fn validate_scenes(scenes: &[Scene]) -> Result<(), String> {
     let mut ids = BTreeSet::new();
+    let mut views = BTreeSet::new();
     for scene in scenes {
         if !ids.insert(scene.id) {
             return Err("Duplicate scene ID.".into());
         }
         scene.validate()?;
+        if let Some(registry) = &scene.views {
+            registry.validate(scene.crop, &mut views)?;
+        }
     }
     Ok(())
 }
@@ -322,6 +331,7 @@ impl Command for CreateScene {
             return Err(CommandError::Other("Duplicate scene ID.".into()));
         }
         if scene.revision != 1
+            || scene.views.is_some()
             || scene.project_crs != project.crs
             || !scene.surface.is_current(project)
         {
@@ -417,3 +427,6 @@ impl Command for RenameScene {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod view_tests;

@@ -71,6 +71,7 @@ mod print_delivery;
 mod proposal;
 mod publish;
 mod scene;
+mod scene_view;
 mod terrain;
 
 #[derive(Parser)]
