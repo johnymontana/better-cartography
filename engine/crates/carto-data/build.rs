@@ -96,7 +96,7 @@ fn mac_static_duckdb() {
                 .is_file(),
         "carto-data: --cfg carto_duckdb_static needs the variables printed by deps/duckdb/build-macos.sh env"
     );
-    for library in ["c++", "geos_c", "geos", "sqlite3", "expat", "z"] {
+    for library in ["c++", "gdal", "geos_c", "geos", "sqlite3", "expat", "z"] {
         println!("cargo:rustc-link-lib={library}");
     }
 }
