@@ -10,24 +10,50 @@ import XCTest
 /// One cold application visit followed by nine reopens. Run on an idle Mac
 /// with the same seeded sample and screen. Do not clear the system file cache.
 extension StudioSmokeTests {
+    // XCTest can keep AppKit's deferred tracking and focus updates in its
+    // outer pool for the whole async test. Pump the main run loop inside a
+    // pool per visit so those references drain before measuring teardown.
     @MainActor
-    func testStudioPerformance() async throws {
+    private func studioVisit<T>(_ work: @escaping @MainActor () async throws -> T) throws -> T {
+        try autoreleasepool {
+            let finished = expectation(description: "Complete Studio visit")
+            var result: Result<T, Error>?
+            let visit = Task { @MainActor in
+                defer { finished.fulfill() }
+                do {
+                    result = .success(try await work())
+                } catch {
+                    result = .failure(error)
+                }
+            }
+            defer { visit.cancel() }
+            wait(for: [finished], timeout: 900)
+            return try XCTUnwrap(result).get()
+        }
+    }
+
+    @MainActor
+    func testStudioPerformance() throws {
         let root = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let type = "com.bettercartography.bcarto.project"
         let file = root.appending(path: "Performance.bcarto")
         // Activate the XCTest host before creating the first window.
         // Activating with the initial document partially constructed keeps
         // its SwiftUI roots in the launch autorelease pool for the test.
-        try await StudioSample.activateHost()
-        try await Task.sleep(for: .milliseconds(500))
-        let title = try await performanceSheet(file: file)
+        let title = try studioVisit {
+            try await StudioSample.activateHost()
+            try await Task.sleep(for: .milliseconds(500))
+            return try await self.performanceSheet(file: file)
+        }
         var samples: [[String: Double]] = []
         let visits = NSHashTable<AnyObject>.weakObjects()
         for cycle in 1...10 {
-            var row = try await exerciseStudioCycle(cycle, root: root, file: file, type: type, title: title, visits: visits)
+            var row = try studioVisit {
+                try await self.exerciseStudioCycle(cycle, root: root, file: file, type: type, title: title, visits: visits)
+            }
             // Check live objects separately from the process allocator's
             // high-water mark. Leave one run-loop turn for window teardown.
-            try await Task.sleep(for: .milliseconds(250))
+            try studioVisit { try await Task.sleep(for: .milliseconds(250)) }
             // A snapshot of the weak table temporarily owns every survivor.
             // Release it before the next visit, even in a long XCTest event.
             row["liveAfterClose"] = autoreleasepool { Double(visits.allObjects.count) }
@@ -37,7 +63,7 @@ extension StudioSmokeTests {
             print("Studio cycle", cycle, row)
         }
         XCTAssertEqual(samples.count, 10)
-        try await Task.sleep(for: .seconds(1))
+        try studioVisit { try await Task.sleep(for: .seconds(1)) }
         XCTAssertTrue(visits.allObjects.isEmpty, "Closed projects retained: \(visits.allObjects.map { String(describing: Swift.type(of: $0)) })")
     }
 

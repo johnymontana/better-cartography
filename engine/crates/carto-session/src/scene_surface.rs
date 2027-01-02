@@ -38,6 +38,12 @@ pub struct SceneWindow {
 /// subsequent centres advance east and south by resolution_m * stride.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SceneSurface {
+    /// In-memory owner and data epoch for combining independently read levels.
+    /// A reopened package can have identical persistent IDs and revisions.
+    #[serde(skip)]
+    pub incarnation_id: uuid::Uuid,
+    #[serde(skip)]
+    data: Option<crate::DataVersion>,
     pub scene_id: String,
     pub revision: u64,
     pub generation: String,
@@ -205,7 +211,9 @@ enum SurfaceTask {
     Inspect {
         inline: bool,
     },
-    Preview,
+    Preview {
+        focus: Option<SceneWindow>,
+    },
     Compare,
     Routes {
         lettering: bool,
@@ -230,6 +238,10 @@ enum SurfaceTask {
     },
 }
 
+fn has_features(scene: &Scene) -> bool {
+    scene.features.iter().any(|f| f.visible && !f.suppressed)
+}
+
 struct Proof {
     owner: AgentDocumentControl,
     agent: Option<AgentRunControl>,
@@ -237,11 +249,18 @@ struct Proof {
     control: TerrainReadControl,
     scene: Scene,
     revision: u64,
+    data: Option<crate::DataVersion>,
     _memory: TerrainMemoryReservation,
+}
+
+struct FocusRead {
+    window: SceneWindow,
+    appearance: Option<crate::scene_appearance::AppearanceCapture>,
 }
 
 pub struct SceneSurfaceSnapshot {
     separate_water: bool,
+    focus: Option<FocusRead>,
     appearance: Option<crate::scene_appearance::AppearanceCapture>,
     features: Option<crate::scene_feature::FeatureCapture>,
     proof: Proof,
@@ -391,7 +410,12 @@ impl Session {
             }
             _ => lattice(grid, scene.crop, window)?,
         };
+        let focus = match &task {
+            SurfaceTask::Preview { focus: Some(w) } => Some(lattice(grid, scene.crop, Some(*w))?.0),
+            _ => None,
+        };
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
+        let charge = |w: SceneWindow| bytes + u64::from(w.width) * u64::from(w.height) * 25;
         // Filter bindings before capturing a table, compiling SQL or obtaining
         // a water mask request. Retain the original scene for admission.
         let selected = if let SurfaceTask::Glb {
@@ -425,14 +449,12 @@ impl Session {
                     ..
                 }
         );
-        let objects = if vectors && inputs.features.iter().any(|f| f.visible && !f.suppressed) {
+        let objects = if vectors && has_features(inputs) {
             16 * 1024 * 1024
         } else {
             0
         };
-        let memory = control.reserve_bytes(
-            bytes + objects + u64::from(window.width) * u64::from(window.height) * 25,
-        )?;
+        let memory = control.reserve_bytes(charge(window) + focus.map_or(0, charge) + objects)?;
         if !scene.surface.is_current(&self.project) {
             return Err(problem(
                 "/scene_id",
@@ -453,6 +475,15 @@ impl Session {
             None
         } else {
             self.capture_scene_appearance(inputs, document)?
+        };
+        // A focus patch exists only for Preview, which never filters inputs.
+        let focus = if let Some(window) = focus {
+            Some(FocusRead {
+                window,
+                appearance: self.capture_scene_appearance(inputs, document)?,
+            })
+        } else {
+            None
         };
         let features = if vectors {
             let held = match &task {
@@ -502,7 +533,7 @@ impl Session {
                 "Build private scene test",
                 false,
             ),
-            SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene", true),
+            SurfaceTask::Preview { .. } => ("terrain.scene.preview", "Preview terrain scene", true),
             SurfaceTask::Compare => (
                 "art.terrain_frame.preview_cameras",
                 "Compare terrain cameras",
@@ -552,6 +583,7 @@ impl Session {
         };
         Ok(Started::New(SceneSurfaceSnapshot {
             separate_water: selected.is_some(),
+            focus,
             appearance,
             features,
             proof: Proof {
@@ -561,6 +593,7 @@ impl Session {
                 control,
                 scene: scene.clone(),
                 revision: expected_revision,
+                data: self.mask_version(),
                 _memory: memory,
             },
             check: TerrainSourceCheck::new(document.clone(), self.terrain_assets.clone())
@@ -641,38 +674,75 @@ impl SceneSurfaceSnapshot {
     }
 
     pub fn prepare(self) -> Result<PreparedSceneSurface, SessionError> {
-        self.prepare_with_routes(None)
+        self.prepare_windows(None).map(|(surface, _)| surface)
     }
 
     fn prepare_with_routes(
-        mut self,
+        self,
         routes: Option<&mut scene_routes::RouteMeasures>,
     ) -> Result<PreparedSceneSurface, SessionError> {
+        self.prepare_windows(routes).map(|(surface, _)| surface)
+    }
+
+    // Both reads use one cancellation lease, provider, source proof and job.
+    fn prepare_windows(
+        mut self,
+        routes: Option<&mut scene_routes::RouteMeasures>,
+    ) -> Result<(PreparedSceneSurface, Option<SceneSurface>), SessionError> {
         let control = &self.proof.control;
         self.job
             .start_unless_cancelled(&|| control.check_cancelled().is_err())?;
-        let (sources, result) = match self.read(routes) {
+        let (sources, result, focus) = match self.read(routes) {
             Ok(pair) => pair,
             Err(e) => return self.job.finish(Err(e), Vec::new(), None),
         };
-        Ok(PreparedSceneSurface {
-            proof: self.proof,
-            sources,
-            result,
-            job: self.job,
-        })
+        Ok((
+            PreparedSceneSurface {
+                proof: self.proof,
+                sources,
+                result,
+                job: self.job,
+            },
+            focus,
+        ))
     }
 
     fn read(
         &mut self,
         routes: Option<&mut scene_routes::RouteMeasures>,
-    ) -> Result<(PreparedTerrainSources, SceneSurface), SessionError> {
+    ) -> Result<(PreparedTerrainSources, SceneSurface, Option<SceneSurface>), SessionError> {
         let proof = &self.proof;
         let control = &proof.control;
         proof.lease.check()?;
         self.job.progress("verify", 0, None);
         let sources = self.check.prepare(control)?;
         let mut provider = NativeElevationProvider::open(&sources.sources, control)?;
+        let result = self.read_window(&mut provider, routes)?;
+        // The overview read took the feature capture. The native patch reads
+        // terrain and appearance only, so it has no route measures to fill.
+        let focus = if let Some(focus) = self.focus.take() {
+            self.window = focus.window;
+            self.stride = 1;
+            self.appearance = focus.appearance;
+            Some(self.read_window(&mut provider, None)?)
+        } else {
+            None
+        };
+        provider.check_sources()?;
+        sources
+            .sources
+            .check_source_revisions(&self.proof.control)?;
+        Ok((sources, result, focus))
+    }
+
+    fn read_window(
+        &mut self,
+        provider: &mut NativeElevationProvider,
+        routes: Option<&mut scene_routes::RouteMeasures>,
+    ) -> Result<SceneSurface, SessionError> {
+        let proof = &self.proof;
+        let control = &proof.control;
+        proof.lease.check()?;
         let grid = &proof.scene.surface.grid;
         let w = self.window;
         let [easting_m, northing_m] = grid
@@ -724,6 +794,8 @@ impl SceneSurfaceSnapshot {
             rgba.extend_from_slice(&pixel);
         }
         let mut result = SceneSurface {
+            incarnation_id: proof.owner.incarnation_id(),
+            data: proof.data,
             textures: None,
             features: Vec::new(),
             feature_version: None,
@@ -746,16 +818,14 @@ impl SceneSurfaceSnapshot {
         };
         if let Some(appearance) = self.appearance.take() {
             self.job.progress("appearance", 0, None);
-            appearance.apply(&mut result, &mut provider, control, self.separate_water)?;
+            appearance.apply(&mut result, provider, control, self.separate_water)?;
         }
         if let Some(features) = self.features.take() {
             self.job.progress("features", 0, None);
             result.feature_version = Some(features.version);
             result.features = features.read(&proof.scene, control, routes)?;
         }
-        provider.check_sources()?;
-        sources.sources.check_source_revisions(control)?;
-        Ok((sources, result))
+        Ok(result)
     }
 }
 

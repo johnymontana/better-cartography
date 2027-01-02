@@ -60,7 +60,8 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             "job_id":job.as_str(), "scene_id":id, "revision":rev,
             "width":PREVIEW_WIDTH,"height":PREVIEW_HEIGHT,"camera":frame.camera,
             "hit":pixel.and_then(|(x,y)|image.pick(x,y)),
-            "spacing_m":image.spacing_m,"render_micros":image.render_micros,
+            "spacing_m":image.spacing_m,"focus_spacing_m":image.focus_spacing_m,
+            "render_micros":image.render_micros,
             "reserved_bytes":image.reserved_bytes,
             "triangles":image.triangles(),"backend":image.backend(),"warning":image.warning(),
         }),
@@ -235,6 +236,8 @@ mod tests {
             panic!("{outcome:?}")
         };
         assert_eq!(result["camera"]["heading_deg"], 270.);
+        assert!(result["spacing_m"].as_f64().unwrap() > 0.);
+        assert_eq!(result.get("focus_spacing_m"), Some(&json!(null)));
         args["tilted"] = json!(true);
         let conflict = InvokeRequest::new("terrain.scene.preview", args);
         assert!(!matches!(
