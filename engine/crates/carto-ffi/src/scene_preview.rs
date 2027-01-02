@@ -13,6 +13,9 @@ pub struct ScenePreviewImage {
     pub width: u32,
     pub height: u32,
     pub triangles: u32,
+    pub reserved_bytes: u64,
+    pub render_micros: u64,
+    pub spacing_m: f64,
     pub backend: String,
     pub warning: Option<String>,
     pub rgba: Vec<u8>,
@@ -20,6 +23,20 @@ pub struct ScenePreviewImage {
 
 #[uniffi::export]
 impl SceneSurfaceRead {
+    pub fn scene_id(&self) -> String {
+        self.grid.scene_id.clone()
+    }
+
+    pub fn refinement_window(&self, pose: crate::SavedViewPose) -> Option<crate::SceneReadWindow> {
+        self.grid
+            .refinement_window(PreviewPose::View(pose.into()))
+            .map(|w| crate::SceneReadWindow {
+                x: w.x,
+                y: w.y,
+                width: w.width,
+                height: w.height,
+            })
+    }
     pub fn preview(
         &self,
         tilted: bool,
@@ -43,6 +60,9 @@ impl ScenePreviewRead {
             width: PREVIEW_WIDTH,
             height: PREVIEW_HEIGHT,
             triangles: image.triangles(),
+            reserved_bytes: image.reserved_bytes,
+            render_micros: image.render_micros,
+            spacing_m: image.spacing_m,
             backend: image.backend().into(),
             warning: image.warning().map(str::to_owned),
             rgba: image.rgba().to_vec(),

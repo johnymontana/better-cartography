@@ -120,9 +120,19 @@ impl Session {
         request: JobRequest,
     ) -> Result<Started<(JobId, SceneFrame)>, SessionError> {
         let control = TerrainReadControl::new(256 * 1024 * 1024)?;
+        let detail = scene_id
+            .parse()
+            .ok()
+            .and_then(|id| self.project.scene(id))
+            .and_then(|scene| {
+                let grid = &scene.surface.grid;
+                let (w, stride) = super::lattice(grid, scene.crop, None).ok()?;
+                let center = grid.center(i64::from(w.x), i64::from(w.y)).ok()?;
+                super::refinement::detail_window(pose, w, stride, center, grid.resolution_m)
+            });
         let snapshot = match self.capture_scene_surface(
             scene_id,
-            None,
+            detail,
             revision,
             control.clone(),
             request,

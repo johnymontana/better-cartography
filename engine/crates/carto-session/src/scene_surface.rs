@@ -167,6 +167,7 @@ fn datum(scene: &Scene) -> Result<Option<String>, SessionError> {
 }
 
 mod preview;
+mod refinement;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 
 enum SurfaceTask {

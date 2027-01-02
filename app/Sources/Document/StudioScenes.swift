@@ -12,6 +12,10 @@ final class StudioSceneModel {
     private var catalogOwner: DocumentLifecycleControl?
     private(set) var loadError: String?
     var selection: String?
+    var viewing = false
+    // The viewport owns its render. A hidden window must be able to cancel
+    // it immediately, before SwiftUI tears down the outgoing view.
+    @ObservationIgnored weak var activePreview: StudioPreviewModel?
     var editor: StudioSceneEditor?
     private var resume: (name: String, owner: DocumentLifecycleControl)?
     private(set) var active = false
@@ -31,7 +35,11 @@ final class StudioSceneModel {
         }
     }
 
-    func deactivate() { active = false }
+    func deactivate() {
+        activePreview?.stop()
+        activePreview = nil
+        active = false
+    }
 
     func refresh() {
         guard active else { return }
@@ -167,7 +175,6 @@ struct StudioScenes: View {
     @Bindable var model: StudioSceneModel
     let showMap: () -> Void
     let importTerrain: () -> Void
-    @State private var viewing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -196,14 +203,14 @@ struct StudioScenes: View {
                 } else if let scene = model.selected {
                     VStack(spacing: 0) {
                         HStack {
-                            Picker("Scene workspace", selection: $viewing) {
+                            Picker("Scene workspace", selection: $model.viewing) {
                                 Text("Summary & Surface").tag(false)
                                 Text("View").tag(true)
                             }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 288)
                             Spacer()
                             StudioSceneLinks(model: model, scene: scene)
                         }.padding(.horizontal, 16).padding(.top, 10)
-                        if viewing, model.active, scene.sourceCurrent, let catalog = model.catalog {
+                        if model.viewing, model.active, scene.sourceCurrent, let catalog = model.catalog {
                             StudioScenePreview(model: model, scene: scene, revision: catalog.revision)
                                 .id("\(scene.sceneId)-\(model.document.engine.documentLifecycleControl().incarnationId())")
                         } else {

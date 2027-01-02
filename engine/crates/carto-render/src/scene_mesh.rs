@@ -1,6 +1,7 @@
 //! Bounded 3D preview presentation. The CPU compiler resolves one physical
 //! depth and primitive per sample before the existing image IR reaches Skia.
 //! No map cache entry, page or final-quality raster is constructed here.
+mod admission;
 use crate::RenderError;
 pub use carto_core::scene_mesh::{SceneCamera, SceneHit, SurfaceGrid};
 use carto_core::{
@@ -17,6 +18,11 @@ pub struct ScenePreview {
     solution: ResolvedSurface,
     pixels: ImagePixels,
     warning: Option<String>,
+    /// Conservative admission charge, distinct from measured process RSS.
+    pub reserved_bytes: u64,
+    /// Mesh solve through presentation and readback, excluding source I/O.
+    pub render_micros: u64,
+    pub spacing_m: f64,
 }
 
 impl ScenePreview {
@@ -61,12 +67,42 @@ pub fn render_preview(
     height: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<ScenePreview, RenderError> {
+    render_with(
+        grid,
+        camera,
+        width,
+        height,
+        cancelled,
+        |list, width, height| {
+            let _fence_slot = admission::GPU
+                .try_take(1)
+                .ok_or_else(|| RenderError::Gpu("Metal preview queue is busy".into()))?;
+            present(list, width, height)
+        },
+    )
+}
+
+fn render_with(
+    grid: SurfaceGrid<'_>,
+    camera: SceneCamera,
+    width: u32,
+    height: u32,
+    cancelled: impl Fn() -> bool,
+    submit: impl FnOnce(&DisplayList, u32, u32) -> Result<Vec<u8>, RenderError>,
+) -> Result<ScenePreview, RenderError> {
     if cancelled() {
         return Err(RenderError::Build("Scene preview cancelled.".into()));
     }
+    let start = std::time::Instant::now();
+    let _worker = admission::CPU.try_take(1).ok_or_else(|| {
+        RenderError::Build("Two terrain previews already running. Retry when one completes.".into())
+    })?;
     let bytes = grid
         .preview_bytes(width, height)
         .map_err(RenderError::Geometry)?;
+    let retained = admission::FRAMES.try_take(bytes).ok_or_else(|| {
+        RenderError::Build("Preview memory is full. Close another preview and retry.".into())
+    })?;
     let reservation = carto_terrain::process_terrain_budget()
         .and_then(|budget| {
             budget
@@ -75,7 +111,7 @@ pub fn render_preview(
                 .reserve_bytes(bytes)
         })
         .map_err(|e| RenderError::Build(e.to_string()))?;
-    let owner = Arc::new(reservation);
+    let owner = Arc::new((reservation, retained));
     let mut solution =
         resolve_surface(grid, camera, width, height, &cancelled).map_err(RenderError::Geometry)?;
     let reference = ImagePixels::with_terrain_owner(
@@ -87,7 +123,7 @@ pub fn render_preview(
     if cancelled() {
         return Err(RenderError::Build("Scene preview cancelled.".into()));
     }
-    let result = present(&list, width, height);
+    let result = submit(&list, width, height);
     if cancelled() {
         return Err(RenderError::Build("Scene preview cancelled.".into()));
     }
@@ -111,6 +147,9 @@ pub fn render_preview(
         solution,
         pixels,
         warning,
+        reserved_bytes: bytes,
+        render_micros: start.elapsed().as_micros() as u64,
+        spacing_m: grid.step_m,
     })
 }
 
@@ -167,6 +206,35 @@ mod tests {
             let resolved = resolve_surface(grid, camera, 160, 120, || false).unwrap();
             let preview = render_preview(grid, camera, 160, 120, || false).unwrap();
             assert_eq!(preview.rgba(), resolved.rgba);
+            let failed = render_with(
+                grid,
+                camera,
+                160,
+                120,
+                || false,
+                |_, _, _| Err(RenderError::Gpu("test device disconnected".into())),
+            )
+            .unwrap();
+            assert!(
+                failed
+                    .warning()
+                    .unwrap()
+                    .contains("test device disconnected")
+            );
+            assert_eq!(failed.rgba(), resolved.rgba);
+            let closed = std::cell::Cell::new(false);
+            let late = render_with(
+                grid,
+                camera,
+                160,
+                120,
+                || closed.get(),
+                |_, _, _| {
+                    closed.set(true);
+                    Ok(resolved.rgba.clone())
+                },
+            );
+            assert!(late.unwrap_err().to_string().contains("cancelled"));
             assert_eq!(preview.triangles(), 4);
             assert_eq!(preview.pick(0, 0), None);
             assert!(preview.pick(80, 60).is_some());

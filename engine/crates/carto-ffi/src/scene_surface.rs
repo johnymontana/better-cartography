@@ -8,6 +8,7 @@ use carto_session::scene_surface::{SceneSurface, SceneWindow};
 #[derive(uniffi::Object)]
 pub struct SceneSurfaceRead {
     pub(crate) grid: SceneSurface,
+    _retained: carto_session::terrain::TerrainMemoryReservation,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Record)]
@@ -111,8 +112,11 @@ impl Engine {
                 control.control.clone(),
             )
         })?;
-        let prepared = capture.prepare()?;
+        let (prepared, retained) = capture.prepare()?.reserve_cache()?;
         let grid = self.with(|session| session.finish_scene_surface(prepared))?;
-        Ok(Arc::new(SceneSurfaceRead { grid }))
+        Ok(Arc::new(SceneSurfaceRead {
+            grid,
+            _retained: retained,
+        }))
     }
 }

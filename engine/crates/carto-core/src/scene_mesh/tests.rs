@@ -294,3 +294,59 @@ fn transient_navigation_preserves_heading_and_reverses_ground_pan() {
     assert!(back.navigate(0., 0., 0., 0., 0.).is_err());
     assert!(back.navigate(f64::NAN, 0., 0., 0., 1.).is_err());
 }
+
+#[test]
+fn moving_native_windows_match_dense_reference_across_shared_edges_and_holes() {
+    // Windows move by four cells. Both include a halo so the shared
+    // boundary at x=8 gets the same incident geometry and normals.
+    let render = |lo: u32, hi: u32| {
+        let heights: Vec<_> = (0..17)
+            .flat_map(|y| {
+                (lo..=hi).map(move |x| {
+                    (!(x == 8 && y == 9)).then_some(((x * x + y * x + y * y) % 19) as f32)
+                })
+            })
+            .collect();
+        let pixels = [96, 175, 153, 255].repeat(heights.len());
+        let grid = SurfaceGrid {
+            baked: false,
+            west_m: f64::from(lo),
+            north_m: 16.,
+            step_m: 1.,
+            width: hi - lo + 1,
+            height: 17,
+            elevations_m: &heights,
+            rgba: &pixels,
+        };
+        let pose = SceneCamera {
+            target_e_m: 8.,
+            target_n_m: 8.,
+            width_m: 4.,
+            ..camera()
+        };
+        resolve_surface(grid, pose, 128, 128, || false).unwrap()
+    };
+    let dense = render(0, 16);
+    for subset in [render(0, 12), render(4, 16)] {
+        assert_eq!(subset.rgba, dense.rgba);
+        assert_eq!(subset.depth, dense.depth);
+        assert!(subset.pick(64, 96).is_none());
+    }
+}
+
+#[test]
+fn stop_is_polled_inside_large_triangles_and_staging_is_budgeted() {
+    let polls = std::cell::Cell::new(0);
+    let view = SceneCamera {
+        width_m: 0.25,
+        target_e_m: 100.5,
+        target_n_m: 201.5,
+        ..camera()
+    };
+    let result = resolve_surface(ramp(), view, 1920, 1080, || {
+        polls.set(polls.get() + 1);
+        polls.get() == 8
+    });
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert!(ramp().preview_bytes(1920, 1080).unwrap() >= 1920 * 1080 * 48);
+}
