@@ -5,6 +5,43 @@ import Testing
 @testable import CartoAgent
 
 struct ProposalRoutingTests {
+    @Test func reviewedWidthAllowsOnlyTheExactCheckedPatchOnce() throws {
+        let manifest = try CapabilityManifest(json: Engine().capabilitiesJson())
+        let proposal = try #require(manifest.row(id: "agent.proposal.begin"))
+        let direct = try #require(manifest.row(id: "style.simple.set"))
+        let sql = #"CASE WHEN "name" = 'Café' THEN CAST(1.2 AS DOUBLE) ELSE 0.8 END"#
+        let width = ReviewedStrokeWidth(revision: 9, layer: "Lines", rule: 0, pass: 2, points: 1.2, expression: sql)
+        let turn = TurnContext(runID: UUID(), startingRevision: 9)
+        let args = #"{"base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"Lines","width":1.2}}]}"#
+        #expect(turn.reviewArguments(for: proposal.id, json: args) == args)
+        turn.requireWidthProposal(width)
+        func refused(_ input: String) -> Bool {
+            let json = turn.reviewArguments(for: proposal.id, json: input)
+            return turn.collaborationRefusal(row: proposal, argumentsJSON: json)?.tag == "denied"
+        }
+        #expect(turn.collaborationRefusal(row: direct, argumentsJSON: args)?.tag == "denied")
+        for (old, new) in [("Lines", "Roads"), ("1.2", "2.4"), ("9", "8"), ("1.2", "1.2,\"fill\":\"#115577\""),
+                           ("\"steps\":", "\"alternative_steps\":[],\"steps\":"),
+                           ("\"steps\":[", "\"steps\":[{},")] {
+            #expect(refused(args.replacingOccurrences(of: old, with: new)))
+        }
+        let text = #"{"base_revision":9,"steps":[{"operation":"style.simple.set","arguments":"{\"layer_id\":\"Lines\",\"width\":1.2}"}]}"#
+        let scoped = turn.reviewArguments(for: proposal.id, json: text)
+        let payload = try JSONValue.parse(scoped)
+        let step = try #require(payload["steps"]?.arrayValue?.first)
+        #expect(step["operation"] == .string("layer.style.set_patch"))
+        let patch = try #require(step["arguments"]?["patch"]?.arrayValue?.first)
+        #expect(patch["path"] == .string("/rules/0/symbol/layers/2/width"))
+        #expect(patch["value"]?["sql"] == .string(sql))
+        #expect(refused(scoped.replacingOccurrences(of: "Café", with: "Cafe\u{301}")))
+        #expect(refused(scoped.replacingOccurrences(of: "/width", with: "/color")))
+        #expect(!refused(args))
+        #expect(refused(args))
+        let moved = TurnContext(runID: UUID(), startingRevision: 10)
+        moved.requireWidthProposal(width)
+        #expect(moved.collaborationRefusal(row: proposal, argumentsJSON: scoped)?.tag == "denied")
+    }
+
     @Test func reprepareAllowsOnlyTheOriginalStepOnceAtTheReviewedRevision() throws {
         let manifest = try CapabilityManifest(json: Engine().capabilitiesJson())
         let row = try #require(manifest.row(id: "agent.proposal.begin"))
