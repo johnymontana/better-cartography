@@ -69,6 +69,7 @@ mod page_north_arrow;
 mod page_scale_bar;
 mod print_delivery;
 mod proposal;
+mod publish;
 mod scene;
 mod scene_feature;
 mod scene_links;
@@ -92,6 +93,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Verify and query published maps.
+    Publish {
+        #[command(subcommand)]
+        action: publish::PublishAction,
+    },
+    /// Describe and generate field return files.
+    Field {
+        #[command(subcommand)]
+        action: publish::FieldAction,
+    },
     /// Inspect print findings at one package revision.
     Preflight {
         package: PathBuf,
@@ -1648,6 +1659,8 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let events = cli.events;
     match cli.command {
+        Command::Publish { action } => publish::run(action)?,
+        Command::Field { action } => publish::run_field(action)?,
         Command::Terrain { action } => terrain::run(action, events)?,
         Command::Package {
             action: PackageAction::Check { package, json },
@@ -4859,7 +4872,18 @@ mod capability_coverage {
         // #331: executable/configuration selection belongs to the trusted eval
         // caller. It is harness orchestration, not a model-callable operation;
         // exposing arbitrary executable paths would create an inference escape.
-        let host_harness_only = BTreeSet::from(["eval run"]);
+        // #1547: seven owner-approved CLI-only format 1.0 conformance tools.
+        // Transfer inspect and describe to their rows in #1552 and #1559.
+        let host_harness_only = BTreeSet::from([
+            "eval run",
+            "publish inspect",
+            "publish render",
+            "publish locate",
+            "publish identify",
+            "publish make-fixtures",
+            "field describe",
+            "field make-fixture",
+        ]);
         for path in &host_harness_only {
             assert!(all.contains(*path), "stale host-harness exception: {path}");
             assert!(
