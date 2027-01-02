@@ -51,7 +51,9 @@ fn bounded(f: impl FnOnce() + Send + 'static) {
         let _ = done.send(());
     });
     receiver
-        .recv_timeout(Duration::from_secs(5))
+        // Catches a deadlock, not slowness: a loaded Mac takes about 4 s for the
+        // longest of these tests.
+        .recv_timeout(Duration::from_secs(60))
         .expect("controller operation deadlocked");
 }
 
