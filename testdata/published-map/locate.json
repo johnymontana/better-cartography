@@ -1,0 +1,113 @@
+[
+  {
+    "file": "two-frame.bcmap",
+    "lat": 43.5,
+    "lon": -110.5,
+    "expected": [
+      {
+        "sheet": 1,
+        "frame": "view",
+        "x": 22.0,
+        "y": 12.0,
+        "tie": "exact",
+        "accuracy": {
+          "tolerance_m": 0.05,
+          "registration_m": 0.0,
+          "drawn_data_offset_m": 0.0,
+          "datum_m": 0.0,
+          "datum_operation": "Identity"
+        }
+      },
+      {
+        "sheet": 1,
+        "frame": "inset",
+        "x": 35.5,
+        "y": 5.0,
+        "tie": "exact",
+        "accuracy": {
+          "tolerance_m": 0.05,
+          "registration_m": 0.0,
+          "drawn_data_offset_m": 0.0,
+          "datum_m": 0.0,
+          "datum_operation": "Identity"
+        }
+      }
+    ]
+  },
+  {
+    "file": "two-frame.bcmap",
+    "lat": 43.51,
+    "lon": -110.52,
+    "expected": [
+      {
+        "sheet": 1,
+        "frame": "view",
+        "x": 2.0,
+        "y": 2.000000000007276,
+        "tie": "exact",
+        "accuracy": {
+          "tolerance_m": 0.05,
+          "registration_m": 0.0,
+          "drawn_data_offset_m": 0.0,
+          "datum_m": 0.0,
+          "datum_operation": "Identity"
+        }
+      },
+      {
+        "sheet": 1,
+        "frame": "inset",
+        "x": 28.681818181816197,
+        "y": 1.6666666666678793,
+        "tie": "exact",
+        "accuracy": {
+          "tolerance_m": 0.05,
+          "registration_m": 0.0,
+          "drawn_data_offset_m": 0.0,
+          "datum_m": 0.0,
+          "datum_operation": "Identity"
+        }
+      }
+    ]
+  },
+  {
+    "file": "two-frame.bcmap",
+    "lat": 43.511,
+    "lon": -110.492,
+    "expected": [
+      {
+        "sheet": 1,
+        "frame": "view",
+        "x": 29.999999999985448,
+        "y": 1.0,
+        "tie": "exact",
+        "accuracy": {
+          "tolerance_m": 0.05,
+          "registration_m": 0.0,
+          "drawn_data_offset_m": 0.0,
+          "datum_m": 0.0,
+          "datum_operation": "Identity"
+        }
+      },
+      {
+        "sheet": 1,
+        "frame": "inset",
+        "x": 38.227272727272066,
+        "y": 1.3333333333321207,
+        "tie": "exact",
+        "accuracy": {
+          "tolerance_m": 0.05,
+          "registration_m": 0.0,
+          "drawn_data_offset_m": 0.0,
+          "datum_m": 0.0,
+          "datum_operation": "Identity"
+        }
+      }
+    ]
+  },
+  {
+    "file": "two-frame.bcmap",
+    "lat": 0.0,
+    "lon": 0.0,
+    "expected": []
+  }
+]
