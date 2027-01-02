@@ -32,6 +32,11 @@ round trips on iOS 26.5. The Mac CLI opened both outputs. The simulator data and
 suites still had failures. This remains stopgap evidence under PL-50. The development
 Mac now also has the iOS 27.3 simulator runtime (`24C64`).
 
+**Format 1.0, 2027-01-01.** The owner [confirmed both file types and froze the format](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503).
+The [published-map contract](design/published-map.md) records the layouts and compatibility
+rules. For the original zoom requirement below, the default keeps type and linework sharp
+through 4× on a 3× phone and shows the 8× limit. Reader verification remains separate.
+
 ## State on 2026-12-31
 
 | | State |
@@ -382,29 +387,26 @@ export-compliance answer and pricing.
 
 ## Decisions waiting for the owner
 
-These are the open questions of the three designs, with each design's recommendation. They are
-not decided. They are numbered as in [ADR 0019](adr/0019-iphone-reader-and-ipad-authoring.md),
-*Open owner decisions*; this table adds what each one blocks. Fixed decisions are under *What
-the owner decided* and are not repeated.
+These questions were open at handover. Check the linked issues for subsequent decisions.
+The numbers follow [ADR 0019](adr/0019-iphone-reader-and-ipad-authoring.md).
 
 Each open decision is also an issue in milestone 22, titled `[iOS OD nn] Owner decision: …`, and
 the slices cite those ids. [The roadmap](design/ios-roadmap.md) maps the OD ids to the numbers
-used here, gives the issue numbers and says which slices each decision holds. Three hold work
-that could otherwise start soon: OD 07 (#1510, spatial sharing the engine's GDAL and PROJ) holds
-F 05; OD 06 (#1509, the file names and the format freeze) holds R 05; OD 11 (#1514, the Mac's
-document identity at open) holds P 06. OD 08 (#1511, signing and test devices) holds every
+used here, gives the issue numbers and says which slices each decision holds. OD 06 (#1509)
+is closed. OD 07 (#1510, spatial sharing the engine's GDAL and PROJ) holds F 05 and OD 11
+(#1514, the Mac's document identity at open) holds P 06. OD 08 (#1511, signing and test devices) holds every
 device step, first the sync test.
 
 **Published map and Reader**
 
 | | Decision | Recommendation | Blocks |
 |---|---|---|---|
-| 1 | Does "sharp to a stated depth" meet requirement (a)? A baked raster is sharp, by default, to 4× magnification on a 3× phone, and the Reader stops at 8×; relief is limited by the DEM and engine caps. True any-zoom sharpness needs a later, optional vector plane (RD-D29). | Accept in writing. Otherwise: a higher default density (sharp to 6×, about 2.25 times the bytes), or wait for the vector plane, which depends on the foundation track. | The format freeze and every publish and Reader feature slice. |
+| 1 | Reader zoom | Accepted the 4× sharpness target and visible 8× limit on a 3× phone. Relief detail depends on the elevation data and engine limits. | Default fixed-sheet density of 12 px per point. |
 | 2 | Which data-rights classes gate a published map, and does a credit line drawn permanently by the Reader count as visible attribution (RD-D14, RD-D15, PM-17)? | `Printing(credits)` for pixels the engine renders from data; `Redistribution` for attribute values, titles and label strings; both for a tile service's own pixels; accept the Reader-drawn line. Confirm with counsel. | Coding the publish rights gate as final. |
 | 3 | Cut lines for the first App Store release: ladder view sheets in the publish UI, photos on notes, GPX export from the Reader. | Hold ladder sheets in the UI until spike S1 shows acceptable sizes; photos only if the field-data work is on schedule; GPX export in 1.1. | The scope of the publish UI and field-data slices. |
 | 4 | Which sample maps ship inside the Reader, and are their rights cleared? | A Natural Earth world map and the Tetons sample, both from public-domain sources; nothing made from restricted sources. | The Reader's submission. |
 | 5 | The wording that says the position dot is an aid, not a navigation instrument. | One plain sentence on the Position sheet and in the store text: the position depends on the phone's location accuracy and the map's registration, and must not be the only means of navigation where safety depends on it. | The Position sheet and the store text. |
-| 6 | File names and type identifiers: `.bcmap` as `com.bettercartography.bcmap`, `.bcfield` as `com.bettercartography.bcfield`. | Confirm. They follow `com.bettercartography.bcarto.project` and cannot change after the first release. | The format freeze and the type declarations. |
+| 6 | File names and type identifiers | Confirmed `.bcmap` as `com.bettercartography.bcmap` and `.bcfield` as `com.bettercartography.bcfield`. | Format 1.0 frozen in #1509. |
 | 7 | Onward sharing is advisory only, with no encryption or enforcement, and the file may carry an author-typed hint on where to return field data. | Accept both. | Two manifest fields of format 1.0. |
 | 8 | The default opener of a published map on an iPad with both apps. | The Reader, at owner rank; the iPad app imports the type at alternate rank (RD-D30). | The type declarations of both apps. |
 

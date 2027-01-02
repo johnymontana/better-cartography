@@ -1,0 +1,1009 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "type": "object",
+  "properties": {
+    "format": {
+      "$ref": "#/$defs/Format"
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "optional": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "map": {
+      "$ref": "#/$defs/Identity"
+    },
+    "writer": {
+      "$ref": "#/$defs/WriterInfo"
+    },
+    "color": {
+      "$ref": "#/$defs/Color"
+    },
+    "tile_px": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ToggleGroup"
+      },
+      "maxItems": 16
+    },
+    "label_policy": {
+      "$ref": "#/$defs/LabelPolicy"
+    },
+    "sheets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Sheet"
+      },
+      "minItems": 1,
+      "maxItems": 64
+    },
+    "legend": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LegendEntry"
+      }
+    },
+    "credits": {
+      "$ref": "#/$defs/Credits"
+    },
+    "return_hint": {
+      "type": "string"
+    },
+    "onward_sharing": {
+      "$ref": "#/$defs/Sharing"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "integrity": {
+      "$ref": "#/$defs/Integrity"
+    }
+  },
+  "required": [
+    "format",
+    "requires",
+    "optional",
+    "map",
+    "writer",
+    "color",
+    "tile_px",
+    "groups",
+    "label_policy",
+    "sheets",
+    "legend",
+    "credits",
+    "onward_sharing",
+    "findings",
+    "integrity"
+  ],
+  "$defs": {
+    "Format": {
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "major",
+        "minor"
+      ]
+    },
+    "Identity": {
+      "type": "object",
+      "properties": {
+        "map_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "document_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "profile_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "build_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sequence": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "published_at": {
+          "type": "string"
+        },
+        "content_language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "map_id",
+        "document_id",
+        "profile_id",
+        "build_id",
+        "sequence",
+        "fingerprint",
+        "title",
+        "published_at",
+        "content_language"
+      ]
+    },
+    "WriterInfo": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "proj": {
+          "type": "string"
+        },
+        "min_reader": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "engine",
+        "proj",
+        "min_reader"
+      ]
+    },
+    "Color": {
+      "type": "object",
+      "properties": {
+        "space": {
+          "type": "string"
+        },
+        "bits": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "space",
+        "bits"
+      ]
+    },
+    "ToggleGroup": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "default_on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "default_on"
+      ]
+    },
+    "LabelPolicy": {
+      "type": "string",
+      "enum": [
+        "placed_all_on"
+      ]
+    },
+    "Sheet": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/SheetKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reference_scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "background": {
+          "type": "string"
+        },
+        "level_choice": {
+          "$ref": "#/$defs/LevelChoice"
+        },
+        "max_upsample": {
+          "type": "number",
+          "format": "double"
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Level"
+          },
+          "minItems": 1,
+          "maxItems": 24
+        },
+        "planes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Plane"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "compose": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComposeStep"
+          }
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Frame"
+          }
+        },
+        "pick": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PickLayer"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "unit",
+        "size",
+        "background",
+        "level_choice",
+        "max_upsample",
+        "levels",
+        "planes",
+        "compose",
+        "frames",
+        "pick"
+      ]
+    },
+    "SheetKind": {
+      "type": "string",
+      "enum": [
+        "view",
+        "page"
+      ]
+    },
+    "LevelChoice": {
+      "type": "string",
+      "enum": [
+        "density",
+        "design_floor"
+      ]
+    },
+    "Level": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/LevelKind"
+        },
+        "design_scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "px_per_unit": {
+          "type": "number",
+          "format": "double"
+        },
+        "size_px": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "level",
+        "kind",
+        "px_per_unit",
+        "size_px"
+      ]
+    },
+    "LevelKind": {
+      "type": "string",
+      "enum": [
+        "built",
+        "overview"
+      ]
+    },
+    "Plane": {
+      "type": "object",
+      "properties": {
+        "plane": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "role": {
+          "$ref": "#/$defs/PlaneRole"
+        },
+        "alpha": {
+          "type": "boolean"
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "plane",
+        "role",
+        "alpha"
+      ]
+    },
+    "PlaneRole": {
+      "type": "string",
+      "enum": [
+        "base",
+        "group",
+        "always_on",
+        "mask"
+      ]
+    },
+    "ComposeStep": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "plane": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "if": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "plane"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "frame": {
+              "type": "string"
+            },
+            "mask": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ComposeStep"
+              }
+            }
+          },
+          "required": [
+            "frame",
+            "mask",
+            "steps"
+          ]
+        }
+      ]
+    },
+    "Frame": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "z": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "georef": {
+          "$ref": "#/$defs/FrameGeoref"
+        },
+        "opens_sheet": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "z",
+        "outline",
+        "georef"
+      ]
+    },
+    "FrameGeoref": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Reason"
+            },
+            "kind": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "lattice"
+            }
+          },
+          "$ref": "#/$defs/Georef",
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Reason": {
+      "type": "string",
+      "enum": [
+        "no_crs",
+        "no_operation",
+        "operation_area",
+        "author_disabled"
+      ]
+    },
+    "Tie": {
+      "type": "string",
+      "enum": [
+        "exact",
+        "approximate"
+      ]
+    },
+    "Crs": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "wkt2": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "wkt2"
+      ]
+    },
+    "Operation": {
+      "type": "object",
+      "properties": {
+        "pipeline": {
+          "type": "string"
+        },
+        "proj_version": {
+          "type": "string"
+        },
+        "proj_db_sha256": {
+          "type": "string"
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "area_of_use_wgs84": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "pipeline",
+        "proj_version",
+        "proj_db_sha256",
+        "grids",
+        "area_of_use_wgs84"
+      ]
+    },
+    "LatticeRef": {
+      "description": "Inputs are geographic for forward transforms and frame CRS for inverse.",
+      "type": "object",
+      "properties": {
+        "lattice": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "cols": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "encoding": {
+          "$ref": "#/$defs/Encoding"
+        }
+      },
+      "required": [
+        "lattice",
+        "cols",
+        "rows",
+        "encoding"
+      ],
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "lon0": {
+              "type": "number",
+              "format": "double"
+            },
+            "lat0": {
+              "type": "number",
+              "format": "double"
+            },
+            "dlon": {
+              "type": "number",
+              "format": "double"
+            },
+            "dlat": {
+              "type": "number",
+              "format": "double"
+            },
+            "lon_wrap": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "lon0",
+            "lat0",
+            "dlon",
+            "dlat",
+            "lon_wrap"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "x0": {
+              "type": "number",
+              "format": "double"
+            },
+            "y0": {
+              "type": "number",
+              "format": "double"
+            },
+            "dx": {
+              "type": "number",
+              "format": "double"
+            },
+            "dy": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "x0",
+            "y0",
+            "dx",
+            "dy"
+          ]
+        }
+      ]
+    },
+    "Encoding": {
+      "type": "string",
+      "enum": [
+        "f64le",
+        "f32le_offset"
+      ]
+    },
+    "Accuracy": {
+      "type": "object",
+      "properties": {
+        "tolerance_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "registration_m": {
+          "description": "Already includes the independently measured drawing offset.",
+          "type": "number",
+          "format": "double"
+        },
+        "drawn_data_offset_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "datum_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "datum_operation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tolerance_m",
+        "registration_m",
+        "drawn_data_offset_m",
+        "datum_operation"
+      ]
+    },
+    "Georef": {
+      "type": "object",
+      "properties": {
+        "tie": {
+          "$ref": "#/$defs/Tie"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "crs_to_sheet": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "operation": {
+          "$ref": "#/$defs/Operation"
+        },
+        "forward": {
+          "$ref": "#/$defs/LatticeRef"
+        },
+        "inverse": {
+          "$ref": "#/$defs/LatticeRef"
+        },
+        "accuracy": {
+          "$ref": "#/$defs/Accuracy"
+        }
+      },
+      "required": [
+        "tie",
+        "crs",
+        "crs_to_sheet",
+        "operation",
+        "forward",
+        "inverse",
+        "accuracy"
+      ]
+    },
+    "PickLayer": {
+      "type": "object",
+      "properties": {
+        "pick": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "frame": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grid_divisor": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "title_field": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        }
+      },
+      "required": [
+        "pick",
+        "frame",
+        "name",
+        "grid_divisor",
+        "title_field",
+        "fields"
+      ]
+    },
+    "Field": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ]
+    },
+    "LegendEntry": {
+      "type": "object",
+      "properties": {
+        "sheet": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "swatch": {
+          "type": "string"
+        },
+        "min_scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "max_scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "sheet",
+        "label",
+        "swatch"
+      ]
+    },
+    "Credits": {
+      "type": "object",
+      "properties": {
+        "on_map": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "full": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceCredit"
+          }
+        }
+      },
+      "required": [
+        "on_map",
+        "full"
+      ]
+    },
+    "SourceCredit": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "credit": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "credit",
+        "licence"
+      ]
+    },
+    "Sharing": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "ask_author",
+        "not_allowed"
+      ]
+    },
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FindingKind"
+        },
+        "code": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "code",
+        "subject",
+        "message"
+      ]
+    },
+    "FindingKind": {
+      "type": "string",
+      "enum": [
+        "retained",
+        "transformed",
+        "omitted",
+        "blocked"
+      ]
+    },
+    "Integrity": {
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IntegrityTable"
+          }
+        }
+      },
+      "required": [
+        "algorithm",
+        "tables"
+      ]
+    },
+    "IntegrityTable": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "key",
+        "columns"
+      ]
+    }
+  }
+}
