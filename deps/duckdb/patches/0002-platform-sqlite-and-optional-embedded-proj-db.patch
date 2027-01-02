@@ -1,0 +1,129 @@
+duckdb-spatial 04270fe7: build without vcpkg's SQLite and without an embedded proj.db.
+
+1. Fall back from vcpkg's unofficial-sqlite3 package to CMake's FindSQLite3
+   (the iOS SDK's libsqlite3).
+2. SPATIAL_EMBED_PROJ_DB (default ON, the upstream behaviour). OFF leaves
+   out proj_db.c and memvfs.c, registers no SQLite VFS and never changes
+   PROJ's default context: the extension's PROJ contexts then inherit the
+   application's PROJ configuration. For an application that links the same
+   PROJ as the extension and owns proj.db, as the engine does on iOS.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -32,6 +32,12 @@
+ # Enable GEOS support
+ option(SPATIAL_USE_GEOS "Enable GEOS support" ON)
+ 
++# Embed a copy of proj.db and give it to PROJ through an in-memory SQLite VFS,
++# also on PROJ's default context. Turn this off when the host application
++# links the same PROJ and configures where proj.db is: the extension then
++# leaves PROJ's default context alone and its own contexts inherit from it.
++option(SPATIAL_EMBED_PROJ_DB "Embed proj.db in the extension" ON)
++
+ add_subdirectory(src/spatial)
+ add_subdirectory(src/sgl)
+ include_directories(src)
+@@ -54,11 +60,24 @@
+ find_package(PROJ CONFIG REQUIRED)
+ find_package(GDAL CONFIG REQUIRED)
+ find_package(EXPAT REQUIRED)
+-find_package(unofficial-sqlite3 CONFIG REQUIRED)
++# vcpkg's SQLite port, or the platform's own SQLite (the iOS SDK's libsqlite3)
++find_package(unofficial-sqlite3 CONFIG QUIET)
++if(unofficial-sqlite3_FOUND)
++  set(SPATIAL_SQLITE_TARGET unofficial::sqlite3::sqlite3)
++else()
++  find_package(SQLite3 REQUIRED)
++  set(SPATIAL_SQLITE_TARGET SQLite::SQLite3)
++endif()
+ 
++if(SPATIAL_EMBED_PROJ_DB)
++  add_definitions(-DSPATIAL_EMBED_PROJ_DB=1)
++else()
++  message(STATUS "Building without an embedded proj.db")
++endif()
++
+ # Important: The link order matters, its the reverse order of dependency
+ set(EXTENSION_DEPENDENCIES GDAL::GDAL PROJ::proj EXPAT::EXPAT
+-                           unofficial::sqlite3::sqlite3 ZLIB::ZLIB)
++                           ${SPATIAL_SQLITE_TARGET} ZLIB::ZLIB)
+ 
+ if(SPATIAL_USE_GEOS)
+   message(STATUS "Building with GEOS functionality")
+--- a/src/spatial/modules/proj/CMakeLists.txt
++++ b/src/spatial/modules/proj/CMakeLists.txt
+@@ -1,5 +1,9 @@
++set(EXTENSION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/proj_module.cpp
++                      ${EXTENSION_SOURCES})
++if(SPATIAL_EMBED_PROJ_DB)
++  set(EXTENSION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/proj_db.c
++                        ${CMAKE_CURRENT_SOURCE_DIR}/memvfs.c ${EXTENSION_SOURCES})
++endif()
+ set(EXTENSION_SOURCES
+-    ${CMAKE_CURRENT_SOURCE_DIR}/proj_module.cpp
+-    ${CMAKE_CURRENT_SOURCE_DIR}/proj_db.c ${CMAKE_CURRENT_SOURCE_DIR}/memvfs.c
+     ${EXTENSION_SOURCES}
+     PARENT_SCOPE)
+--- a/src/spatial/modules/proj/proj_module.cpp
++++ b/src/spatial/modules/proj/proj_module.cpp
+@@ -17,9 +17,12 @@
+ 
+ #include "proj.h"
+ #include "geodesic.h"
++#ifdef SPATIAL_EMBED_PROJ_DB
+ #include "sqlite3.h"
++#endif
+ #include "fmt/format.h"
+ 
++#ifdef SPATIAL_EMBED_PROJ_DB
+ // We embed the whole proj.db in the proj_db.c file, which we then link into the extension binary
+ // We can then use the sqlite3 "memvfs" (which we also statically link to) to point to the proj.db database in memory
+ // To genereate the proj_db.c file, we use the following command:
+@@ -29,6 +32,12 @@
+ extern "C" unsigned char proj_db[];
+ extern "C" unsigned int proj_db_len;
+ extern "C" int sqlite3_memvfs_init(sqlite3 *, char **, const sqlite3_api_routines *);
++#else
++// Built without an embedded proj.db (SPATIAL_EMBED_PROJ_DB=OFF): the application links the same PROJ as this
++// extension and decides where proj.db is, through PROJ's default context (proj_context_set_search_paths or
++// proj_context_set_database_path on the NULL context) or the PROJ_DATA environment variable. The contexts created
++// here inherit that configuration, and PROJ's default context is never changed by this extension.
++#endif
+ 
+ // Specialize hash for std::pair<std::string, std::string> so we can use it as a key in an unordered_map
+ template <>
+@@ -58,6 +67,7 @@
+ 
+ 	const auto ctx = proj_context_create();
+ 
++#ifdef SPATIAL_EMBED_PROJ_DB
+ 	// We set the default context proj.db path to the one in the binary here
+ 	// Otherwise GDAL will try to load the proj.db from the system
+ 	// Any PJ_CONTEXT we create after this will inherit these settings
+@@ -69,6 +79,7 @@
+ 	if (!ok) {
+ 		throw InternalException("Could not set proj.db path");
+ 	}
++#endif
+ 
+ 	// Dont log errors to stderr
+ 	proj_log_level(ctx, PJ_LOG_NONE);
+@@ -81,6 +92,10 @@
+ 
+ // IMPORTANT: Make sure this module is loaded before any other modules that use proj (like GDAL)
+ void ProjModule::RegisterVFS(ExtensionLoader &loader) {
++#ifndef SPATIAL_EMBED_PROJ_DB
++	// Nothing to register: proj.db is the application's (see the note at the top of this file).
++	(void)loader;
++#else
+ 
+ 	// Initialization lock around global proj state
+ 	// Make sure this is only loaded once per process
+@@ -125,6 +140,7 @@
+ 
+ 		sqlite3_close_v2(sdb);
+ 	});
++#endif
+ }
+ 
+ //######################################################################################################################

@@ -46,17 +46,21 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2"] }
 ruzstd = "0.9"
 
-# Everywhere except iOS, libduckdb-sys compiles DuckDB itself (`bundled`) with
-# the json and parquet extensions; spatial is installed or loaded from a file
-# at run time (src/runtime.rs).
-[target.'cfg(not(target_os = "ios"))'.dependencies]
+# Development, tests and the CLI: libduckdb-sys compiles DuckDB itself
+# (`bundled`) with the json and parquet extensions; spatial is installed or
+# loaded from a file at run time (src/runtime.rs).
+[target.'cfg(not(any(target_os = "ios", carto_duckdb_static)))'.dependencies]
 duckdb = { version = "1", features = ["bundled", "json", "parquet"] }
 
-# iOS cannot load an extension file, and the bundled build cannot compile the
-# spatial extension. The iOS library must link core_functions, json, parquet
-# and spatial (DUCKDB_LIB_DIR and DUCKDB_STATIC=1). Both json and parquet
-# features would enable bundled, so leave them off here.
-[target.'cfg(target_os = "ios")'.dependencies]
+# iOS cannot load an extension file, and the signed Mac app must not: DuckDB's
+# official files fail Apple's code validation (#71, #72). The bundled build
+# cannot compile the spatial extension, so these builds link a DuckDB library
+# with core_functions, json, parquet and spatial (DUCKDB_LIB_DIR and
+# DUCKDB_STATIC=1). The distributed Mac app selects this with
+# `--cfg carto_duckdb_static` in RUSTFLAGS (scripts/build-preview.sh). It is a
+# cfg and not a feature because features only add: none can turn `bundled` off.
+# The json and parquet features would enable bundled, so leave them off here.
+[target.'cfg(any(target_os = "ios", carto_duckdb_static))'.dependencies]
 duckdb = { version = "1", default-features = false }
 
 [dev-dependencies]

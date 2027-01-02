@@ -6,6 +6,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=GDAL_STATIC");
     println!("cargo:rustc-check-cfg=cfg(carto_no_http_transport)");
     println!("cargo:rustc-check-cfg=cfg(carto_duckdb_linked_extensions)");
+    println!("cargo:rustc-check-cfg=cfg(carto_duckdb_static)");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let ios = target_os == "ios";
     let statik = ios || env::var_os("GDAL_STATIC").is_some();
@@ -20,12 +21,17 @@ fn main() {
     // DuckDB's spatial extension cannot be installed or loaded from a file on
     // iOS; there it is linked into the DuckDB library (src/runtime.rs, "Where
     // DuckDB's extensions come from"). The feature selects the same mode for
-    // another target whose DuckDB is built that way.
-    if ios || env::var_os("CARGO_FEATURE_LINKED_DUCKDB_EXTENSIONS").is_some() {
+    // another target whose DuckDB is built that way. The distributed Mac app
+    // is built with `--cfg carto_duckdb_static` (Cargo.toml), which implies it.
+    let static_duckdb = env::var_os("CARGO_CFG_CARTO_DUCKDB_STATIC").is_some();
+    if ios || static_duckdb || env::var_os("CARGO_FEATURE_LINKED_DUCKDB_EXTENSIONS").is_some() {
         println!("cargo:rustc-cfg=carto_duckdb_linked_extensions");
     }
     if ios && !ios_native_dependencies() {
         return;
+    }
+    if static_duckdb && !ios {
+        mac_static_duckdb();
     }
 
     let mut config = pkg_config::Config::new();
@@ -73,6 +79,26 @@ fn main() {
         .includes(tiff.include_paths)
         .warnings_into_errors(true)
         .compile("carto_terrain_http");
+}
+
+/// What the static DuckDB with spatial calls and libduckdb-sys does not name:
+/// the C++ runtime, GEOS from the same native prefix as GDAL, and macOS's own
+/// SQLite, Expat and zlib (deps/duckdb/build-macos.sh).
+fn mac_static_duckdb() {
+    for name in ["DUCKDB_LIB_DIR", "DUCKDB_STATIC"] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let directory = env::var_os("DUCKDB_LIB_DIR").unwrap_or_default();
+    assert!(
+        env::var("DUCKDB_STATIC").as_deref() == Ok("1")
+            && std::path::Path::new(&directory)
+                .join("libduckdb_static.a")
+                .is_file(),
+        "carto-data: --cfg carto_duckdb_static needs the variables printed by deps/duckdb/build-macos.sh env"
+    );
+    for library in ["c++", "geos_c", "sqlite3", "expat", "z"] {
+        println!("cargo:rustc-link-lib={library}");
+    }
 }
 
 /// The two cross-target checks use host GDAL metadata. A real build must

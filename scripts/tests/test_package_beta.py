@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+VERSION, BUILD = "9.8.7-beta.1", "42"
 SPEC = importlib.util.spec_from_file_location("package_beta", ROOT / "scripts/package-beta.py")
 BETA = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BETA)
@@ -21,7 +22,8 @@ def staged_preview_fixture(args, staging, logs):
     app = image_root / BETA.APP_NAME
     (app / "Contents/Resources/Samples/Tetons.bcarto").mkdir(parents=True)
     (app / "Contents/Resources/Samples/Tetons.bcarto/project.json").write_text("{}")
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.5.0", "CFBundleVersion": "5"}))
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(
+        {"CFBundleShortVersionString": "9.8.7", "CFBundleVersion": BUILD}))
     return app, image_root, {}
 
 
@@ -50,20 +52,20 @@ class SigningBoundaries(unittest.TestCase):
             self.assertEqual(BETA.code_object(binary, app), framework)
             self.assertEqual(BETA.code_object(helper, app), helper)
 
-    def test_invalid_official_apple_signature_stops_before_credentials_or_signing(self):
-        calls = []
+    def test_production_requires_explicit_credentials(self):
+        good = dict(identity="Developer ID Application: Test", team_id="ABCDEFGHIJ", keychain_profile="owner")
+        BETA.production_preflight(argparse.Namespace(**good))
+        for key, value in [("identity", None), ("identity", "Apple Development: Test"),
+                           ("team_id", "short"), ("keychain_profile", None)]:
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "explicit --identity"):
+                BETA.production_preflight(argparse.Namespace(**{**good, key: value}))
 
-        def reject(*command, **kwargs):
-            calls.append(command)
-            raise ValueError("main executable failed strict validation")
-
-        args = argparse.Namespace(identity=None, team_id=None, keychain_profile=None)
-        with patch.object(BETA, "run", side_effect=reject):
-            with self.assertRaisesRegex(ValueError, "Production blocked.*#71/#72"):
-                BETA.production_preflight(Path("spatial.duckdb_extension"), args)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][:3], ("codesign", "--verify", "--strict"))
-        self.assertNotIn("--sign", calls[0])
+    def test_notary_profile_can_live_in_a_temporary_keychain(self):
+        args = argparse.Namespace(keychain_profile="ci")
+        self.assertEqual(BETA.notary_credentials(args), ["--keychain-profile", "ci"])
+        args.keychain = "/tmp/ci.keychain-db"
+        self.assertEqual(BETA.notary_credentials(args),
+                         ["--keychain-profile", "ci", "--keychain", "/tmp/ci.keychain-db"])
 
     def test_wrong_team_adhoc_or_missing_timestamp_is_rejected(self):
         good = ("TeamIdentifier=ABCDEFGHIJ\nAuthority=Developer ID Application: Test\n"
@@ -79,73 +81,41 @@ class SigningBoundaries(unittest.TestCase):
             entitlements = Path(directory) / "Release.entitlements"
             entitlements.write_bytes(plistlib.dumps({"com.apple.security.cs.disable-library-validation": True}))
             args = argparse.Namespace(identity="Developer ID Application: Test", team_id="ABCDEFGHIJ", keychain_profile="owner")
-            with patch.object(BETA, "ENTITLEMENTS", entitlements), patch.object(BETA, "run", return_value="") as run:
+            with patch.object(BETA, "ENTITLEMENTS", entitlements):
                 with self.assertRaisesRegex(ValueError, "reviewed empty set"):
-                    BETA.production_preflight(Path("spatial.duckdb_extension"), args)
-                self.assertEqual(run.call_count, 1)
+                    BETA.production_preflight(args)
 
     def test_unexpected_resource_code_cannot_be_silently_signed(self):
-        spatial = "Contents/Resources/duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension"
-        httpfs = "Contents/Resources/duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension"
-        BETA.validate_code_locations([spatial, "Contents/Frameworks/Example.framework/Example",
-                                      "Contents/PlugIns/Preview.appex/Contents/MacOS/Preview"], spatial)
-        BETA.validate_code_locations([spatial, httpfs], [spatial, httpfs])
-        with self.assertRaisesRegex(ValueError, "Unexpected Mach-O"):
-            BETA.validate_code_locations(["Contents/Resources/unexpected.dylib"], spatial)
-        # httpfs is official only where it is listed as such (#340).
-        with self.assertRaisesRegex(ValueError, "Unexpected Mach-O"):
-            BETA.validate_code_locations([spatial, httpfs], spatial)
+        BETA.validate_code_locations(["Contents/Frameworks/Example.framework/Example",
+                                      "Contents/PlugIns/Preview.appex/Contents/MacOS/Preview"])
+        for name in ("Contents/Resources/unexpected.dylib",
+                     "Contents/Resources/duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unexpected Mach-O"):
+                BETA.validate_code_locations([name])
 
-    def test_preflight_checks_both_official_payloads_before_credentials(self):
-        calls = []
-
-        def verify(*command, **kwargs):
-            calls.append(command)
-            if str(command[-1]).endswith("httpfs.duckdb_extension"):
-                raise ValueError("httpfs failed strict validation")
-            return ""
-
-        args = argparse.Namespace(identity=None, team_id=None, keychain_profile=None)
-        with patch.object(BETA, "run", side_effect=verify):
-            with self.assertRaisesRegex(ValueError, "Production blocked.*httpfs.duckdb_extension.*#71/#72"):
-                BETA.production_preflight([Path("spatial.duckdb_extension"),
-                                           Path("httpfs.duckdb_extension")], args)
-        self.assertEqual([c[-1].name for c in calls], ["spatial.duckdb_extension", "httpfs.duckdb_extension"])
-        self.assertTrue(all("--sign" not in c for c in calls))
+    def test_an_app_that_still_carries_extension_files_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory)
+            (app / "Contents/Resources/duckdb").mkdir(parents=True)
+            with patch.object(BETA, "run", return_value=""), patch.object(BETA.NATIVE, "verify_app"):
+                with self.assertRaisesRegex(ValueError, "no DuckDB extension files"):
+                    BETA.verify_app(app)
 
 
 class NativeInputBoundaries(unittest.TestCase):
-    def test_explicit_native_archive_root_stays_pinned_and_read_only(self):
+    def test_the_shipped_geos_source_must_match_its_pin(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            archive = root / "geos-source.tar.bz2"
+            checksum = hashlib.sha256(b"pinned source archive").hexdigest()
+            archive = root / "downloads" / checksum
+            archive.parent.mkdir()
             archive.write_bytes(b"pinned source archive")
-            pin = {"source_url": "https://example.invalid/geos-source.tar.bz2",
-                   "source_sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
-            with patch.object(BETA.NATIVE, "PINS", {"homebrew": {"geos": pin}}):
-                self.assertEqual(list(BETA.NATIVE.source_archives(root)), [("geos", archive)])
-                self.assertEqual(archive.read_bytes(), b"pinned source archive")
+            prefix = root / "macosx/prefix"
+            with patch.object(BETA.NATIVE, "PINS", {"geos": {"sha256": checksum}}):
+                self.assertEqual(BETA.NATIVE.source_archive(prefix), archive)
                 archive.write_bytes(b"changed source archive")
                 with self.assertRaisesRegex(ValueError, "Missing or changed"):
-                    list(BETA.NATIVE.source_archives(root))
-
-    def test_changed_spatial_bytes_are_refused(self):
-        with tempfile.TemporaryDirectory() as directory:
-            payload = Path(directory) / "spatial.duckdb_extension"
-            payload.write_bytes(b"modified extension")
-            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
-                BETA.PREVIEW.spatial_extension(payload)
-            self.assertEqual(payload.read_bytes(), b"modified extension")
-
-    def test_changed_httpfs_bytes_are_refused(self):
-        with tempfile.TemporaryDirectory() as directory:
-            payload = Path(directory) / "httpfs.duckdb_extension"
-            payload.write_bytes(b"modified extension")
-            with self.assertRaisesRegex(ValueError, "httpfs extension checksum mismatch"):
-                BETA.PREVIEW.httpfs_extension(payload)
-            self.assertEqual(payload.read_bytes(), b"modified extension")
-        self.assertEqual(set(BETA.PREVIEW.EXTENSIONS), {"spatial", "httpfs"})
-        self.assertTrue(BETA.PREVIEW.HTTPFS_URL.endswith("/v1.5.6/osx_arm64/httpfs.duckdb_extension.gz"))
+                    BETA.NATIVE.source_archive(prefix)
 
     def test_build_receipt_rejects_changed_executable_and_lockfile(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -157,7 +127,7 @@ class NativeInputBoundaries(unittest.TestCase):
             app = root / BETA.APP_NAME
             (app / "Contents/MacOS").mkdir(parents=True)
             (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
-                "CFBundleExecutable": "Example", "CFBundleShortVersionString": "0.5.0", "LSMinimumSystemVersion": "27.0"}))
+                "CFBundleExecutable": "Example", "CFBundleShortVersionString": "9.8.7", "LSMinimumSystemVersion": "27.0"}))
             exe = app / "Contents/MacOS/Example"
             exe.write_bytes(b"actual executable")
             resolved = root / "app/BetterCartography.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
@@ -165,9 +135,10 @@ class NativeInputBoundaries(unittest.TestCase):
             resolved.write_text(json.dumps({"pins": []}))
             guide = root / "guide.md"
             guide.write_text("test guide")
-            args = argparse.Namespace(version=BETA.VERSION, readme=guide, source_commit=None, app=app)
+            args = argparse.Namespace(version=VERSION, readme=guide, source_commit=None, app=app)
             receipt = {"source_commit": "a" * 40, "configuration": "Release", "architecture": "arm64",
                        "cargo_lock_sha256": BETA.sha256(root / "engine/Cargo.lock"), "swift_packages": [],
+                       "duckdb": {"linked_extensions": ["core_functions", "json", "parquet", "spatial"]},
                        "executable_sha256": hashlib.sha256(b"older executable").hexdigest()}
 
             def output(*command):
@@ -177,10 +148,13 @@ class NativeInputBoundaries(unittest.TestCase):
                     return ""
                 return "a" * 40
 
-            for key, message in [("executable_sha256", "App executable differs"), ("cargo_lock_sha256", "Cargo lockfile differs")]:
+            for key, message in [("executable_sha256", "App executable differs"), ("cargo_lock_sha256", "Cargo lockfile differs"),
+                                 ("duckdb", "extensions linked in")]:
                 changed = dict(receipt)
                 if key == "cargo_lock_sha256":
                     changed[key] = "0" * 64
+                if key == "duckdb":
+                    changed[key] = {"linked_extensions": ["json", "parquet"]}
                 (build / "PreviewBuild.json").write_text(json.dumps(changed))
                 with self.subTest(key=key), patch.object(BETA.PREVIEW, "ROOT", root), \
                      patch.object(BETA.PREVIEW, "output", side_effect=output), patch.object(BETA.PREVIEW, "run"):
@@ -229,6 +203,20 @@ class DmgMountBoundaries(unittest.TestCase):
 
 
 class PromotionBoundaries(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.guide = Path(directory.name) / "guide.md"
+        self.guide.write_text("Internal test guide; no release qualification")
+        for name, value in (("configured_version", ("9.8.7", BUILD)), ("guide", self.guide)):
+            patcher = patch.object(BETA, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_release_version_must_be_the_one_the_app_builds(self):
+        with self.assertRaisesRegex(ValueError, "builds version 9.8.7"):
+            BETA.package(argparse.Namespace(version="9.9.0-beta.1", mode="internal"))
+
     @unittest.skipUnless(sys.platform == "darwin", "macOS atomic directory publication")
     def test_atomic_publication_refuses_even_an_empty_destination_created_late(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -264,26 +252,21 @@ class PromotionBoundaries(unittest.TestCase):
             marker = output / "keep"
             marker.write_bytes(b"existing release")
             with self.assertRaisesRegex(ValueError, "Refusing to overwrite"):
-                BETA.package(argparse.Namespace(version=BETA.VERSION, output=output, mode="internal"))
+                BETA.package(argparse.Namespace(version=VERSION, output=output, mode="internal"))
             self.assertEqual(marker.read_bytes(), b"existing release")
 
     def test_failed_dmg_verification_does_not_promote_either_archive(self):
         # Command stubs exercise failure orchestration only, not Apple acceptance.
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "candidate"
-            guide = Path(directory) / "guide.md"
-            guide.write_text("Internal test guide; no release qualification")
-            args = argparse.Namespace(version=BETA.VERSION, output=output, mode="internal", spatial_extension=Path("pin"))
+            args = argparse.Namespace(version=VERSION, output=output, mode="internal")
 
             def run(*command, **kwargs):
                 if command[0] == "ditto" or (command[0] == "hdiutil" and command[1] == "create"):
                     Path(command[-1]).write_bytes(b"unverified test archive")
                 return ""
 
-            with patch.object(BETA.PREVIEW, "spatial_extension", return_value=Path("pin")), \
-                 patch.object(BETA.PREVIEW, "httpfs_extension", return_value=Path("httpfs-pin")), \
-                 patch.object(BETA, "GUIDE", guide), \
-                 patch.object(BETA, "stage_preview", side_effect=staged_preview_fixture), patch.object(BETA, "verify_app"), \
+            with patch.object(BETA, "stage_preview", side_effect=staged_preview_fixture), patch.object(BETA, "verify_app"), \
                  patch.object(BETA, "verify_zip"), patch.object(BETA, "run", side_effect=run), \
                  patch.object(BETA, "verify_dmg", side_effect=ValueError("mounted app changed")):
                 with self.assertRaisesRegex(ValueError, "mounted app changed"):
@@ -296,8 +279,7 @@ class PromotionBoundaries(unittest.TestCase):
         for failure in ["sign", "notary", "staple", "assessment"]:
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "production"
-                args = argparse.Namespace(version=BETA.VERSION, output=output, mode="production",
-                                          spatial_extension=Path("pin"), identity="test identity")
+                args = argparse.Namespace(version=VERSION, output=output, mode="production", identity="test identity")
 
                 def run(*command, **kwargs):
                     if failure == "staple" and command[:3] == ("xcrun", "stapler", "staple"):
@@ -308,9 +290,7 @@ class PromotionBoundaries(unittest.TestCase):
                         Path(command[-1]).write_bytes(b"unverified notary submission")
                     return ""
 
-                with patch.object(BETA.PREVIEW, "spatial_extension", return_value=Path("pin")), \
-                     patch.object(BETA.PREVIEW, "httpfs_extension", return_value=Path("httpfs-pin")), \
-                     patch.object(BETA, "production_preflight"), \
+                with patch.object(BETA, "production_preflight"), \
                      patch.object(BETA, "stage_preview", side_effect=staged_preview_fixture), \
                      patch.object(BETA, "sign_app", side_effect=ValueError("test sign failure") if failure == "sign" else None), \
                      patch.object(BETA, "notarize", side_effect=ValueError("test notary failure") if failure == "notary" else None), \

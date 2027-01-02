@@ -10,14 +10,16 @@
 //! 1. **Installed** (development and the CLI; no bundled runtime): `INSTALL
 //!    spatial` into DuckDB's per-user cache when a database is opened, then
 //!    `LOAD spatial` by name on every connection.
-//! 2. **Bundled files** (the packaged Mac app, after
+//! 2. **Bundled files** (a packaged Mac app with an ad-hoc signature, after
 //!    [`initialize_bundled_runtime`]): the official signed extension files
 //!    under `duckdb/<version>/<platform>/`, loaded by absolute path. Nothing
 //!    is installed or downloaded.
-//! 3. **Linked** ([`extensions_linked`]: every iOS build, or the
+//! 3. **Linked** ([`extensions_linked`]: every iOS build, the distributed Mac
+//!    app built with `--cfg carto_duckdb_static`, or the
 //!    `linked-duckdb-extensions` feature): the extensions are compiled into
 //!    the DuckDB library the engine links. An iOS process cannot load an
-//!    extension file. In this mode the engine issues no `INSTALL`, no `LOAD`
+//!    extension file, and a notarized Mac app refuses DuckDB's (#71, #72).
+//!    In this mode the engine issues no `INSTALL`, no `LOAD`
 //!    and looks for no extension file; automatic installation and loading are
 //!    switched off on every connection. [`initialize_bundled_runtime`] still
 //!    requires the GDAL data and `proj/proj.db`, but no `duckdb/` directory.

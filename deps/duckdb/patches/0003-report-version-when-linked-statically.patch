@@ -1,0 +1,36 @@
+duckdb-spatial 04270fe7: report the extension version when linked statically.
+
+A loadable extension's version is in the file's metadata. A statically linked
+one answers Extension::Version(), which the extension did not override, so
+duckdb_extensions() showed an empty version. Return EXT_VERSION_SPATIAL, which
+DuckDB's build defines from EXTENSION_VERSION, as DuckDB's own extensions do.
+
+--- a/src/spatial/spatial_extension.hpp
++++ b/src/spatial/spatial_extension.hpp
+@@ -8,6 +8,7 @@
+ public:
+ 	void Load(ExtensionLoader &loader) override;
+ 	std::string Name() override;
++	std::string Version() const override;
+ };
+ 
+ } // namespace duckdb
+--- a/src/spatial/spatial_extension.cpp
++++ b/src/spatial/spatial_extension.cpp
+@@ -62,6 +62,16 @@
+ 	return "spatial";
+ }
+ 
++// A loadable extension carries its version in the file's metadata. Linked statically there is no file, so report
++// the version the build was configured with, as DuckDB's own extensions do.
++std::string SpatialExtension::Version() const {
++#ifdef EXT_VERSION_SPATIAL
++	return EXT_VERSION_SPATIAL;
++#else
++	return "";
++#endif
++}
++
+ } // namespace duckdb
+ 
+ extern "C" {

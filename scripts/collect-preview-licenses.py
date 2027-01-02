@@ -117,7 +117,12 @@ class Collector:
             raise ValueError('License source cache checksum mismatch')
         if not self.args.fetch:
             raise ValueError(f'Uncached pinned upstream notice: {url}')
-        request = urllib.request.Request(url, headers={'User-Agent': 'Better-Cartography-preview-notices'})
+        headers = {'User-Agent': 'Better-Cartography-preview-notices'}
+        # A hosted runner shares its address, and with it GitHub's anonymous API limit.
+        token = os.environ.get('GITHUB_TOKEN')
+        if token and url.startswith('https://api.github.com/'):
+            headers['Authorization'] = f'Bearer {token}'
+        request = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(request, timeout=20) as response:
             data = response.read(limit + 1)
         if len(data) > limit:
@@ -301,33 +306,6 @@ class Collector:
                 url = f'https://raw.githubusercontent.com/duckdb/{name}/{revision}/{path}'
                 files.append(self.save(component, path, self.get(url, MAX_FILE), url))
             self.entries.append(dict(ecosystem='embedded', name=name, version=version, repository=repo, revision=revision, files=files))
-        manifest = ROOT / 'deps/preview/spatial-notices.json'
-        if not manifest.is_file():
-            self.missing.append('Pinned spatial native dependency notice manifest is missing')
-            return
-        supplement = json.loads(manifest.read_text())
-        self.save('embedded/spatial-native', 'source-manifest.json', manifest.read_bytes(), 'deps/preview/spatial-notices.json')
-        for original in supplement['components']:
-            name = original['name']
-            if not re.fullmatch('[A-Za-z0-9_.-]+', name):
-                raise ValueError('Unsafe spatial component name')
-            files = []
-            for notice in original['files']:
-                url = notice['url']
-                parsed = urllib.parse.urlparse(url)
-                if parsed.scheme != 'https' or parsed.username or parsed.password:
-                    raise ValueError('Spatial notices must use public HTTPS source URLs')
-                if not re.fullmatch('[a-f0-9]{64}', notice['sha256']):
-                    raise ValueError('Spatial notice requires a SHA-256 pin')
-                data = self.get(url, MAX_FILE)
-                if digest(data) != notice['sha256']:
-                    raise ValueError(f'Spatial notice checksum mismatch: {name}')
-                files.append(self.save('embedded/spatial-native/' + name, notice['path'], data, url))
-            if not files:
-                self.missing.append('Spatial component has no notices: ' + name)
-            entry = {k: v for k, v in original.items() if k != 'files'}
-            entry.update(ecosystem='spatial-native', files=files)
-            self.entries.append(entry)
 
     def model_notices(self):
         """The offline model bundle's LICENSE/NOTICE per catalog entry (#503), from the

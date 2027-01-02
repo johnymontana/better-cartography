@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the iOS source pins with the Mac preview and CI bottle (PL-04)."""
+"""Check the native source pins, and that CI tests the PROJ the apps ship (PL-04)."""
 
 import json
 import re
@@ -8,23 +8,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(manifest, preview, action):
+def check(manifest, action):
     parts = manifest["components"]
-    mac = {"gdal": preview["gdal"], **preview["homebrew"]}
-    different = parts.keys() ^ mac.keys()
+    mac = manifest["macos"]
+    different = parts.keys() ^ mac["components"].keys()
     if different:
-        raise ValueError(f"components missing from native or preview pins: {sorted(different)}")
+        raise ValueError(f"components without macOS or iOS options: {sorted(different)}")
     for name, part in parts.items():
-        # Homebrew's _N counts rebuilds of the same upstream sources.
-        version = re.sub(r"_\d+$", "", mac[name]["version"])
-        if part["version"] != version:
-            raise ValueError(f"{name}: native {part['version']}, preview {version}")
         if not re.fullmatch(r"[0-9a-f]{64}", part["sha256"]):
             raise ValueError(f"{name}: invalid source SHA-256")
-        options = manifest["cmake"] + part["cmake"]
-        floors = [s for s in options if s.startswith("CMAKE_OSX_DEPLOYMENT_TARGET")]
-        if floors != ["CMAKE_OSX_DEPLOYMENT_TARGET={deployment_target}"]:
-            raise ValueError(f"{name}: CMake must use the shared deployment_target")
+        for options in (manifest["cmake"] + part["cmake"], mac["cmake"] + mac["components"][name]):
+            floors = [s for s in options if s.startswith("CMAKE_OSX_DEPLOYMENT_TARGET")]
+            if floors != ["CMAKE_OSX_DEPLOYMENT_TARGET={deployment_target}"]:
+                raise ValueError(f"{name}: CMake must use the shared deployment_target")
 
     # Check the install condition, brew filename and both runtime assertions.
     proj = parts["proj"]["version"]
@@ -45,9 +41,8 @@ if __name__ == "__main__":
     try:
         check(
             json.loads((ROOT / "deps/native/manifest.json").read_text()),
-            json.loads((ROOT / "deps/preview/native-dependencies.json").read_text()),
             (ROOT / ".github/actions/native-dependencies/action.yml").read_text(),
         )
     except (KeyError, OSError, TypeError, ValueError) as error:
         raise SystemExit(f"native pins: {error}")
-    print("native pins: preview and CI agree")
+    print("native pins: sources and CI agree")
