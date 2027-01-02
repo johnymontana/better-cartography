@@ -3,9 +3,45 @@ use crate::{Session, SessionError};
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.scene.list", list),
+    ("terrain.scene.get_surface", surface),
     ("terrain.scene.add", add),
     ("terrain.scene.rename", rename),
 ];
+
+fn surface(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use super::terrain::{existing, request_of};
+    use crate::scene_surface::SceneWindow;
+    let id = a.str("scene_id")?;
+    let window = match (a.opt::<u32>("x")?, a.opt::<u32>("y")?) {
+        (Some(x), Some(y)) => Some(SceneWindow {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        }),
+        (None, None) => None,
+        _ => return Err(a.refuse("x", "missing_target", "Specify both grid indices.".into())),
+    };
+    let rev = a.u64("expected_revision")?;
+    let (job, grid) = match s.inspect_scene_surface_job(&id, window, rev, request_of(a))? {
+        crate::Started::Existing(record) => return existing(&record),
+        crate::Started::New(result) => result,
+    };
+    let mut heights = grid.heights_m.iter().flatten().copied();
+    let range = heights
+        .next()
+        .map(|h| heights.fold([h, h], |[lo, hi], v| [lo.min(v), hi.max(v)]));
+    Ok(Reply::value(
+        serde_json::json!({
+            "job_id":job.as_str(), "scene_id":id, "revision":rev, "generation":grid.generation,
+            "grid_crs":grid.grid_crs,"datum":grid.datum,"resolution_m":grid.resolution_m,
+            "x":grid.x, "y":grid.y, "easting_m":grid.easting_m,"northing_m":grid.northing_m,
+            "stride":grid.stride,"width":grid.width,"height":grid.height,"valid_count":grid.valid_count,
+            "range_m":range,"elevation_m":if window.is_some(){grid.heights_m[0]}else{None}
+        }),
+        format!("{} valid elevation samples", grid.valid_count),
+    ))
+}
 
 fn list(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(
@@ -48,6 +84,27 @@ mod tests {
     use crate::invoke::{InvokeRequest, Outcome};
     use crate::terrain::test_support::terrain_session;
     use serde_json::{Value, json};
+
+    #[test]
+    fn controlled_scene_surface_reads_a_cell_without_editing() {
+        let (_dir, mut s, layer) = terrain_session();
+        let scene = s
+            .create_terrain_scene(&layer, "Range", None, None, s.revision())
+            .unwrap();
+        let rev = s.revision();
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let request = InvokeRequest::new(
+            "terrain.scene.get_surface",
+            json!({"scene_id":scene.scene_id, "expected_revision":rev,"x":4,"y":5}),
+        );
+        let outcome = s.invoke_agent_controlled(&control, request);
+        let Outcome::Success { result, .. } = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(result["valid_count"], 1);
+        assert!((result["elevation_m"].as_f64().unwrap() - 34.).abs() < 0.01);
+        assert_eq!(s.revision(), rev);
+    }
 
     fn add_request(layer: &str, revision: u64) -> InvokeRequest {
         InvokeRequest::new(

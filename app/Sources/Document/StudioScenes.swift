@@ -233,6 +233,13 @@ struct StudioScenes: View {
                     }.padding(6)
                     .accessibilityElement(children: .contain)
                 }
+                if model.active, scene.sourceCurrent, let catalog = model.catalog {
+                    GroupBox {
+                        StudioSceneSurface(document: model.document, sceneID: scene.sceneId, revision: catalog.revision)
+                            .id("\(scene.sceneId)-\(catalog.revision)")
+                            .padding(6)
+                    }
+                }
                 DisclosureGroup("Identifiers") {
                     VStack(alignment: .leading) {
                         SceneProperty("Scene", value: scene.sceneId)

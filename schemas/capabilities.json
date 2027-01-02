@@ -30155,6 +30155,80 @@
       }
     },
     {
+      "id": "terrain.scene.get_surface",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Inspect verified local elevation and gaps. With x and y read a single native cell, otherwise summarize bounded preview samples. Host Stop cancels the read.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "x",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Absolute zero-based column in the source processing grid. Supply y too."
+        },
+        {
+          "name": "y",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Absolute zero-based row from the north. Supply x too."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision returned by terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID, grid spacing, coverage, physical elevation range in metres and datum. A gap has no elevation. Replays return the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1271",
+      "tests": [
+        "controlled_scene_surface_reads_a_cell_without_editing"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_scene_surface",
+          "Session.finish_scene_surface",
+          "Session.inspect_scene_surface"
+        ],
+        "ffi": [
+          "Engine.read_scene_surface",
+          "SceneSurfaceRead.coverage",
+          "SceneSurfaceRead.sample"
+        ],
+        "cli": [
+          "scene surface",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioSceneSurface"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.list",
       "version": 1,
       "domain": "terrain",
