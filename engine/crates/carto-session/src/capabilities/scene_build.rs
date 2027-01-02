@@ -40,6 +40,56 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "terrain.scene.run_guide_probe",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Job,
+        summary: "Run the private CPU proof and model experiment with reviewed terrain and water in a new folder.",
+        arguments: &[
+            SCENE,
+            PROFILE,
+            REVISION,
+            arg(
+                "approval",
+                ValueType::Object {
+                    doc: "Reviewed layer decisions, credits and transfer fingerprint.",
+                },
+                Unit::None,
+                "The completed local transfer template.",
+            ),
+            arg(
+                "folder",
+                ValueType::Path,
+                Unit::None,
+                "New private folder selected by the author.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Private test receipt with artifact sizes and hashes.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::FileOverwrite,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileRead,
+            Prerequisite::FileWrite,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: true,
+        undoable: false,
+        owner: "#1300",
+        tests: &[
+            "glb_preserves_scale_winding_texel_centres_and_gaps",
+            "probe_refuses_invalid_inputs_limits_and_stop",
+        ],
+        bindings: Bindings {
+            session: &["Session.capture_guide_probe", "Session.finish_scene_build"],
+            ffi: &["Engine.run_guide_probe"],
+            cli: &["scene probe"],
+            native: &["StudioSceneBuild"],
+        },
+    },
+    Capability {
         id: "terrain.scene.run_test_build",
         version: 1,
         domain: Domain::Terrain,

@@ -459,3 +459,134 @@ fn polygon_drape_preserves_an_interior_ring() {
     assert_eq!(rgba[0], 0);
     assert_eq!(rgba[16], 255);
 }
+
+#[test]
+fn tiles_reproduce_one_plate_across_seams_gaps_and_oblique_ridges() {
+    // Put a missing sample across both seams. Uneven ridges make the near
+    // face occlude the back at low pitch. Vary alpha as well as RGB.
+    let heights: Vec<_> = (0..35)
+        .map(|i| (i != 17).then_some(((i * 13 + i * i) % 17) as f32 * 0.25))
+        .collect();
+    let colors: Vec<_> = (0..35_u8)
+        .flat_map(|i| [7 * i, 250 - 6 * i, 110 + i, 32 + 5 * i])
+        .collect();
+    let grid = SurfaceGrid {
+        width: 7,
+        height: 5,
+        elevations_m: &heights,
+        rgba: &colors,
+        ..ramp()
+    };
+    let [width, height] = [155, 103];
+    for (heading_deg, depression_deg, exaggeration) in
+        [(0., 90., 1.), (37.25, 28.5, 2.), (203., 50., 1.25)]
+    {
+        let view = SceneCamera {
+            target_e_m: 103.,
+            target_n_m: 200.,
+            target_h_m: 2.,
+            width_m: 7.,
+            heading_deg,
+            depression_deg,
+            exaggeration,
+            ..camera()
+        };
+        let whole = resolve_surface(grid, view, width, height, || false).unwrap();
+        assert_eq!(whole.triangles, 40);
+        if depression_deg == 90. {
+            assert!(whole.pick(77, 51).is_none());
+            assert!(whole.pick(78, 52).is_none());
+            assert!(whole.pick(102, 52).is_some());
+        }
+        let mut covered = 0;
+        for y0 in (0..height).step_by(26) {
+            for x0 in (0..width).step_by(39) {
+                let cols = (width - x0).min(39);
+                let rows = (height - y0).min(26);
+                let tile =
+                    resolve_scene_tile(grid, view, [width, height], [x0, y0, cols, rows], || false)
+                        .unwrap();
+                assert_eq!(tile.pick(cols, 0), None);
+                assert_eq!(tile.pick(0, rows), None);
+                for y in 0..rows {
+                    for x in 0..cols {
+                        let (px, py) = (x0 + x, y0 + y);
+                        let dst = ((py * width + px) * 4) as usize;
+                        let src = ((y * cols + x) * 4) as usize;
+                        assert_eq!(
+                            &tile.rgba[src..src + 4],
+                            &whole.rgba[dst..dst + 4],
+                            "heading {heading_deg}, pixel ({px}, {py})"
+                        );
+                        let actual = tile.pick(x, y);
+                        let expected = whole.pick(px, py);
+                        assert_eq!(
+                            actual, expected,
+                            "heading {heading_deg}, pixel ({px}, {py})"
+                        );
+                        if actual.is_some() {
+                            covered += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(covered > 0 && covered < width * height);
+    }
+}
+
+#[test]
+fn guide_page_crops_preserve_the_camera_scale_at_band_and_film_edges() {
+    // 12 × 8 in at 300 ppi exceeds the preview pixel budget. Check both
+    // sides of regular tile boundaries and the short final band analytically.
+    let plate = [3600, 2400];
+    for crop in [
+        [0, 0, 1, 1],
+        [896, 252, 8, 8],
+        [1800, 1200, 1, 1],
+        [2700, 2304, 900, 96],
+    ] {
+        let [x0, y0, width, height] = crop;
+        let tile = resolve_scene_tile(ramp(), camera(), plate, crop, || false).unwrap();
+        for y in [0, height - 1] {
+            for x in [0, width - 1] {
+                let hit = tile.pick(x, y).unwrap();
+                let east = (f64::from(x0 + x) + 0.5 - 1800.) / 1800.;
+                let north = (1200. - f64::from(y0 + y) - 0.5) / 1800.;
+                close(hit.east_m, 101. + east);
+                close(hit.north_m, 201. + north);
+                close(hit.height_m, 3. + east + north);
+                close(hit.depth_m, -east - north);
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_or_cancelled_tiles_never_return_a_partial_plate() {
+    for (plate, crop) in [
+        ([8, 6], [0, 0, 0, 1]),
+        ([8, 6], [7, 0, 2, 1]),
+        ([8, 6], [0, 5, 1, 2]),
+        ([8, 6], [u32::MAX, 0, 2, 1]),
+        ([8, 6], [0, u32::MAX, 1, 2]),
+        ([32769, 6], [0, 0, 1, 1]),
+        ([8, 32769], [0, 0, 1, 1]),
+        ([3600, 2400], [0, 0, 3600, 1]),
+        ([3600, 2400], [0, 0, 2048, 1025]),
+    ] {
+        assert!(resolve_scene_tile(ramp(), camera(), plate, crop, || false).is_err());
+    }
+    let polls = std::cell::Cell::new(0);
+    let tile = resolve_scene_tile(
+        ramp(),
+        camera(),
+        [3600, 2400],
+        [1800, 1280, 900, 256],
+        || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 8
+        },
+    );
+    assert!(tile.unwrap_err().contains("cancelled"));
+}

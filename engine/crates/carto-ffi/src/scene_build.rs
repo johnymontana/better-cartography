@@ -98,6 +98,30 @@ impl Engine {
         let issued = self.with(|s| s.finish_scene_build(ready))?;
         Ok(issued.publish()?.into())
     }
+    /// Private feasibility check. Only a reviewed transfer can reach a writer.
+    pub fn run_guide_probe(
+        &self,
+        scene_id: String,
+        profile_id: String,
+        expected_revision: u64,
+        approval: crate::SceneTransferApproval,
+        folder: String,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<SceneBuildReport, EngineError> {
+        let reviewed = approval.into();
+        let capture = self.with(|s| {
+            s.capture_guide_probe(
+                &scene_id,
+                &profile_id,
+                expected_revision,
+                &reviewed,
+                control.control.clone(),
+            )
+        })?;
+        let ready = capture.prepare(Path::new(&folder))?;
+        let issued = self.with(|s| s.finish_scene_build(ready))?;
+        Ok(issued.publish()?.into())
+    }
     pub fn verify_scene_build(&self, folder: String) -> Result<SceneBuildReport, EngineError> {
         Ok(carto_session::scene_surface::build::verify_scene_build(Path::new(&folder))?.into())
     }

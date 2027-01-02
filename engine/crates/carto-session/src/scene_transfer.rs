@@ -71,6 +71,7 @@ pub struct AuthorizedTransfer {
     revision: u64,
     generation: String,
     water: bool,
+    guide_modes: bool,
 }
 
 fn public_credit(s: &str) -> bool {
@@ -145,6 +146,11 @@ fn disposition(
         .project
         .layer(id)
         .ok_or("Restore this layer before sharing.")?;
+    // A derived table can have a local surface and protected catalog
+    // ancestors. This writer cannot independently clear that lineage.
+    if layer.derived_result.is_some() {
+        return Err("Review all source editions for this derived result. This experiment cannot transfer it.".into());
+    }
     if let Some(report) = session
         .layer_source(&id.to_string())
         .map_err(|_| "Unreadable catalog rights. Review this edition in Catalog.")?
@@ -280,6 +286,13 @@ impl Session {
                 credit: None,
                 blocker: None,
             };
+            if profile.settings.target == PublishTarget::Page {
+                if is_terrain && rule.mode == TransferMode::Preserve {
+                    item.consequence = "The private GLB includes the entire clipped terrain at 1× in metres, even outside the view. The proof uses the page height factor.".into();
+                } else if is_water && rule.mode == TransferMode::Bake {
+                    item.consequence = "Water becomes pixels in both the proof and replaceable GLB base color. No editable polygons.".into();
+                }
+            }
             if rule.mode == TransferMode::Omit {
                 if is_terrain || is_water || rule.required {
                     item.blocker=Some("The current renderer consumes this layer. Disable its source first or include it explicitly.".into())
@@ -387,7 +400,17 @@ impl Session {
         let scene = target(&self.project, scene_id)?;
         let plan = self.transfer_plan(scene_id, &resolved)?;
         let manifest = approve(&plan, approval)?;
+        let guide_modes = resolved.profile.settings.layers.iter().all(|rule| {
+            if rule.layer_id == scene.surface.layer {
+                rule.mode == TransferMode::Preserve
+            } else if scene.appearance.and_then(|a| a.water_layer) == Some(rule.layer_id) {
+                rule.mode == TransferMode::Bake
+            } else {
+                rule.mode == TransferMode::Omit
+            }
+        });
         Ok(AuthorizedTransfer {
+            guide_modes,
             resolved,
             manifest,
             scene_id: scene.id.to_string(),
@@ -415,6 +438,11 @@ impl AuthorizedTransfer {
                         && b.max_y >= c.max_y
                 })
         });
+        if !self.guide_modes {
+            return Err(refused(
+                "For this experiment, preserve the terrain geometry, bake water into both images and omit other layers.",
+            ));
+        }
         if settings.target != PublishTarget::Page
             || settings.units != PublishUnits::Inches
             || !size_ok

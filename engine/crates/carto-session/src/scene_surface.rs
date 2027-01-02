@@ -178,7 +178,7 @@ pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 enum SurfaceTask {
     Inspect { inline: bool },
     Preview,
-    Build { clip: Bbox },
+    Build { clip: Bbox, probe: bool },
 }
 
 struct Proof {
@@ -295,7 +295,7 @@ impl Session {
             ));
         };
         let crop = match &task {
-            SurfaceTask::Build { clip } => *clip,
+            SurfaceTask::Build { clip, .. } => *clip,
             _ => scene.crop,
         };
         let (window, stride) = lattice(&scene.surface.grid, crop, window)?;
@@ -336,7 +336,12 @@ impl Session {
                 "Inspect scene coverage",
                 inline,
             ),
-            SurfaceTask::Build { .. } => (
+            SurfaceTask::Build { probe: true, .. } => (
+                "terrain.scene.run_guide_probe",
+                "Test terrain model and guide proof",
+                false,
+            ),
+            SurfaceTask::Build { probe: false, .. } => (
                 "terrain.scene.run_test_build",
                 "Build private scene test",
                 false,

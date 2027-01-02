@@ -31,6 +31,22 @@ pub(crate) enum SceneAction {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    /// Private CPU proof and model experiment for a reviewed 12 × 8 page.
+    Probe {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        /// Inline JSON from the transfer plan with the author's confirmations.
+        #[arg(long)]
+        approval: String,
+        /// New private folder. Existing destinations are refused.
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Check the lengths and SHA-256 of a private test build.
     VerifyBuild { folder: PathBuf },
     /// Review terrain dependencies, duplicate and safely remove scenes and views.
@@ -187,6 +203,29 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
                     session.validate_scene_build(&scene_id, &profile_id, expected_revision)?;
                 println!("{}", serde_json::to_string_pretty(&validation)?);
             }
+            return Ok(());
+        }
+        SceneAction::Probe {
+            package,
+            scene_id,
+            profile_id,
+            expected_revision,
+            approval,
+            output,
+        } => {
+            let approval = serde_json::from_str(&approval)?;
+            let session = open_cli_session(&package)?;
+            let control = carto_session::terrain::TerrainReadControl::new(128 << 20)?;
+            let capture = session.capture_guide_probe(
+                &scene_id,
+                &profile_id,
+                expected_revision,
+                &approval,
+                control,
+            )?;
+            let prepared = capture.prepare(&output)?;
+            let receipt = session.finish_scene_build(prepared)?.publish()?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
             return Ok(());
         }
         SceneAction::VerifyBuild { folder } => {

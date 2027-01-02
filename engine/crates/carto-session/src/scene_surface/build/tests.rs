@@ -87,7 +87,7 @@ fn stop_and_stale_promotion_leave_no_output_and_retry_is_independent() {
     assert!(capture(&s, &stop).is_err());
     let stop = read_control();
     let trial = capture(&s, &stop).unwrap();
-    let pending = trial.prepare_with(&path, |_, _, control| {
+    let pending = trial.prepare_with(&path, 0, serde_json::json!([]), |_, _, control| {
         control.cancel();
         Ok(vec![("measurement.json", vec![1])])
     });
@@ -149,7 +149,11 @@ fn unexpected_names_overrun_and_late_destination_cannot_replace_work() {
         vec![("../outside", vec![0])],
         vec![("proof.png", vec![0; 3 << 20])],
     ] {
-        assert!(capture().prepare_with(&path, |_, _, _| Ok(files)).is_err());
+        assert!(
+            capture()
+                .prepare_with(&path, 0, serde_json::json!([]), |_, _, _| Ok(files))
+                .is_err()
+        );
         assert!(!path.exists());
         assert!(!temp.path().join("outside").exists());
     }

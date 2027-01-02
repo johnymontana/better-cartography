@@ -47,7 +47,7 @@ final class StudioProfileDraft {
         settings.layers = catalog.layers.map { layer in
             saved.first(where: { $0.layerId == layer.layerId })
                 ?? ProfileLayerRule(layerId: layer.layerId, required: layer.role == "Terrain",
-                                    mode: layer.role == "Terrain" ? "bake" : "omit")
+                                    mode: layer.role == "Terrain" ? "preserve" : "omit")
         }
     }
 
@@ -61,7 +61,7 @@ final class StudioProfileDraft {
         let defaultView = views.first(where: { $0.isDefault }) ?? views.first
         let rules = catalog.layers.map { layer in
             ProfileLayerRule(layerId: layer.layerId, required: layer.role == "Terrain",
-                             mode: page ? "bake" : "preserve")
+                             mode: page && layer.role != "Terrain" ? "bake" : "preserve")
         }
         return PublishingSettings(target: target, viewId: page || target == "web" ? defaultView?.viewId : nil,
             clip: catalog.clip, width: page ? 12 : relief ? 140 : nil, height: page ? 8 : relief ? 210 : nil,

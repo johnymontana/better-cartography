@@ -136,6 +136,16 @@ impl Session {
             ));
         }
         let resolved = self.resolve_scene_profile(scene_id, profile_id, expected_revision)?;
+        self.capture_resolved_build(scene_id, expected_revision, control, resolved, false)
+    }
+    pub(crate) fn capture_resolved_build(
+        &self,
+        scene_id: &str,
+        expected_revision: u64,
+        control: TerrainReadControl,
+        resolved: ResolvedProfile,
+        probe: bool,
+    ) -> Result<SceneBuild, SessionError> {
         control.check_cancelled()?;
         self.check_build_water(scene_id, &resolved)?;
         let snapshot = self
@@ -147,6 +157,7 @@ impl Session {
                 JobRequest::default(),
                 SurfaceTask::Build {
                     clip: resolved.profile.settings.clip,
+                    probe,
                 },
             )?
             .into_new()?;
@@ -190,10 +201,27 @@ impl Session {
                     "The scene changed. Review the profile before retrying.",
                 ));
             }
-            // The immutable scene includes the full resolved profile registry.
-            // Check the database stamp instead of hashing polygon WKB twice.
+            // A data connection can change without a project revision. Check
+            // the live source fingerprints again before admitting publication.
             if data != self.mask_version() {
                 return Err(problem("The profile inputs changed. Review and retry."));
+            }
+            if receipt.writer == PROBE_WRITER {
+                let approval = serde_json::from_value(receipt.decisions["approvals"].clone())?;
+                let checked = self.authorize_scene_transfer(
+                    &receipt.scene_id,
+                    &receipt.profile_id,
+                    proof.revision,
+                    &approval,
+                )?;
+                checked.authorize_guide_probe()?;
+                if checked.resolved.fingerprint != receipt.fingerprint {
+                    return Err(problem(
+                        "The reviewed sources changed. Discard this experiment.",
+                    ));
+                }
+            } else {
+                self.resolve_scene_profile(&receipt.scene_id, &receipt.profile_id, proof.revision)?;
             }
             self.check_scene_appearance(&result)?;
             sources.sources.check_source_revisions(&proof.control)?;
@@ -220,42 +248,50 @@ impl Session {
 
 impl SceneBuild {
     pub fn prepare(self, path: &Path) -> Result<PreparedSceneBuild, SessionError> {
-        self.run(path, TEST_WRITER, |s, _, control| {
-            control.check_cancelled()?;
-            let range =
-                s.heights_m
-                    .iter()
-                    .flatten()
-                    .copied()
-                    .fold(None, |range: Option<(f32, f32)>, z| {
+        self.run(
+            path,
+            TEST_WRITER,
+            0,
+            serde_json::json!([]),
+            |s, _, control| {
+                control.check_cancelled()?;
+                let range = s.heights_m.iter().flatten().copied().fold(
+                    None,
+                    |range: Option<(f32, f32)>, z| {
                         Some(range.map_or((z, z), |(low, high)| (low.min(z), high.max(z))))
-                    });
-            let report = serde_json::to_vec(&json!({
-                "kind":"private-surface-check","valid_samples":s.valid_count,
-                "width":s.width,"height":s.height,"height_range_m":range,
-                "spacing_m":s.resolution_m*f64::from(s.stride)
-            }))?;
-            Ok(vec![("measurement.json", report)])
-        })
+                    },
+                );
+                let report = serde_json::to_vec(&json!({
+                    "kind":"private-surface-check","valid_samples":s.valid_count,
+                    "width":s.width,"height":s.height,"height_range_m":range,
+                    "spacing_m":s.resolution_m*f64::from(s.stride)
+                }))?;
+                Ok(vec![("measurement.json", report)])
+            },
+        )
     }
-    /// Development probes only. The writer owns its working allocation grants.
-    /// It receives no path, live session, receipt or publication authority.
-    pub fn prepare_with(
+    /// Private probes only. Retain both memory grants until the encoded
+    /// products have been consumed by the staging writer.
+    pub(crate) fn prepare_with(
         self,
         path: &Path,
+        working_bytes: u64,
+        approvals: serde_json::Value,
         writer: impl FnOnce(
             &SceneSurface,
             &ResolvedProfile,
             &TerrainReadControl,
         ) -> Result<Files, SessionError>,
     ) -> Result<PreparedSceneBuild, SessionError> {
-        self.run(path, PROBE_WRITER, writer)
+        self.run(path, PROBE_WRITER, working_bytes, approvals, writer)
     }
 
     fn run(
         self,
         path: &Path,
         version: &str,
+        working_bytes: u64,
+        approvals: serde_json::Value,
         writer: impl FnOnce(
             &SceneSurface,
             &ResolvedProfile,
@@ -280,8 +316,11 @@ impl SceneBuild {
             stage("reserve", 1)?;
             let limit = resolved.profile.settings.byte_limit.min(MAX_ARTIFACT_BYTES);
             let process = carto_terrain::process_terrain_budget()?.control();
-            let _metadata = process.reserve_bytes(MAX_RECEIPT_BYTES * 4)?;
-            let _scratch = control.reserve_bytes(MAX_RECEIPT_BYTES * 4)?;
+            let required = (MAX_RECEIPT_BYTES * 4)
+                .checked_add(working_bytes)
+                .ok_or_else(|| problem("Invalid scene scratch reservation."))?;
+            let _metadata = process.reserve_bytes(required)?;
+            let _scratch = control.reserve_bytes(required)?;
             let folder = folder::PrivateOutput::new(path, self.journal.as_deref())?;
             stage("generate", 2)?;
             let products = writer(terrain, &resolved, control)?;
@@ -316,7 +355,7 @@ impl SceneBuild {
                 registration: json!({"crs":terrain.grid_crs,"vertical":terrain.datum,
                     "origin_center_m":[terrain.easting_m,terrain.northing_m],"spacing_m":terrain.resolution_m*f64::from(terrain.stride),
                     "samples":[terrain.width,terrain.height],"valid_samples":terrain.valid_count}),
-                decisions: json!({"private_only":true,"authorized_fields":[],"approvals":[],"production_products":"omitted",
+                decisions: json!({"private_only":true,"authorized_fields":[],"approvals":approvals,"production_products":"omitted",
                     "artifact_limit_bytes":limit,"warning_codes":["development_only"]}),
                 warnings,
                 artifacts,
