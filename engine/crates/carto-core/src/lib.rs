@@ -26,6 +26,7 @@ pub mod measurement;
 pub mod package;
 pub mod print_preset;
 pub mod project;
+pub mod published;
 pub mod raster_preparation;
 pub mod raster_sampling;
 pub mod raster_source;
