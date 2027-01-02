@@ -941,8 +941,10 @@ carto field import DOC FILE.bcfield
 carto field make-fixture NEW.bcfield
 ```
 
-Omit `id` on creation. For edits pass the full profile returned by `set` with its original
-`id`. Both `check` and `remove` accept a name or UUID. Check is read-only. A successful
+Omit `id` on creation. A new view sheet without an explicit extent and CRS captures both
+from the current document. For edits pass the full profile returned by `set` with its original
+`id`. A change of map projection requires choosing the extent again before publishing.
+Both `check` and `remove` accept a name or UUID. Check is read-only. A successful
 check can report `blocked: true`. Its size estimates cover image planes and pick grids,
 excluding feature text and registration data. An estimate with `fits: false` is unavailable.
 

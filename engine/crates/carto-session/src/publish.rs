@@ -14,6 +14,7 @@ use crate::{Session, SessionError};
 
 mod credits;
 mod estimate;
+mod picks;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -49,10 +50,36 @@ impl Session {
 
     pub fn set_publish_profile_json(&mut self, json: &str) -> Result<PublishProfile, SessionError> {
         let mut value: serde_json::Value = serde_json::from_str(json)?;
-        if let Some(fields) = value.as_object_mut() {
-            fields
-                .entry("id")
-                .or_insert_with(|| Uuid::new_v4().to_string().into());
+        if let Some(fields) = value.as_object_mut()
+            && !fields.contains_key("id")
+        {
+            // Only a new profile can take a snapshot of the live view.
+            // Updating by ID requires complete sheet definitions.
+            fields.insert("id".into(), Uuid::new_v4().to_string().into());
+            let destination = fields
+                .entry("destination")
+                .or_insert_with(|| serde_json::json!({"reader_map":{}}));
+            if let Some(settings) = destination
+                .get_mut("reader_map")
+                .and_then(|v| v.as_object_mut())
+            {
+                let extent = self.project.view.extent;
+                let crs = &self.project.crs;
+                let sheets = settings.entry("sheets").or_insert_with(|| {
+                    serde_json::json!([PublishSheet::view(extent, crs.clone())])
+                });
+                if let Some(items) = sheets.as_array_mut() {
+                    for item in items {
+                        if item.get("kind").and_then(|v| v.as_str()) == Some("view")
+                            && item.get("extent").is_none()
+                            && item.get("crs").is_none()
+                        {
+                            item["extent"] = serde_json::to_value(extent)?;
+                            item["crs"] = serde_json::to_value(crs)?;
+                        }
+                    }
+                }
+            }
         }
         self.set_publish_profile(serde_json::from_value(value)?)
     }
@@ -108,6 +135,7 @@ impl Session {
                 PublishSheet::View {
                     width_pt,
                     height_pt,
+                    ..
                 } => (SheetKind::View, [width_pt, height_pt]),
                 PublishSheet::Page { page_id } => (
                     SheetKind::Page,
@@ -121,7 +149,7 @@ impl Session {
                     v.density == settings.density && v.quality == settings.quality && !v.fits
                 })
             {
-                review.block_size(sheet);
+                review.block_size(sheet, groups, &choices);
             }
             estimates.extend(choices);
         }

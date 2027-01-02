@@ -57,13 +57,30 @@ impl<'a> Review<'a> {
         });
     }
 
-    pub(super) fn block_size(&mut self, sheet: u32) {
-        self.add(
-            Blocked,
-            "level_limit",
-            &format!("Sheet {sheet}"),
-            "Choose a density, sheet size and set of toggle groups that fit the Reader limits.",
-        );
+    pub(super) fn block_size(
+        &mut self,
+        sheet: u32,
+        groups: usize,
+        choices: &[super::SheetEstimate],
+    ) {
+        let subject = format!("Sheet {sheet}");
+        if groups > 8 {
+            self.add(
+                Blocked,
+                "toggle_limit",
+                &subject,
+                format!("{groups} active toggle groups would exceed the limit of 8 alpha planes. Combine groups or choose fewer layers."),
+            );
+            return;
+        }
+        let finest = choices.iter().filter(|v| v.fits).map(|v| v.density).max();
+        let message = match finest {
+            Some(density) => format!(
+                "The finest available density that fits this sheet is {density} pixels per point."
+            ),
+            None => "No available density fits this sheet. Change the sheet dimensions.".into(),
+        };
+        self.add(Blocked, "level_limit", &subject, message);
     }
 
     pub(super) fn sheet(&mut self, index: u32, spec: &PublishSheet) -> (usize, usize) {
@@ -76,7 +93,18 @@ impl<'a> Review<'a> {
             PublishSheet::View {
                 width_pt,
                 height_pt,
+                extent,
+                ref crs,
             } => {
+                if crs != &project.crs {
+                    self.add(
+                        Blocked,
+                        "view_crs_changed",
+                        &subject,
+                        "The map projection differs from this saved view. Select its extent again in the new projection.",
+                    );
+                    return (0, 0);
+                }
                 if !credits_fit(&settings.credits) {
                     self.add(
                         Blocked,
@@ -86,13 +114,23 @@ impl<'a> Review<'a> {
                     );
                 }
                 let credits: Vec<_> = settings.credits.iter().map(String::as_str).collect();
-                // Use the native level's aspect ratio and convert its pixel
-                // scale back to points. A fractional sheet edge matters near a
-                // layer's scale cut-off, including for its rights check.
-                let density = f64::from(settings.density);
-                let width = (width_pt * density).round() as u32;
-                let height = (height_pt * density).round() as u32;
-                let scale = session.view_scale_denominator(width, height) * density;
+                // Use exactly the map export layout, including fractional
+                // sheet points, to evaluate scale cutoffs and source rights.
+                let size = crate::ExportSize::Page {
+                    width_mm: width_pt * 25.4 / 72.,
+                    height_mm: height_pt * 25.4 / 72.,
+                    dpi: f64::from(settings.density) * 72.,
+                };
+                let Ok(layout) = crate::map_export::ExportLayout::new(size, extent) else {
+                    self.add(
+                        Blocked,
+                        "view_layout",
+                        &subject,
+                        "The saved extent or sheet size cannot be rendered.",
+                    );
+                    return (0, 0);
+                };
+                let scale = carto_render::map_scale_denominator(project, &layout.viewport());
                 self.add(
                     Retained,
                     "export_limit",
@@ -352,7 +390,7 @@ impl<'a> Review<'a> {
                 );
                 continue;
             }
-            let Ok(schema) = self.session.describe_layer(&layer.id.to_string()) else {
+            let Some(fields) = super::picks::pick_fields(self.session, layer) else {
                 self.add(
                     Blocked,
                     "pick_schema",
@@ -365,13 +403,7 @@ impl<'a> Review<'a> {
                 .chain(&pick.fields)
                 .chain(&pick.label_field)
             {
-                if field == &schema.geometry_column
-                    || !schema
-                        .columns
-                        .iter()
-                        .chain(&schema.json_properties)
-                        .any(|c| c.name == *field && !c.data_type.starts_with("GEOMETRY"))
-                {
+                if !fields.contains(field) {
                     self.add(
                         Blocked,
                         "pick_field",

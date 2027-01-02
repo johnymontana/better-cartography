@@ -13612,32 +13612,14 @@
           "maxLength": 128
         },
         "destination": {
-          "$ref": "#/$defs/PublishDestination",
-          "default": {
-            "reader_map": {
-              "sheets": [
-                {
-                  "kind": "view",
-                  "width_pt": 750.5,
-                  "height_pt": 997.8
-                }
-              ],
-              "density": 12,
-              "quality": "high",
-              "groups": [],
-              "picks": [],
-              "position": true,
-              "credits": [],
-              "return_hint": "",
-              "onward_sharing": "allowed"
-            }
-          }
+          "$ref": "#/$defs/PublishDestination"
         }
       },
       "additionalProperties": false,
       "required": [
         "id",
-        "name"
+        "name",
+        "destination"
       ]
     },
     "PublishDestination": {
@@ -13665,14 +13647,7 @@
             "$ref": "#/$defs/PublishSheet"
           },
           "minItems": 1,
-          "maxItems": 64,
-          "default": [
-            {
-              "kind": "view",
-              "width_pt": 750.5,
-              "height_pt": 997.8
-            }
-          ]
+          "maxItems": 64
         },
         "density": {
           "description": "Native pixels per sheet point (RD-D5).",
@@ -13728,13 +13703,23 @@
           "default": "allowed"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "sheets"
+      ]
     },
     "PublishSheet": {
       "oneOf": [
         {
           "type": "object",
           "properties": {
+            "extent": {
+              "description": "Map bounds in the saved CRS. Later pans do not move this sheet.",
+              "$ref": "#/$defs/Bbox"
+            },
+            "crs": {
+              "$ref": "#/$defs/Crs"
+            },
             "width_pt": {
               "type": "number",
               "format": "double",
@@ -13753,6 +13738,8 @@
           "additionalProperties": false,
           "required": [
             "kind",
+            "extent",
+            "crs",
             "width_pt",
             "height_pt"
           ]

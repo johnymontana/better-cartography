@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::manifest::Sharing;
-use crate::{LayerId, PageId};
+use crate::{Bbox, Crs, LayerId, PageId};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -16,7 +16,6 @@ pub struct PublishProfile {
     pub id: Uuid,
     #[schemars(length(min = 1, max = 128))]
     pub name: String,
-    #[serde(default)]
     pub destination: PublishDestination,
 }
 
@@ -26,54 +25,48 @@ pub enum PublishDestination {
     ReaderMap(ReaderMapSettings),
 }
 
-impl Default for PublishDestination {
-    fn default() -> Self {
-        Self::ReaderMap(ReaderMapSettings::default())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct ReaderMapSettings {
     #[schemars(length(min = 1, max = 64))]
     pub sheets: Vec<PublishSheet>,
     /// Native pixels per sheet point (RD-D5).
+    #[serde(default = "default_density")]
     #[schemars(extend("enum" = [6, 9, 12, 18]))]
     pub density: u8,
+    #[serde(default)]
     pub quality: PublishQuality,
+    #[serde(default)]
     #[schemars(length(max = 16))]
     pub groups: Vec<PublishGroup>,
+    #[serde(default)]
     pub picks: Vec<PublishPick>,
+    #[serde(default = "default_on")]
     pub position: bool,
     /// Permanent credit line on view sheets. Page sheets use page artwork.
+    #[serde(default)]
     pub credits: Vec<String>,
+    #[serde(default)]
     pub return_hint: String,
+    #[serde(default = "default_sharing")]
     pub onward_sharing: Sharing,
 }
 
-impl Default for ReaderMapSettings {
-    fn default() -> Self {
-        Self {
-            sheets: vec![PublishSheet::View {
-                width_pt: 750.5,
-                height_pt: 997.8,
-            }],
-            density: 12,
-            quality: PublishQuality::High,
-            groups: vec![],
-            picks: vec![],
-            position: true,
-            credits: vec![],
-            return_hint: String::new(),
-            onward_sharing: Sharing::Allowed,
-        }
-    }
+fn default_density() -> u8 {
+    12
+}
+
+fn default_sharing() -> Sharing {
+    Sharing::Allowed
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PublishSheet {
     View {
+        /// Map bounds in the saved CRS. Later pans do not move this sheet.
+        extent: Bbox,
+        crs: Crs,
         #[schemars(extend("exclusiveMinimum" = 0))]
         width_pt: f64,
         #[schemars(extend("exclusiveMinimum" = 0))]
@@ -84,9 +77,21 @@ pub enum PublishSheet {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+impl PublishSheet {
+    pub fn view(extent: Bbox, crs: Crs) -> Self {
+        Self::View {
+            extent,
+            crs,
+            width_pt: 750.5,
+            height_pt: 997.8,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PublishQuality {
+    #[default]
     High,
     Lossless,
 }
@@ -149,13 +154,31 @@ impl PublishProfile {
         for sheet in &settings.sheets {
             match sheet {
                 PublishSheet::View {
+                    extent,
+                    crs,
                     width_pt,
                     height_pt,
-                } if [*width_pt, *height_pt]
-                    .into_iter()
-                    .any(|d| !d.is_finite() || d <= 0.) =>
-                {
-                    return Err("View dimensions must be finite and positive.".into());
+                } => {
+                    if !extent.is_valid() {
+                        return Err("View bounds must be finite and increasing.".into());
+                    }
+                    let valid_crs = match crs {
+                        Crs::Epsg { code } => *code != 0,
+                        Crs::Proj { definition } => {
+                            !definition.trim().is_empty() && !definition.contains('\0')
+                        }
+                    };
+                    if !valid_crs {
+                        return Err(
+                            "A view sheet needs a nonempty coordinate reference system.".into()
+                        );
+                    }
+                    if [*width_pt, *height_pt]
+                        .into_iter()
+                        .any(|d| !d.is_finite() || d <= 0.)
+                    {
+                        return Err("View dimensions must be finite and positive.".into());
+                    }
                 }
                 PublishSheet::Page { page_id } if page_id.0.is_nil() => {
                     return Err("A page sheet needs a non-nil page ID.".into());

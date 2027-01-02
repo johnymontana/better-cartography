@@ -169,3 +169,78 @@ fn publish_profile_refuses_an_unknown_field_or_an_oversize_sheet() {
         );
     }
 }
+
+#[test]
+fn publish_profile_checks_each_saved_extent_after_zoom_and_blocks_crs_changes() {
+    use carto_core::{Bbox, Crs};
+    let (mut s, dir, _, _) = session();
+    let id = catalog_layer(&mut s, dir.path(), "Roads", "overture.transportation");
+    s.project.layer_mut(id.parse().unwrap()).unwrap().min_scale = Some(100_000.);
+    let wide = Bbox::new(-1., -1., 1., 1.);
+    let narrow = Bbox::new(-0.001, -0.001, 0.001, 0.001);
+    s.project.view.extent = wide;
+    let mut profile = s.set_publish_profile_json(r#"{"name":"Field"}"#).unwrap();
+    assert_eq!(
+        profile.settings().sheets,
+        [PublishSheet::view(wide, Crs::WGS84)]
+    );
+    s.project.view.extent = narrow;
+    assert!(s.check_publish("Field").unwrap().blocked);
+    let PublishDestination::ReaderMap(settings) = &mut profile.destination;
+    settings.sheets.push(PublishSheet::view(narrow, Crs::WGS84));
+    s.set_publish_profile_json(&serde_json::to_string(&profile).unwrap())
+        .unwrap();
+    let check = s.check_publish("Field").unwrap();
+    for (sheet, code) in [(1, "catalog_use_restricted"), (2, "layer_hidden")] {
+        assert!(
+            check
+                .findings
+                .iter()
+                .any(|f| f.code == code && f.subject == format!("Sheet {sheet} · Roads"))
+        );
+    }
+    let mut incomplete = serde_json::to_value(&profile).unwrap();
+    incomplete["destination"]["reader_map"]["sheets"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("extent");
+    assert!(s.set_publish_profile_json(&incomplete.to_string()).is_err());
+    assert_eq!(s.publish_profiles(), &[profile]);
+    s.project.crs = Crs::WEB_MERCATOR;
+    let check = s.check_publish("Field").unwrap();
+    assert!(check.blocked);
+    assert_eq!(
+        check
+            .findings
+            .iter()
+            .filter(|f| f.code == "view_crs_changed")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn publish_profile_reports_the_finest_density_that_fits_each_sheet() {
+    let mut s = Session::new("Large");
+    let profile = json!({"name":"View","destination":{"reader_map":{"sheets":[
+        {"kind":"view","width_pt":3000,"height_pt":3000},
+        {"kind":"view","width_pt":10000,"height_pt":10000}
+    ]}}});
+    s.set_publish_profile_json(&profile.to_string()).unwrap();
+    let check = s.check_publish("View").unwrap();
+    let mut blocked = check.findings.iter().filter(|f| f.code == "level_limit");
+    assert!(
+        blocked
+            .next()
+            .unwrap()
+            .message
+            .contains("9 pixels per point")
+    );
+    assert!(
+        blocked
+            .next()
+            .unwrap()
+            .message
+            .contains("No available density")
+    );
+}

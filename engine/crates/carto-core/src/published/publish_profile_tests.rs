@@ -1,12 +1,18 @@
 use super::command::{RemovePublishProfile, SetPublishProfile};
-use super::profile::{PublishProfile, PublishQuality};
+use super::profile::{PublishProfile, PublishQuality, PublishSheet};
 use crate::command::{Command, History};
-use crate::{LayerId, PageId, Project, package};
+use crate::{Bbox, Crs, LayerId, PageId, Project, package};
 use serde_json::json;
 use uuid::Uuid;
 
 fn profile(name: &str) -> PublishProfile {
-    serde_json::from_value(json!({"id":Uuid::new_v4(),"name":name})).unwrap()
+    let view = PublishSheet::view(Bbox::new(-111., 43., -110., 44.), Crs::WGS84);
+    serde_json::from_value(json!({
+        "id": Uuid::new_v4(),
+        "name": name,
+        "destination": {"reader_map":{"sheets":[view]}}
+    }))
+    .unwrap()
 }
 
 #[test]
@@ -61,7 +67,11 @@ fn publish_profile_package_round_trip_keeps_settings_and_unresolved_references()
         "name": "Field",
         "destination":{"reader_map":{
             "quality":"lossless",
-            "sheets":[{"kind":"view","width_pt":490.5,"height_pt":730},{"kind":"page","page_id": PageId::new()}],
+            "sheets":[
+                {"kind":"view","width_pt":490.5,"height_pt":730,
+                 "extent":project.view.extent,"crs":project.crs},
+                {"kind":"page","page_id": PageId::new()}
+            ],
             "groups":[{"name":"Water","layers":[layer]}],
             "picks":[{"layer_id":layer,"title_field":"name","fields":["kind"],"label_field":"short"}],
             "position":false,"credits":["River survey"],"onward_sharing":"ask_author",
@@ -130,12 +140,58 @@ fn publish_profile_gates_match_project_schema_and_reject_reserved_versions() {
         *invalid.pointer_mut(pointer).unwrap() = bad;
         rejected(&invalid);
     }
-    let mut invalid = wire;
-    invalid["publish_profiles"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("id");
-    rejected(&invalid);
+    for (object, key) in [
+        ("/publish_profiles/0", "id"),
+        ("/publish_profiles/0", "destination"),
+        ("/publish_profiles/0/destination/reader_map", "sheets"),
+        (
+            "/publish_profiles/0/destination/reader_map/sheets/0",
+            "extent",
+        ),
+        ("/publish_profiles/0/destination/reader_map/sheets/0", "crs"),
+    ] {
+        let mut invalid = wire.clone();
+        invalid
+            .pointer_mut(object)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        rejected(&invalid);
+    }
+}
+
+#[test]
+fn publish_profile_invalid_saved_bounds_or_crs_are_never_taken_from_the_live_view() {
+    let mut project = Project::new("Field");
+    SetPublishProfile::new(profile("Field"))
+        .apply(&mut project)
+        .unwrap();
+    let wire = serde_json::to_value(&project).unwrap();
+    for (field, bad) in [
+        ("extent", json!(Bbox::new(-110., 43., -110., 44.))),
+        ("extent", json!(Bbox::new(-111., 44., -110., 43.))),
+        ("crs", json!(Crs::Epsg { code: 0 })),
+        (
+            "crs",
+            json!(Crs::Proj {
+                definition: "  ".into()
+            }),
+        ),
+        (
+            "crs",
+            json!(Crs::Proj {
+                definition: "EPSG:4326\0extra".into()
+            }),
+        ),
+    ] {
+        let mut invalid = wire.clone();
+        invalid["publish_profiles"][0]["destination"]["reader_map"]["sheets"][0][field] = bad;
+        assert!(
+            Project::from_json(&invalid.to_string()).is_err(),
+            "{invalid}"
+        );
+    }
 }
 
 #[test]
