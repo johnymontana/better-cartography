@@ -62,7 +62,7 @@ public final class TurnContext: Sendable {
         var spatialAnalysis: SpatialAnalysis?
         var pageTypography: PageTypography?
         var joinReview = false
-        var classificationReview = false
+        var classificationReview: ThematicGoal.Measure?
         var reliefRequired = false
         var reliefCandidate: String?
         var pageWorkflow: PageComposition.Workflow?
@@ -268,6 +268,8 @@ public final class TurnContext: Sendable {
             state.withLock { $0.sourceInspection = inspection }
             return
         }
+        if RateMapRequest.recognizes(request.text) { requireImportReview() }
+        if request.text == RateMapRequest.proof { requireInspectionOnly() }
         if let check = MapCheck.route(request.text) {
             state.withLock {
                 if $0.mapCheck == nil && !$0.proposalRequired && !$0.catalogPlanRequired { $0.mapCheck = check }
@@ -276,8 +278,8 @@ public final class TurnContext: Sendable {
         if let task = SpatialAnalysis.match(SkillDiscovery.intent(request.text)) {
             state.withLock { if $0.spatialAnalysis == nil { $0.spatialAnalysis = task } }
         }
-        if ThematicGoal.intent(SkillDiscovery.intent(request.text)) != nil {
-            state.withLock { $0.classificationReview = true }
+        if let measure = ThematicGoal.intent(SkillDiscovery.intent(request.text)) {
+            state.withLock { $0.classificationReview = measure }
         }
         if AttributeJoin.requestedKey(request.text) != nil {
             state.withLock { $0.joinReview = true }
@@ -360,7 +362,24 @@ public final class TurnContext: Sendable {
     /// host scope never expands this route to proposal or action tools.
     func sourceInspectionTools(_ ranking: PhaseRanking) -> [ManifestTool]? {
         guard let inspection = state.withLock({ $0.sourceInspection }) else { return nil }
-        return inspection.tools.compactMap { id in
+        return inspections(inspection.tools, ranking)
+    }
+
+    /// Only an existing host review and its matching delivered playbook can
+    /// replace the generic proposal menu. Phase text alone cannot select it.
+    func schemaReviewTools(_ ranking: PhaseRanking, after skill: String?) -> [ManifestTool]? {
+        let schema = ["layer.tree.list", "data.layer.describe"]
+        if skill == "join-attributes", state.withLock({ $0.joinReview }) {
+            return inspections(schema, ranking)
+        }
+        if let measure = state.withLock({ $0.classificationReview }), skill == measure.skillID {
+            return inspections(schema + ["style.thematic.list", "style.thematic.get"], ranking)
+        }
+        return nil
+    }
+
+    private func inspections(_ ids: [String], _ ranking: PhaseRanking) -> [ManifestTool] {
+        return ids.compactMap { id in
             guard let tool = ranking.catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
             return tool
@@ -737,7 +756,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "join.review_required", scope: row.id,
                 diagnostic: "Inspect the selected layer schema. The user chooses the table and confirms the keys in Join Table.")
         }
-        if state.withLock({ $0.classificationReview }), row.kind != "inspect" {
+        if state.withLock({ $0.classificationReview != nil }), row.kind != "inspect" {
             return .denied(reasonCode: "classification.review_required", scope: row.id,
                 diagnostic: "Check the layer with data.layer.describe. Preview and Apply need native classification review.")
         }

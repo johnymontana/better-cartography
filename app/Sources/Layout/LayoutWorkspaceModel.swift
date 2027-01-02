@@ -26,6 +26,7 @@ final class LayoutWorkspaceModel {
     /// Another page discards the pen's draft (#858).
     var selectedPageID: String? {
         didSet {
+            if terrainPlacement?.origin.pageID != selectedPage?.id { terrainPlacement = nil }
             if shapeDrag?.origin.pageID != selectedPage?.id { shapeDrag = nil }
             if let draft = penDraft, draft.pageID != selectedPage?.id { penDraft = nil }
             publishActivePage()
@@ -34,9 +35,9 @@ final class LayoutWorkspaceModel {
     }
     /// The window shows the Layout workspace (`LayoutWorkspaceController`):
     /// the page it shows is then the document's active page (#911).
-    @ObservationIgnored var isShown = false {
+    var isShown = false {
         didSet {
-            if !isShown { shapeDrag = nil; exitFrameContents() }
+            if !isShown { shapeDrag = nil; terrainPlacement = nil; terrainReview = nil; exitFrameContents(); pageTerrain.retire() }
             if isShown, selectedPageID == nil {
                 let key = document.engine.documentId()
                 let recent = defaults.array(forKey: Self.selectionKey) as? [[String: String]]
@@ -72,6 +73,7 @@ final class LayoutWorkspaceModel {
     /// The selected frame's `FrameRecord`, read once per page change
     /// (#847, `LayoutWorkspaceModel+Frame`).
     @ObservationIgnored var cachedFrame: (key: String, record: LayoutFrameRecord?)?
+    @ObservationIgnored var cachedTerrain: (key: String, info: TerrainFrameInfo)?
     /// The selected image's `ImageRecord`, read once per page change
     /// (#874, `LayoutWorkspaceModel+Image`).
     @ObservationIgnored var cachedImage: (key: String, record: LayoutImageRecord?)?
@@ -81,8 +83,24 @@ final class LayoutWorkspaceModel {
     /// Contents mode on one map frame (#852, `FrameContentsMode`): a drag
     /// pans its map and a pinch zooms it, each sent only when it ends.
     var frameContents: LayoutFrameContents? {
-        didSet { if frameContents != oldValue { endFrameAnchorEditing() } }
+        didSet {
+            if frameContents != oldValue { endFrameAnchorEditing() }
+            if oldValue?.terrain != nil, frameContents?.terrain == nil {
+                terrainSpace = false
+                pageTerrain.clear()
+            }
+        }
     }
+    let pageTerrain = LayoutPageTerrain()
+    var terrainPicker: TerrainFrameChoice?
+    var terrainReview: TerrainFrameReview? {
+        didSet { if oldValue !== terrainReview { oldValue?.stop() } }
+    }
+    var lettering: TerrainLettering? {
+        didSet { if oldValue !== lettering { oldValue?.retire() } }
+    }
+    var terrainPlacement: TerrainPlacement?
+    @ObservationIgnored var terrainSpace = false
     var frameAnchorEditor: RepresentationAnchorEditor?
     /// Presentation-only targeting controls. Guides themselves are owned by the engine page.
     var snapping = true { didSet { if !snapping { snapFeedback = nil } } }

@@ -190,6 +190,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var rateReview: AgentRateReview?
     private(set) var classReview: AgentClassReview?
     private(set) var contourReview: AgentContourReview?
     private(set) var toolReview: GuidedMapTool?
@@ -202,6 +203,8 @@ final class AgentChatModel {
     private var joinIncludesSelection = false
     private(set) var importReview: AgentImportReview?
     private(set) var mapBrief: AgentMapBrief?
+    private(set) var hike: AgentHikingGuide?
+    private(set) var visitor: VisitorPageReview?
     private(set) var areaQuestion: WorkflowData.Request?
     private(set) var sourceBrief: AgentMapBrief?
     @ObservationIgnored private var pendingData: WorkflowData?
@@ -319,13 +322,14 @@ final class AgentChatModel {
     var canStop: Bool { busy && !stopping }
     var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { targetWarning == nil && workflowStep == nil && pendingWidthDraftID == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
+    var canSteer: Bool { targetWarning == nil && visitor == nil && workflowStep == nil && pendingWidthDraftID == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
         spatialReview = nil
         refreshBinding()
         let session = sessionID
+        rateReview = nil
         joinReview = nil
         thematicReview = nil
         mapDescription = nil
@@ -340,7 +344,7 @@ final class AgentChatModel {
                 guard session == sessionID, historyGeneration == request else { return }
                 let history = try await backend.history(conversationID: selected ?? conversationID)
                 guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
-                if history.selected != conversationID { failedDraft = nil; acknowledgeTargetWarning(); closeBrief(); clearWorkflow() }
+                if history.selected != conversationID { failedDraft = nil; acknowledgeTargetWarning(); closeBrief(); clearWorkflow(); hike = nil }
                 conversations = history.conversations; conversationID = history.selected
                 if workflow == nil { pausedWorkflow = history.checkpoint?.review }
                 recoveryRuns = history.runs.filter { $0.state == .interrupted }
@@ -356,7 +360,7 @@ final class AgentChatModel {
         loadingHistory = false
         acknowledgeTargetWarning()
         failedDraft = nil; originalDraft = nil
-        closeBrief(); clearWorkflow(); detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
+        closeBrief(); clearWorkflow(); hike = nil; detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
         question = nil; approval = nil; nativeInput = nil; unavailable = nil; activity = "New conversation"; stage = .idle
@@ -367,6 +371,7 @@ final class AgentChatModel {
         guard bindingIsCurrent else { refreshBinding(); return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
         if mapBrief == nil, let request = WorkflowData.Request(goal), request.area == .clarify {
+            hike = nil
             areaQuestion = request
             unavailable = WorkflowData.AreaError.unknown.errorDescription
             return
@@ -407,6 +412,62 @@ final class AgentChatModel {
         guard canResume, let areaQuestion else { return }
         composer = areaQuestion.confirmedGoal
         send()
+    }
+
+    func startHike(_ brief: AgentMapBrief, document: MapDocument) {
+        guard let current = mapBrief, current.origin == brief.origin, current.request == brief.request,
+              current.hikingReady, document.engine.revision() == current.context.revision else { return }
+        let guide = AgentHikingGuide(current)
+        hike = guide
+        guard ownsHike(guide, document: document) else {
+            hike = nil
+            unavailable = "Use Full Agent in the current document to open the hiking guide."
+            return
+        }
+        closeBrief()
+    }
+
+    func ownsHike(_ guide: AgentHikingGuide, document: MapDocument) -> Bool {
+        canResume && !retainedConstraints && backend.capabilityScope.isFull && fullCapabilityScope &&
+            hike === guide && document.activeChat === self && !document.isLocked &&
+            backend.documentID == guide.origin.documentID && backend.incarnation == guide.origin.incarnation &&
+            conversationID == guide.origin.conversationID
+    }
+
+    func hikingStep(_ action: AgentHikingGuide.Action, guide: AgentHikingGuide, document: MapDocument) async {
+        guard ownsHike(guide, document: document), !guide.reading else { return }
+        do {
+            try await document.synchronizeAgentContext(attachSelection: includesSelection)
+            guard ownsHike(guide, document: document), !Task.isCancelled else { return }
+            let goal = try guide.goal(action, document: document, chat: self)
+            if let proof = guide.deliveryProof,
+               !currentPageDelivery(proof.pageID, revision: proof.revision, format: "pdf") {
+                throw AgentMapBrief.BriefError.changed
+            }
+            guide.message = nil
+            beginAction(goal: goal, recovery: nil, attachSelection: includesSelection && action != .catalog,
+                        hikingGuide: guide)
+            if action == .design {
+                pendingProposalTargets = [guide.inputs[.trails]?.id, guide.inputs[.sites]?.id].compactMap { $0 }
+            }
+        } catch { guide.message = tableErrorMessage(error) }
+    }
+
+    func endHike(_ guide: AgentHikingGuide) {
+        guard canResume, hike === guide else { return }
+        hike = nil
+    }
+
+    private func currentPageDelivery(_ id: String, revision: UInt64, format: String?) -> Bool {
+        let current = backend.pageIsCurrent(id, revision: revision)
+        guard let hike else { return current }
+        guard current, let proof = hike.deliveryProof,
+              proof.matches(confirmation: hike.proofRun, page: id, revision: revision, format: format) else {
+            hike.proofRun = nil
+            hike.message = "The page changed. Check the hiking proof again before exporting."
+            return false
+        }
+        return true
     }
 
     func requestBriefData(_ brief: AgentMapBrief) {
@@ -478,17 +539,37 @@ final class AgentChatModel {
                     replay: .design(revision: request.revision, replay: request.replay))
     }
 
-    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
+    func advanceRateMap(_ progress: AgentRateReview, document: MapDocument, key: String? = nil) {
+        guard canResume, progress === rateReview, document.activeChat === self,
+              includesSelection, !retainedConstraints, fullCapabilityScope, backend.capabilityScope.isFull,
+              backend.incarnation == boundIncarnation, backend.documentID == boundDocumentID,
+              conversationID == progress.conversation, document.engine.revision() == progress.revision,
+              document.state.selectedLayerIDs == [progress.layer], !document.isLocked,
+              !document.state.isLocked(progress.layer), !document.state.isProtectedFromAssistant(progress.layer) else {
+            unavailable = "Check the selection, document revision and editing permissions before continuing with this map."
+            return
+        }
+        guard let goal = progress.next(key: key) else { return }
+        beginAction(goal: goal, recovery: nil, rate: progress)
+    }
+
+    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true, rate: AgentRateReview? = nil,
                              proposalContext: ProposalRequestContext? = nil, step: WorkflowRunStep? = nil,
+                             continuingVisitor: Bool = false, hikingGuide: AgentHikingGuide? = nil,
                              subject: StudioAskSubject? = nil, draft: String? = nil,
                              replay: WorkflowRunStep? = nil) {
         guard bindingIsCurrent else { refreshBinding(); return }
+        // Only a click in this guide continues it. A new request in the
+        // same conversation must retire the old inputs and proof.
+        hike = hikingGuide
+        if !continuingVisitor { visitor = nil }
         if let step {
             workflow?.begin(step)
             workflowStep = step
             approvedExport = nil
-        } else {
+        } else if !continuingVisitor {
             clearWorkflow()
+            rateReview = rate
             closeBrief()
         }
         // A design or export is a continuation. Even if the model cannot
@@ -540,6 +621,7 @@ final class AgentChatModel {
                     invalidate()
                     return
                 }
+                if let rate, rate.conversation != conversation { prepared.stop(); invalidate(); return }
                 if case .mapImage = step {
                     guard conversation == imageReview?.conversation else {
                         prepared.stop()
@@ -550,6 +632,25 @@ final class AgentChatModel {
                     prepared.stop()
                     invalidate()
                     return
+                }
+                if let hikingGuide {
+                    guard hike === hikingGuide, conversation == hikingGuide.origin.conversationID,
+                          backend.capabilityScope.isFull else { prepared.stop(); invalidate(); return }
+                    if let proof = hikingGuide.deliveryProof,
+                       !currentPageDelivery(proof.pageID, revision: proof.revision, format: "pdf") {
+                        prepared.stop()
+                        throw AgentMapBrief.BriefError.changed
+                    }
+                }
+                if continuingVisitor {
+                    guard let chain = visitor, chain.phase == .working, backend.capabilityScope.isFull,
+                          conversation == chain.origin.conversationID, backend.incarnation == chain.origin.incarnation,
+                          backend.workflowHost?.engine.revision() == chain.revision,
+                          chain.pageID.map({ backend.pageIsCurrent($0, revision: chain.revision) }) ?? true else {
+                        prepared.stop()
+                        if !stopping { visitor?.hold("The map or review changed during preparation. Review the brief again.") }
+                        throw CancellationError()
+                    }
                 }
                 if let subject {
                     do {
@@ -605,9 +706,15 @@ final class AgentChatModel {
                     if composer.isEmpty { composer = draft }
                     if !stopping && !(error is CancellationError) { failedDraft = draft }
                 }
+                rate?.stop(stopping || error is CancellationError
+                    ? "Stopped before inspection. Ask for a fresh review to continue."
+                    : "Could not start the inspection. Check the map and ask for a fresh review.")
                 if step != nil {
                     workflow?.block("Could not start this step. Check the current map and model.")
                     workflowStep = nil
+                }
+                if continuingVisitor, visitor?.phase == .working {
+                    visitor?.hold("Could not start this step. Check the map and model.")
                 }
                 if stopping || error is CancellationError {
                     stopping = false; stage = .cancelled; activity = "Stopped before inference"; unavailable = nil
@@ -625,6 +732,7 @@ final class AgentChatModel {
     func stop() {
         guard busy else { return }
         workflow?.requestStop()
+        visitor?.hold("Stopped. Verify any outstanding file request in History before restarting.")
         stopping = true; stage = .cancelling; activity = "Stopping; waiting for actual in-flight results"
         if let formatTask { formatTask.cancel() }
         else { runner?.stop() }
@@ -639,6 +747,9 @@ final class AgentChatModel {
             return
         }
         composer = ""
+        visitor = nil
+        hike = nil
+        rateReview = nil
         pendingProposalRequest = goal; pendingProposalTargets = requestSubject?.targets
         originalDraft = goal
         append(.init(kind: .user, text: "Revise goal: \(goal)"))
@@ -650,6 +761,9 @@ final class AgentChatModel {
         guard !answer.isEmpty, !CatalogFirmsReport.containsKeyPath(answer),
               let current = question, current.pageDestination == nil || answer == "Cancel",
               stage == .waitingForInput, !stopping, let runner else { return }
+        if visitor?.step == .credits, answer == "Keep page unchanged" {
+            visitor?.hold("The credits were declined. Check attribution before exporting.")
+        }
         composer = ""; question = nil; append(.init(kind: .user, text: answer))
         perform { try await runner.answer(answer) }
     }
@@ -657,7 +771,7 @@ final class AgentChatModel {
         guard question?.pageDestination == request, stage == .waitingForInput, !stopping,
               currentRunID == request.runID, let runner else { return }
         guard let url else { answer("Cancel"); return }
-        guard backend.pageIsCurrent(request.pageID, revision: request.revision) else {
+        guard currentPageDelivery(request.pageID, revision: request.revision, format: request.format) else {
             unavailable = "The selected page changed. Request a new export."
             answer("Cancel")
             return
@@ -690,11 +804,18 @@ final class AgentChatModel {
         }
         if approval.operationID == "export.page.run" {
             guard let revision = approval.expectedRevision, let id = approval.arguments["page_id"]?.stringValue,
-                  backend.pageIsCurrent(id, revision: revision) else {
+                  currentPageDelivery(id, revision: revision, format: approval.arguments["format"]?.stringValue) else {
                 self.approval = nil
                 perform { try await runner.denyApproval(message: "The page changed. Review it again before exporting.") }
                 return
             }
+        }
+        if visitor != nil, approval.operationID == "export.page.run",
+           approval.key.runID != currentRunID || visitor?.accept(approval) != true {
+            visitor?.hold("This approval no longer matches the reviewed page.")
+            self.approval = nil
+            perform { try await runner.denyApproval(message: "Review the current page again.") }
+            return
         }
         if case .mapImage(let revision, _, _) = workflowStep {
             guard currentRunID == approval.key.runID, approval.expectedRevision == revision,
@@ -769,6 +890,7 @@ final class AgentChatModel {
         let hadConversation = busy || conversationID != nil || !rows.isEmpty
         closeBrief()
         clearWorkflow()
+        hike = nil
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         historyGeneration = UUID()
         loadingHistory = false
@@ -875,7 +997,16 @@ final class AgentChatModel {
             activity = "\(job.label): \(job.state)"
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
-        case .question(let pending): if !stopping, nativeInput == nil { questionGeneration = UUID(); question = pending }
+        case .question(let pending):
+            if !stopping, nativeInput == nil {
+                if hike != nil, let request = pending.pageDestination,
+                   !currentPageDelivery(request.pageID, revision: request.revision, format: request.format) {
+                    stop()
+                    return
+                }
+                questionGeneration = UUID()
+                question = pending
+            }
         case .approval(let completion):
             workflow?.trackExport(completion)
             if !stopping {
@@ -900,7 +1031,10 @@ final class AgentChatModel {
                 && summary.mapDescription?.id == event.runID && summary.mapDescription?.revision == summary.finalRevision
                 ? summary.mapDescription : nil
             pageResult = AgentPageResult(summary, runID: event.runID, incarnation: boundIncarnation)
-            finishWorkflowRun(summary, runID: event.runID)
+            if visitor != nil {
+                if stopping { visitor?.hold("Stopped. Check History before restarting.") }
+                else { visitor?.finish(summary, run: event.runID, result: pageResult) }
+            } else { finishWorkflowRun(summary, runID: event.runID) }
             endedRunIDs.append(event.runID)
             if endedRunIDs.count > Self.rowLimit { endedRunIDs.removeFirst() }
             if summary.stage == .completed, !stopping, let text = summary.finishSummary,
@@ -1171,6 +1305,7 @@ extension AgentChatModel {
                 append(.init(kind: .user, text: goal))
                 refreshConversationList()
                 guard !stopping else { stage = .cancelled; activity = "Stopped before showing the brief"; return }
+                hike = nil
                 failedDraft = nil
                 originalDraft = nil
                 mapBrief = brief
@@ -1409,7 +1544,68 @@ extension AgentChatModel {
             review.request.id == currentRunID && importReview === review
     }
 
+    func startVisitor(_ plan: MapWorkflowPlan, document: MapDocument) {
+        guard canResume, displayedWorkflow == nil, let brief = mapBrief, brief.plan == plan, backend.capabilityScope.isFull,
+              let chain = VisitorPageReview(brief: brief, plan: plan) else { return }
+        clearWorkflow()
+        visitor = chain
+        closeBrief()
+        if !currentVisitor(chain.id, document) { visitor?.hold("The map changed. Request a fresh brief.") }
+    }
+
+    func closeVisitor(_ id: UUID) {
+        if !busy, visitor?.id == id { visitor = nil }
+    }
+
+    private func currentVisitor(_ id: UUID, _ document: MapDocument) -> Bool {
+        guard canResume, let chain = visitor, chain.id == id, backend.capabilityScope.isFull,
+              backend.incarnation == chain.origin.incarnation, conversationID == chain.origin.conversationID,
+              backend.documentID == chain.origin.documentID else { return false }
+        let owner = document.engine.documentLifecycleControl()
+        return !owner.isClosed() && UUID(uuidString: owner.incarnationId()) == chain.origin.incarnation &&
+            document.engine.revision() == chain.revision && UInt64(clamping: document.state.revision) == chain.revision &&
+            chain.layers.isSubset(of: Set(document.state.layers.map(\.id)))
+    }
+
+    func nextVisitor(_ id: UUID, document: MapDocument) {
+        guard currentVisitor(id, document), let chain = visitor, chain.phase == .ready else { return }
+        if let page = chain.pageID, let selected = document.state.activePageID, selected != page {
+            visitor?.hold("Select the original page in Layout and check the brief again.")
+            return
+        }
+        if chain.step == .pdf {
+            guard let frame = chain.frameID, let page = chain.pageID,
+                  (try? LayoutFrameOverrides.deliveryFrame(frame, pageID: page, engine: document.engine,
+                                                          requiring: chain.layers, labels: Set(chain.pins.map(\.layerID)))) != nil else {
+                visitor?.hold("Check the frame CRS, layer visibility and pinned names in Layout. Then review a new proof.")
+                return
+            }
+        }
+        visitor?.begin(project: chain.step == .proof ? try? document.engine.projectJson() : nil)
+        beginAction(goal: chain.prompt, recovery: nil, attachSelection: false, continuingVisitor: true)
+    }
+
+    func recheckVisitorTitle(_ id: UUID, document: MapDocument) {
+        guard canResume, let chain = visitor, chain.id == id, chain.step == .pdf,
+              chain.phase == .ready || chain.phase == .inspect,
+              backend.incarnation == chain.origin.incarnation, backend.capabilityScope.isFull,
+              conversationID == chain.origin.conversationID, document.activeChat === self,
+              let project = try? document.engine.projectJson() else { return }
+        visitor?.recheckTitle(project, revision: document.engine.revision())
+        nextVisitor(id, document: document)
+    }
+
+    func confirmVisitorProof(_ id: UUID, document: MapDocument) {
+        if currentVisitor(id, document) { visitor?.inspect() }
+    }
+
+    func keepVisitorDesign(_ id: UUID, document: MapDocument) {
+        if currentVisitor(id, document) { visitor?.keepDesign() }
+    }
+
     private func clearWorkflow() {
+        rateReview = nil
+        visitor = nil
         // A brief has no runner of its own. Retire the previous run's
         // actions even when the document and selection haven't changed.
         spatialReview = nil
@@ -1439,6 +1635,7 @@ extension AgentChatModel {
             imageReview?.settle(summary, run: runID, approved: approvedExport, step: step)
             return
         }
+        if stopping { rateReview?.stop("Inspection stopped. Check the saved map before asking for another review.") }
         if stopping, workflow?.phase == .exporting {
             for job in summary.jobs { workflow?.observeExport(job) }
             if workflow?.phase == .exporting {
@@ -1453,6 +1650,9 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedImport(summary: summary, run: runID) {
                 importReview = AgentImportReview(request)
+                if RateMapRequest.recognizes(summary.goal) {
+                    rateReview = AgentRateReview(importing: request, conversation: conversationID)
+                }
             }
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = ProjectionAdvice(summary: summary, run: runID) {
@@ -1468,6 +1668,20 @@ extension AgentChatModel {
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapExport(summary: summary, run: runID) {
                 imageReview = AgentImageReview(request, conversation: conversationID)
             }
+            if let rateReview {
+                guard !transitioning, fullCapabilityScope, !retainedConstraints,
+                      rateReview.accepts(summary, run: runID, chat: self) else {
+                    joinReview = nil
+                    thematicReview = nil
+                    imageReview = nil
+                    rateReview.stop("Could not verify this step against the saved map. Check the selected layer and request a new review.")
+                    return
+                }
+                return
+            }
+            // Hiking uses the ordinary Catalog handoff. Its design proposal
+            // already has a PDF guide and must not start a second PNG workflow.
+            if hike != nil, summary.catalogPlan == nil { return }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,
                       trustedCatalog(result.proposal, runID: runID, revision: result.revision) else { return }
@@ -1520,11 +1734,13 @@ extension AgentChatModel {
     }
 
     func workflowApplied(_ proposalID: String, run: UUID, revision: UInt64) {
+        visitor?.apply(proposalID, run: run, revision: revision)
         guard let id = workflow?.id, ownsWorkflow(id) else { return }
         workflow?.applied(proposalID: proposalID, run: run, updatedRevision: revision)
     }
 
     func workflowDeclined(_ proposalID: String, run: UUID) {
+        if visitor?.phase == .proposal(run, proposalID) { visitor?.hold("Design discarded. No dependent step will run.") }
         guard let review = workflow, ownsWorkflow(review.id), review.runID == run,
               (review.phase == .waitingForApply && review.designProposalID == proposalID) ||
               (review.phase == .suggested && review.catalogProposalID == proposalID) else { return }
@@ -1548,8 +1764,8 @@ extension AgentChatModel {
         guard canResume, displayedWorkflow == nil, let brief = mapBrief, brief.plan == plan, let review = MapWorkflowReview(plan: plan) else { return }
         workflow = review
         let purpose = String(brief.request.purpose.prefix(120))
-        let pins = brief.pins.prefix(8).map { "\($0.layerID)/\($0.featureID)" }
-        designWorkflow(review.id, document: document, context: "Purpose: \(purpose). Preserve label IDs: \(pins.joined(separator: ", ")).")
+        let context = AgentMapBrief.designPrompt("Purpose: \(purpose).", pins: brief.pins)
+        designWorkflow(review.id, document: document, context: context)
     }
 
     func designWorkflow(_ id: UUID, document: MapDocument, context: String = "") {

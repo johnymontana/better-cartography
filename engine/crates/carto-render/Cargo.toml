@@ -53,12 +53,12 @@ usvg = { version = "0.48", default-features = false, features = ["text", "system
 # Only for the `offscreen` feature (offscreen Metal targets).
 objc2 = { version = "0.6", optional = true }
 objc2-metal = { version = "0.3", optional = true }
+objc2-foundation = { version = "0.3", optional = true }
 
 [features]
 # `metal::offscreen`: render into offscreen Metal textures and read them back,
-# for `carto render --gpu`, tests, examples and benchmarks. The app passes its
-# own MTKView textures and does not need it.
-offscreen = ["dep:objc2", "dep:objc2-metal"]
+# for Studio scene previews, `carto render --gpu`, tests and benchmarks.
+offscreen = ["dep:objc2", "dep:objc2-metal", "dep:objc2-foundation"]
 
 [dev-dependencies]
 # The `catalog` feature is the #335 loopback fault server the tile loader's
@@ -73,6 +73,7 @@ criterion ={ version = "0.5", default-features = false, features = ["cargo_bench
 resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 objc2 = "0.6"
 objc2-metal = "0.3"
+objc2-foundation = "0.3"
 # The legend's SVG groups in `tests/page_legend.rs` (#856); already in the
 # lock.
 roxmltree = "0.20"

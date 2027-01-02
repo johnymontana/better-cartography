@@ -12,12 +12,17 @@ final class StudioSceneModel {
     private var catalogOwner: DocumentLifecycleControl?
     private(set) var loadError: String?
     var selection: String?
+    var viewing = false
+    // The viewport owns its render. A hidden window must be able to cancel
+    // it immediately, before SwiftUI tears down the outgoing view.
+    @ObservationIgnored weak var activePreview: StudioPreviewModel?
     var editor: StudioSceneEditor?
     private var resume: (name: String, owner: DocumentLifecycleControl)?
     private(set) var active = false
 
     init(document: MapDocument) { self.document = document }
 
+    var preventsEdits: Bool { document.isLocked || catalog?.editBlocker != nil }
     var scenes: [TerrainSceneSummary] { catalog?.scenes ?? [] }
     var selected: TerrainSceneSummary? { scenes.first { $0.sceneId == selection } }
 
@@ -31,7 +36,11 @@ final class StudioSceneModel {
         }
     }
 
-    func deactivate() { active = false }
+    func deactivate() {
+        activePreview?.stop()
+        activePreview = nil
+        active = false
+    }
 
     func refresh() {
         guard active else { return }
@@ -53,7 +62,7 @@ final class StudioSceneModel {
     }
 
     func begin(renaming scene: TerrainSceneSummary? = nil, name: String = "") {
-        guard active, editor == nil, let catalog, let catalogOwner else { return }
+        guard active, !preventsEdits, editor == nil, let catalog, let catalogOwner else { return }
         let pending = resume
         resume = nil
         let sameOwner = pending?.owner.incarnationId() == catalogOwner.incarnationId()
@@ -173,9 +182,17 @@ struct StudioScenes: View {
             HStack {
                 Button("Show Map", systemImage: "chevron.backward", action: showMap)
                 Spacer()
+                VerifyArtistKitButton(engine: model.document.engine)
+                StudioSceneCompatibility(model: model)
                 Button("New 3D Scene…", systemImage: "plus") { model.begin() }
-                    .disabled(model.catalog == nil)
+                    .disabled(model.catalog == nil || model.preventsEdits)
             }.padding(12)
+            if let reason = model.catalog?.editBlocker {
+                Label(reason, systemImage: "lock.shield")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+            }
             Divider()
             HStack(spacing: 0) {
                 VStack(alignment: .leading) {
@@ -186,6 +203,11 @@ struct StudioScenes: View {
                                 .tag(scene.sceneId).help(scene.name)
                         }
                     }.listStyle(.sidebar).accessibilityLabel("3D Scenes")
+                    if let selected = model.selected {
+                        StudioFeatureRepair(model: model, scene: selected)
+                            .id(selected.sceneId)
+                            .padding(.bottom, 10)
+                    }
                 }.frame(width: 232)
                 Divider()
                 if let error = model.loadError {
@@ -193,7 +215,27 @@ struct StudioScenes: View {
                         Label("Couldn’t read scenes", systemImage: "exclamationmark.triangle")
                     } description: { Text(error) } actions: { Button("Retry") { model.refresh() } }
                 } else if let scene = model.selected {
-                    summary(scene)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Picker("Scene workspace", selection: $model.viewing) {
+                                Text("Summary & Surface").tag(false)
+                                Text("View").tag(true)
+                            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 288)
+                            Spacer()
+                        }.padding(.horizontal, 16).padding(.top, 10)
+                        HStack {
+                            StudioSceneFeatures(model: model, scene: scene)
+                            StudioSceneProfiles(model: model, scene: scene)
+                            StudioSceneLinks(model: model, scene: scene)
+                            Spacer()
+                        }.padding(.horizontal, 16).padding(.top, 10)
+                        if model.viewing, model.active, scene.sourceCurrent, let catalog = model.catalog {
+                            StudioScenePreview(model: model, scene: scene, revision: catalog.revision)
+                                .id("\(scene.sceneId)-\(model.document.engine.documentLifecycleControl().incarnationId())")
+                        } else {
+                            summary(scene)
+                        }
+                    }
                 } else {
                     ContentUnavailableView("Select or create a 3D scene", systemImage: "cube",
                         description: Text("Use a prepared terrain layer. A scene can be saved without creating a page."))
@@ -233,6 +275,14 @@ struct StudioScenes: View {
                     }.padding(6)
                     .accessibilityElement(children: .contain)
                 }
+                if model.active, scene.sourceCurrent, let catalog = model.catalog {
+                    StudioSurfaceAppearance(model: model, scene: scene)
+                    GroupBox {
+                        StudioSceneSurface(document: model.document, sceneID: scene.sceneId, revision: catalog.revision)
+                            .id("\(scene.sceneId)-\(catalog.revision)")
+                            .padding(6)
+                    }
+                }
                 DisclosureGroup("Identifiers") {
                     VStack(alignment: .leading) {
                         SceneProperty("Scene", value: scene.sceneId)
@@ -240,10 +290,10 @@ struct StudioScenes: View {
                     }.textSelection(.enabled).font(.callout)
                     .accessibilityElement(children: .contain)
                 }
-                Text("Scene preview, drawing, Ask and publishing are unavailable in this build. Return to Map for map tools.")
+                Text("Use Publish to review delivery settings. Return to Map for drawing and map tools.")
                     .foregroundStyle(.secondary)
-                Button("Save a Copy…") { model.document.saveTo(nil) }
-                    .help("Save a copy of the whole map document, including its scenes. The open document stays active.")
+                Text("Project Copy checks managed assets and saves a separate editable project.")
+                    .font(.callout).foregroundStyle(.secondary)
             }.frame(maxWidth: 600, alignment: .leading).padding(20)
         }.frame(maxWidth: .infinity)
     }

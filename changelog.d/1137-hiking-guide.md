@@ -1,0 +1,1 @@
+Start a printable hiking map in Assistant. Compare sources for the current view, confirm the trail, landmarks, elevation and contours, then review the design and page before choosing a PDF destination. A trail edit keeps independent terrain choices.

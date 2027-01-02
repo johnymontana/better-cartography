@@ -908,6 +908,58 @@ struct NativeAgentChatTests {
         #expect(store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult && $0.capabilityID == "layer.tree.list" }.count == 10)
     }
 
+    @Test func revisingAPendingVacancyJoinKeepsTheNewExportReview() async throws {
+        let root = try directory()
+        let document = MapDocument()
+        defer { document.close() }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+        let library = try BundledSkillLibrary.packaged(directory: repo.appending(path: "skills"),
+            manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let name = "VacancyRevision-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let probe = GenerationProbe()
+        let finish = FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Review in Assistant.","outcome":"done"}"#)])
+        let chat = try await model(document: document, root: root.appending(path: "history"), script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"local-intake"}"#)]),
+            .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]), finish,
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"join-attributes"}"#)]),
+            .init(steps: [.delay(.seconds(30)), .text("Superseded join")]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"export"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"output","reason":"export.terrain.check"}"#)]),
+            .init(steps: [.toolCall(name: "export_terrain_check", argumentsJSON: "{}")]), finish
+        ], probe: probe, settings: settings, skillLibrary: library)
+        try #require(document.installChatPresentationForTesting(chat))
+        chat.composer = "Use these district boundaries and this vacancy table to show vacancy rates. Give me a PNG of just the map."
+        chat.submitComposer()
+        try await eventually(model: chat) { !chat.busy }
+        let progress = try #require(chat.rateReview)
+        let review = try #require(chat.importReview)
+        let file = repo.appending(path: "evals/skills/data/vacancy/districts.geojson")
+        let intake = try #require(review.present(file, document: document, chat: chat))
+        await intake.inspect().value
+        let draft = try #require(intake.drafts.first)
+        draft.include = true
+        draft.accepted = true
+        let job = try #require(intake.add())
+        await job.value
+        try await eventually(model: chat) { !review.layers.isEmpty }
+        try #require(progress.step == .key)
+        let revision = document.engine.revision()
+        chat.advanceRateMap(progress, document: document, key: "district_id")
+        try await eventually(model: chat) { probe.provider?.model.turnsPlayed == 5 || !chat.busy }
+        chat.composer = RateMapRequest.image
+        try #require(chat.canSteer)
+        chat.steer()
+        try await eventually(model: chat) { !chat.busy }
+        let image = try #require(chat.imageReview)
+        #expect(chat.rateReview == nil && chat.joinReview == nil)
+        #expect(chat.canReviewImage(image) && image.request.format == "png" && !image.submitted)
+        #expect(document.engine.revision() == revision && document.state.selectedLayerID == progress.layer)
+    }
+
     @Test func revisedGoalUsesTheSameActualRunnerAfterQuiescingAPausedQuestion() async throws {
         let root = try directory()
         let document = MapDocument(); defer { document.close() }

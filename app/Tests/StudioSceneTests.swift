@@ -5,6 +5,49 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioSceneTests {
+    @Test func aHiddenMapDoesNotRequestADrawableDuringSceneWork() {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let view = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 200), device: nil)
+        let parent = NSView(frame: view.frame)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = parent
+        defer { window.contentView = nil }
+        parent.addSubview(view)
+        let renderer = MapCanvasRenderer(engine: document.engine, queue: nil, extent: document.state.extent)
+        var attempts = 0
+        renderer.onFailure = { _ in attempts += 1 }
+        parent.isHidden = true
+        renderer.draw(in: view)
+        #expect(attempts == 0)
+        view.needsDisplay = false
+        parent.isHidden = false
+        #expect(view.needsDisplay)
+        renderer.draw(in: view)
+        #expect(attempts == 1)
+    }
+
+    @Test func cameraMailboxReplacesPendingWorkAndStopClearsIt() async {
+        let lane = ScenePreviewQueue()
+        var completed: [Int] = []
+        let drain = lane.submit {
+            completed.append(0)
+            for i in 1...100 {
+                _ = lane.submit { completed.append(i) }
+            }
+            await Task.yield()
+        }
+        await drain.value
+        #expect(completed == [0, 100])
+        let stopped = lane.submit { completed.append(-1) }
+        lane.clear()
+        await stopped.value
+        #expect(completed == [0, 100])
+        await lane.submit { completed.append(101) }.value
+        #expect(completed == [0, 100, 101])
+    }
+
     @Test func sceneCommandsStayInTheOriginatingWindowEvenWithLayoutHidden() throws {
         _ = NSApplication.shared
         let document = MapDocument()
@@ -157,6 +200,19 @@ struct StudioSceneTests {
         #expect(reloaded.crop.minX == source.extent.minX && reloaded.crop.maxY == source.extent.maxY)
         #expect(reloaded.styleScaleDenominator == source.styleScaleDenominator)
         #expect(opened.pageList() == "[]")
+        let surface = SceneSurfaceModel()
+        let readRevision = opened.revision()
+        await surface.inspect(opened, sceneID: reloaded.sceneId, revision: readRevision)?.value
+        let result = try #require(surface.result, "\(surface.error ?? "Missing elevation coverage")")
+        let color = result.coverage(tint: true)
+        let mask = result.coverage(tint: false)
+        #expect(color.sceneId == reloaded.sceneId && color.generation.count == 64)
+        #expect(color.width <= 257 && color.height <= 257 && color.validCount > 0)
+        #expect(color.validCount == mask.validCount && color.resolutionM == 500)
+        #expect(result.sample(x: color.width, y: 0) == nil)
+        #expect(opened.revision() == readRevision)
+        surface.clear()
+        #expect(surface.result == nil)
 
         // A second composition can keep three exact default edges, changing
         // only its west edge and style scale. Invalid input keeps the draft.
@@ -180,5 +236,41 @@ struct StudioSceneTests {
         #expect(cropped.sceneId != created.sceneId && cropped.layerId == created.layerId)
         #expect(cropped.crop.minX == midpoint && cropped.crop.maxY == source.extent.maxY)
         #expect(cropped.styleScaleDenominator == 48000 && model.scenes.count == 2)
+
+        // A Save To copy shares scene IDs with the original, but never a read.
+        let liveRevision = document.engine.revision()
+        await surface.inspect(document.engine, sceneID: created.sceneId, revision: liveRevision)?.value
+        let grid = try #require(surface.result)
+        let owner = document.engine.documentLifecycleControl()
+        #expect(grid.matchesDocument(owner: owner, revision: liveRevision))
+        #expect(!grid.matchesDocument(owner: owner, revision: liveRevision + 1))
+        #expect(!result.matchesDocument(owner: owner, revision: readRevision))
+        let preview = StudioPreviewModel()
+        let cancelled = preview.render(grid, document: document, revision: liveRevision)
+        let control = try #require(preview.control)
+        preview.stop()
+        await cancelled?.value
+        #expect(control.isCancelled() && preview.image == nil && preview.notice == nil)
+
+        // Resolve a real projection, then inject Stop or Close in the gap
+        // between native completion and delivery to the viewport.
+        let ready = try await StudioPreviewModel.project(grid, nil, nil, TerrainOperationControl())
+        let stopped = preview.render(grid, document: document, revision: liveRevision) { _, _, _, stop in
+            preview.stop()
+            #expect(stop.isCancelled())
+            return ready
+        }
+        let running = try #require(preview.control)
+        await stopped?.value
+        #expect(running.isCancelled() && preview.control == nil)
+        #expect(preview.frame == nil && preview.image == nil && preview.notice == nil)
+        let late = preview.render(grid, document: document, revision: liveRevision) { _, _, _, _ in
+            owner.invalidate()
+            return ready
+        }
+        await late?.value
+        #expect(owner.isClosed() && !grid.matchesDocument(owner: owner, revision: liveRevision))
+        #expect(preview.frame == nil && preview.image == nil && preview.camera == nil)
+        #expect(preview.displayedRevision == nil && preview.notice == nil && preview.control == nil)
     }
 }

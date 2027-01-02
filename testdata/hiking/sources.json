@@ -1,0 +1,46 @@
+{
+  "title": "Cascade Canyon and Jenny Lake, west shore, Grand Teton National Park, Wyoming",
+  "use": "Cartographic review only. The trail snapshot does not establish present access, safety or trail conditions.",
+  "licence": "US public domain",
+  "licence_urls": [
+    "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+    "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer?f=pjson"
+  ],
+  "files": {
+    "trails.geojson": {
+      "credit": "National Park Service via USGS The National Map, National Transportation Dataset, NPS Trails Update 03/2026",
+      "source_url": "https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37/query?where=sourcedatasetid%3D%27%7B2605EA83-B11F-4CC8-805D-0565D4BDFA29%7D%27+AND+sourcefeatureid+IN+%28%275473%27%2C%275474%27%2C%275479%27%2C%275480%27%2C%275481%27%2C%275482%27%2C%275486%27%2C%275512%27%2C%275516%27%2C%275517%27%2C%275518%27%29&geometry=-110.765%2C43.735%2C-110.704%2C43.786&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=name%2Csourcefeatureid%2Cpermanentidentifier%2Csourcedatasetid%2Csourcedatadecscription%2Csourceoriginator%2Csourceeditdate%2Cloaddate%2Ctrailtype%2Chikerpedestrian%2Cprimarytrailmaintainer%2Cseasonopen%2Ctrailsurface%2Clengthmiles&orderByFields=sourcefeatureid+ASC&returnGeometry=true&outSR=4326&f=geojson",
+      "derivation": "Original GeoJSON query response, layer 37. Selected 11 sourcefeatureid values from one sourcedatasetid. Retain original vertex order, segment names and unknown season status.",
+      "crs": "EPSG:4326",
+      "sha256": "dea1c0e400a91a9515ad4cee9f932a9e6891cef1b212586f266b0f341bf9da7c"
+    },
+    "landmarks.geojson": {
+      "credit": "U.S. Geological Survey, Geographic Names Information System (GNIS), Domestic Names, Wyoming, 2026-11-02",
+      "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/DomesticNames/DomesticNames_WY_Text.zip",
+      "source_sha256": "2f57fbfb90f7b74021de1e39f0898a9a3ecb92156e1c3964e63ccf1cab2d7bda",
+      "derivation": "Read Text/DomesticNames_WY.txt as UTF-8 with BOM and pipe delimiters. Select feature_id values 1589931, 1597141 and 1598649 in file order. Keep feature_name, feature_id as a string, feature_class, county_name, state_name and the line number including the header. Use prim_long_dec and prim_lat_dec without snapping.",
+      "crs": "EPSG:4269",
+      "sha256": "18268ba10f2623e7d708709660ebf323ccf62b2d6bd85114b354c6800ce516b9"
+    },
+    "elevation.tif": {
+      "credit": "U.S. Geological Survey, 3D Elevation Program 1 arc-second DEM, tile n44w111, 2025-01-29",
+      "source_url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/n44w111/USGS_1_n44w111.tif",
+      "source_sha256": "ec3e6b490cdd5035af94952a0d6b4415c42b15da6a85ebeae75edaeb51c9afe5",
+      "derivation": "GDAL 3.10.3, gdal_translate -of GTiff -srcwin 858 810 96 72 -co COMPRESS=NONE USGS_1_n44w111.tif elevation.tif",
+      "crs": "EPSG:4269",
+      "vertical": "NAVD88 metres",
+      "nodata": -999999,
+      "size": [
+        96,
+        72
+      ],
+      "extent": [
+        -110.76333333364124,
+        43.75666666685621,
+        -110.7366666669737,
+        43.7766666668748
+      ],
+      "sha256": "cb7a6cdb2204bc25efe31f0d1daa23e46b3790aa995e27684c5b6040161a1492"
+    }
+  }
+}

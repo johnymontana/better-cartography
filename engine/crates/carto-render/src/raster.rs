@@ -205,6 +205,37 @@ pub fn render_export_tile(
     control: &carto_terrain::TerrainReadControl,
 ) -> Result<Strip, RenderError> {
     let [x, y, width, height] = pixel_rect;
+    let mut strip = render_export_window(
+        dl,
+        [f64::from(x), f64::from(y)],
+        [width, height],
+        scale,
+        background,
+        depth,
+        control,
+    )?;
+    strip.y = y;
+    Ok(strip)
+}
+
+/// Draw a proof crop at a fractional display scale while retaining the
+/// native origin. The returned rows are local to the requested window.
+pub fn render_export_window(
+    dl: &DisplayList,
+    origin: [f64; 2],
+    [width, height]: [u32; 2],
+    scale: [f64; 2],
+    background: Option<Color>,
+    depth: SampleDepth,
+    control: &carto_terrain::TerrainReadControl,
+) -> Result<Strip, RenderError> {
+    if origin
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0. || *v > f64::from(u32::MAX))
+    {
+        return Err(RenderError::Surface(width, height));
+    }
+    let [x, y] = origin;
     let error = |e: carto_terrain::TerrainReadError| RenderError::Build(e.to_string());
     control.check_cancelled().map_err(error)?;
     if width == 0
@@ -243,7 +274,7 @@ pub fn render_export_tile(
         return Err(RenderError::Encode);
     }
     Ok(Strip {
-        y,
+        y: 0,
         width,
         height,
         depth,
@@ -703,6 +734,21 @@ fn draw_group(canvas: &Canvas, g: &Group) {
     draw_group_with(canvas, g, Markers::AsPaths, &mut |_| None);
 }
 
+/// One normal source-over image has no siblings to blend with. Its clip can
+/// apply directly to the draw, avoiding a separate MSAA layer per terrain frame.
+/// Keep the clip itself (including its transformed antialiased edge). All other
+/// isolation semantics, including masks and knockouts, stay in force. GPU
+/// admission must follow the same decision as the actual canvas.
+pub(crate) fn needs_layer(g: &Group) -> bool {
+    let single_terrain = g.clip.is_some()
+        && g.opacity == 1.
+        && g.blend == BlendMode::Normal
+        && g.mask.is_none()
+        && g.effects.is_empty()
+        && matches!(g.items.as_slice(), [Item::Image(image)] if image.rgba.has_owner());
+    g.knockout || (g.isolates() && !single_terrain)
+}
+
 /// Draw `g`, with its items replaced by a picture wherever `picture` has one
 /// for a group (`crate::picture`); the group's clip, opacity and blend mode
 /// still apply around it.
@@ -727,7 +773,7 @@ pub(crate) fn draw_group_with(
     // image filter (#885, `crate::effects`). The layer has no bounds: Skia
     // grows it by the filter's reach, so a tile draws the halo of what lies
     // outside it. A mask (#882) isolates its group too.
-    let isolated = g.isolates() || g.knockout;
+    let isolated = needs_layer(g);
     // Whether the effects have a layer inside the group's, under its mask.
     let mut effects_layer = false;
     if isolated {

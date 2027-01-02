@@ -131,7 +131,7 @@ fn require_node(
     }
 }
 
-fn request_of(a: &Arguments) -> JobRequest {
+pub(super) fn request_of(a: &Arguments) -> JobRequest {
     JobRequest {
         idempotency_key: a.idempotency_key().map(Into::into),
         label: None,
@@ -139,7 +139,7 @@ fn request_of(a: &Arguments) -> JobRequest {
 }
 
 /// A replayed idempotency key: the job it started, as it is now.
-fn existing(record: &JobRecord) -> Result<Reply, SessionError> {
+pub(super) fn existing(record: &JobRecord) -> Result<Reply, SessionError> {
     Ok(Reply::value(
         result_json(record)?,
         format!("Job {} already {}", record.id, record.state.as_str()),

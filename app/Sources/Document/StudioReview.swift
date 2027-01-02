@@ -3,6 +3,26 @@ import CartoEngine
 import MetalKit
 import SwiftUI
 
+/// A navigator visit is independent of the sheet parked on the Drawing Board.
+/// Never use a previous visit's classification to show another sheet.
+struct StudioSheetArtwork {
+    struct Key: Equatable {
+        let pageID: String
+        let generation: Int
+    }
+    enum Kind { case checking, unavailable, plan, terrain }
+    let key: Key
+    let kind: Kind
+
+    @MainActor init(key: Key, items: [LayoutArtItem]?) {
+        self.key = key
+        guard let items else { kind = .unavailable; return }
+        kind = LayoutWorkspaceModel.showsTerrain(items) ? .terrain : .plan
+    }
+
+    func kind(for current: Key) -> Kind { key == current ? kind : .checking }
+}
+
 /// The parked editor remains the only owner of page selection, frame
 /// contents and Undo. Proof navigation is transient to this window.
 struct StudioReview: View {
@@ -14,6 +34,7 @@ struct StudioReview: View {
     @GestureState private var dragging = false
     @State private var creating = false
     @State private var positioning = false
+    @State private var inspectedSheet: StudioSheetArtwork?
     @State private var paper = LayoutPagePreset.a4
     @State private var landscape = false
 
@@ -21,6 +42,21 @@ struct StudioReview: View {
     private var pageError: String? { session.layoutAvailable ? model.pageListError : nil }
     private var pages: [LayoutPageSummary] { session.layoutAvailable ? model.pages : [] }
     private var page: LayoutPageSummary? { pages.first { $0.id == session.pageID } }
+    private var otherSheet: StudioSheetArtwork.Key? {
+        guard let page, page.id != model.selectedPage?.id else { return nil }
+        return .init(pageID: page.id, generation: document.state.pageGeneration)
+    }
+    private var sheetKind: StudioSheetArtwork.Kind {
+        if let otherSheet { return inspectedSheet?.kind(for: otherSheet) ?? .checking }
+        guard let page else { return .unavailable }
+        if page.itemCount > 0 && model.pageItems.isEmpty { return .unavailable }
+        return LayoutWorkspaceModel.showsTerrain(model.pageItems) ? .terrain : .plan
+    }
+    private var terrainDraft: Bool { sheetKind == .terrain }
+    private var draftReady: Bool {
+        guard let key = model.terrainKey, key.page == page?.id else { return false }
+        return model.pageTerrain.ready == key
+    }
     private var hasArtwork: Bool { page != nil || (session.pageID == nil && !document.state.layers.isEmpty) }
     private var subject: String {
         guard session.pageID != nil else { return "Map review" }
@@ -47,24 +83,38 @@ struct StudioReview: View {
                         .help("Frame " + frame)
                 }
                 Spacer(minLength: 6)
-                if page != nil {
-                    if session.printReview {
-                        Button("Close Print Review") {
-                            if !session.cancelPan() { session.endPrintReview() }
+                if let page {
+                    if session.terrainProof.open {
+                        Button("Back to Draft") {
+                            if !session.cancelPan() { session.terrainProof.close() }
                         }.keyboardShortcut(.cancelAction)
-                    } else if session.comparing {
-                        // NSWindow can remain first responder while the editor
-                        // is parked. Give this visible action the cancel key.
-                        Button("Close Comparison") {
-                            if !session.cancelPan() { session.comparing = false }
+                    } else if !session.comparing && terrainDraft {
+                        Button("Prepare 300 ppi") {
+                            session.endPan()
+                            session.terrainProof.prepare(pageID: page.id, engine: document.engine)
                         }
-                            .keyboardShortcut(.cancelAction)
-                            .help("Return to page review. Keep the treatments for later.")
-                    } else {
-                        Button("Print Review") { session.printReview = true }
-                            .help("Compare document colors with an output profile and inspect plates")
-                        Button("Compare…") { session.comparing = true }
-                            .help("Compare manual title treatments or review a staged page proposal")
+                        .help("Prepare \(page.dimensions(in: .inches)) at 300 ppi in private temporary storage. Review detail without exporting.")
+                    }
+                    if !session.terrainProof.open {
+                        if session.printReview {
+                            Button("Close Print Review") {
+                                if !session.cancelPan() { session.endPrintReview() }
+                            }.keyboardShortcut(.cancelAction)
+                        } else if session.comparing {
+                            // NSWindow can remain first responder while the editor
+                            // is parked. Give this visible action the cancel key.
+                            Button("Close Comparison") {
+                                if !session.cancelPan() { session.comparing = false }
+                            }
+                                .keyboardShortcut(.cancelAction)
+                                .help("Return to page review. Keep the treatments for later.")
+                        } else {
+                            Button("Print Review") { session.printReview = true }
+                                .help("Compare document colors with an output profile and inspect plates")
+                            Button("Compare…") { session.comparing = true }
+                                .disabled(sheetKind != .plan && !(terrainDraft && draftReady))
+                                .help("Compare manual title treatments or review a staged page proposal")
+                        }
                     }
                 } else if model.titlePreview.hasProposal {
                     Button("Discard Title Comparison") {
@@ -76,13 +126,18 @@ struct StudioReview: View {
                     .fixedSize()
             }
             .padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
-            if session.comparing, let page {
+            if session.terrainProof.open, let page {
+                StudioTerrainProofView(model: model, session: session, page: page, proof: session.terrainProof)
+            } else if session.comparing, let page {
                 StudioTreatments(model: model, page: page, session: session)
                     .id(page.id)
+                    .overlay(alignment: .topLeading) {
+                        if terrainDraft { TerrainDraftBadge().padding(14) }
+                    }
             } else if session.printReview, let page {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        StudioSheetProof(model: model, page: page, session: session)
+                        printArtwork(page)
                             .background(Color(white: 0.28))
                             .environment(\.colorScheme, .dark)
                             .contentShape(Rectangle())
@@ -97,7 +152,7 @@ struct StudioReview: View {
                         HStack {
                             Label("Print review", systemImage: "printer").font(.headline)
                             Spacer()
-                            if !session.proofPair {
+                            if !session.proofPair && sheetKind == .plan {
                                 Button("Flip") { session.inspectDocument.toggle() }
                                     .help("Switch between document and output preview")
                             }
@@ -111,14 +166,75 @@ struct StudioReview: View {
             }
         }
         .controlSize(.small)
+        .task(id: otherSheet) {
+            guard let key = otherSheet else { inspectedSheet = nil; return }
+            let engine = document.engine
+            let items = await Task.detached { () -> [LayoutArtItem]? in
+                guard let json = try? engine.artList(pageId: key.pageID) else { return nil }
+                return try? JSONDecoder().decode([LayoutArtItem].self, from: Data(json.utf8))
+            }.value
+            guard !Task.isCancelled, key == otherSheet else { return }
+            inspectedSheet = StudioSheetArtwork(key: key, items: items)
+        }
         .onChange(of: session.layoutAvailable) { if !session.layoutAvailable { creating = false } }
+        .onChange(of: document.state.refreshGeneration) {
+            if let key = session.terrainProof.key, !key.matches(document.engine) { session.terrainProof.changed() }
+        }
+        .onChange(of: document.state.sourceGeneration) { session.terrainProof.changed() }
+        .onChange(of: page?.id) {
+            if session.terrainProof.key?.page != page?.id { session.terrainProof.close() }
+        }
+        .onDisappear { session.terrainProof.close() }
+    }
+
+    @ViewBuilder private func draftPreview(_ page: LayoutPageSummary) -> some View {
+        switch sheetKind {
+        case .checking:
+            ProgressView("Checking page artwork…")
+        case .unavailable:
+            ContentUnavailableView("Page artwork unavailable", systemImage: "doc.badge.ellipsis",
+                description: Text("Choose another sheet or return to the Drawing Board."))
+        case .terrain:
+            if draftReady {
+                let request = LayoutPageDrawRequest(page: page, pasteboard: session.pageCamera,
+                    generation: document.state.pageGeneration, mapGeneration: document.state.refreshGeneration,
+                    terrainGeneration: model.pageTerrain.generation)
+                StudioPagePreview(engine: document.engine, request: request)
+                    .id(request.sceneKey)
+            } else if model.pageTerrain.preparing && model.terrainKey?.page == page.id {
+                ProgressView("Preparing terrain…")
+            } else {
+                ContentUnavailableView("Draft preview unavailable", systemImage: "mountain.2",
+                    description: Text("Open “\(page.name)” on the Drawing Board to prepare its terrain, then return to Proof Room."))
+            }
+        case .plan:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private func printArtwork(_ page: LayoutPageSummary) -> some View {
+        if sheetKind != .plan {
+            // A terrain screen draft cannot be used for print capture or
+            // plate review. Never substitute a captured page from a prior visit.
+            VStack(alignment: .leading, spacing: 0) {
+                if terrainDraft {
+                    Label("Draft · Screen colors only · No separations", systemImage: "mountain.2")
+                        .font(.callout.weight(.medium)).padding(.horizontal, 14).frame(height: 34)
+                }
+                ZStack { draftPreview(page) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
+            }
+        } else {
+            StudioSheetProof(model: model, page: page, session: session)
+        }
     }
 
     @ViewBuilder private var artwork: some View {
         ZStack {
             Color(white: 0.28)
             preview
-            if page != nil, let problem = document.proof.problem {
+            if sheetKind == .plan, let problem = document.proof.problem {
                 VStack {
                     Label(problem, systemImage: "exclamationmark.triangle")
                     Button("Choose a Profile…") { session.printReview = true }
@@ -127,6 +243,9 @@ struct StudioReview: View {
             }
         }
         .environment(\.colorScheme, .dark)
+        .overlay(alignment: .topTrailing) {
+            if terrainDraft { TerrainDraftBadge().padding(14) }
+        }
         .contentShape(Rectangle())
         .clipped()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
@@ -260,7 +379,9 @@ struct StudioReview: View {
     }
 
     @ViewBuilder private var preview: some View {
-        if let page {
+        if let page, sheetKind != .plan {
+            draftPreview(page)
+        } else if let page {
             let plates = session.plates
             let request = model.proofRequest(page: page, camera: session.pageCamera, plates: plates)
             let target = plates.request(request)

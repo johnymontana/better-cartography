@@ -105,6 +105,23 @@ struct LayoutFrameOverrides: Decodable, Equatable, Sendable {
         missingLayers = try c.decodeIfPresent([String].self, forKey: .missingLayers) ?? []
     }
 
+    /// The engine lists groups before their descendants. A checked child
+    /// toggle cannot make a layer appear inside a hidden frame group.
+    func visibleLayerIDs(inRange: Set<String>) -> Set<String>? {
+        var groupVisibility: [Bool] = []
+        var visible = Set<String>()
+        var seen = Set<String>()
+        for row in layers {
+            guard (0...groupVisibility.count).contains(row.depth),
+                  seen.insert(row.id).inserted else { return nil }
+            groupVisibility.removeLast(groupVisibility.count - row.depth)
+            let shown = row.frameVisible && inRange.contains(row.id) && (groupVisibility.last ?? true)
+            if row.kind == "group" { groupVisibility.append(shown) }
+            if shown { visible.insert(row.id) }
+        }
+        return visible
+    }
+
     static func decode(_ json: String) -> LayoutFrameOverrides? {
         try? JSONDecoder().decode(LayoutFrameOverrides.self, from: Data(json.utf8))
     }

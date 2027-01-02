@@ -41,6 +41,7 @@ mod art_frame_tests;
 mod art_mask;
 #[cfg(test)]
 mod art_mask_tests;
+mod art_terrain_frame;
 // Groups of page artwork (#855).
 mod art_group;
 #[cfg(test)]
@@ -138,6 +139,16 @@ mod proposal;
 mod recipe;
 mod refresh;
 mod render;
+mod scene_appearance;
+mod scene_build;
+mod scene_compat;
+mod scene_feature;
+mod scene_kit;
+mod scene_links;
+mod scene_profile;
+mod scene_repair;
+mod scene_transfer;
+mod scene_view;
 mod service;
 #[cfg(test)]
 mod shared_tests;
@@ -165,7 +176,17 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     changeset::HANDLERS,
     proposal::HANDLERS,
     terrain::HANDLERS,
+    scene_appearance::HANDLERS,
+    scene_feature::HANDLERS,
+    scene_build::HANDLERS,
+    scene_kit::HANDLERS,
     terrain_scene::HANDLERS,
+    scene_links::HANDLERS,
+    scene_repair::HANDLERS,
+    scene_profile::HANDLERS,
+    scene_view::HANDLERS,
+    scene_transfer::HANDLERS,
+    scene_compat::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,
@@ -191,6 +212,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art::HANDLERS,
     art_path::HANDLERS,
     art_frame::HANDLERS,
+    art_terrain_frame::HANDLERS,
     page_export::HANDLERS,
     print_delivery::HANDLERS,
     art_select::HANDLERS,

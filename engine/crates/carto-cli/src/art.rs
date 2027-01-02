@@ -43,6 +43,11 @@ use crate::{open_cli_session, save_cli_session};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum ArtAction {
+    /// Insert a terrain frame, inspect its effective pose or edit its local camera.
+    TerrainFrame {
+        #[command(subcommand)]
+        action: crate::art_terrain_frame::Action,
+    },
     /// Put artwork on a page, as one undo step.
     Add {
         package: PathBuf,
@@ -569,6 +574,27 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             g
         }
         ArtKind::Frame { w, h, view, clip } => crate::art_frame::geometry(*w, *h, view, *clip),
+        ArtKind::TerrainFrame {
+            w,
+            h,
+            scene_id,
+            view_id,
+            camera_override,
+            labels,
+            required_features,
+        } => format!(
+            "size {}×{} mm scene {scene_id} view {} camera {} labels {} required {}",
+            mm(*w),
+            mm(*h),
+            view_id.0,
+            if camera_override.is_some() {
+                "local"
+            } else {
+                "linked"
+            },
+            labels.len(),
+            required_features.len()
+        ),
         ArtKind::Group {
             children,
             clip,
@@ -658,6 +684,7 @@ fn record(s: &Session, id: &str) -> Result<ArtRecord> {
 pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
     match action {
         ArtAction::Select(action) => return crate::art_transform::run(action, events),
+        ArtAction::TerrainFrame { action } => return crate::art_terrain_frame::run(action, events),
         ArtAction::Appearance { action } => {
             return crate::art_appearance::run(action, events);
         }
@@ -1047,6 +1074,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Rect { .. }
                 | ArtKind::Text { .. }
                 | ArtKind::Frame { .. }
+                | ArtKind::TerrainFrame { .. }
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }
@@ -1064,6 +1092,7 @@ pub(crate) fn run(action: ArtAction, events: bool) -> Result<()> {
                 | ArtKind::Rect { .. }
                 | ArtKind::Path { .. }
                 | ArtKind::Frame { .. }
+                | ArtKind::TerrainFrame { .. }
                 | ArtKind::Image { .. }
                 | ArtKind::Group { .. }
                 | ArtKind::ScaleBar { .. }

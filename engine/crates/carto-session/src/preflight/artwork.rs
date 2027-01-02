@@ -4,7 +4,7 @@ use carto_core::color::ColorValue;
 use std::collections::HashMap;
 
 const PRINT_BLEED_PT: f64 = 3.0 * PT_PER_MM;
-const PRINT_IMAGE_PPI: f64 = 300.0;
+pub(super) const PRINT_IMAGE_PPI: f64 = 300.0;
 
 type Bounds = [f64; 4];
 type AssetDigests = HashMap<(Option<uuid::Uuid>, String), Option<String>>;
@@ -169,6 +169,16 @@ pub(super) fn inspect_page(
         credit_scopes: vec![],
         frames: vec![],
     };
+    // Print admission walks the visible tree before geometric ink culling.
+    // Include the same frames even when a parent clip hides all their ink.
+    crate::page_terrain::visible(&page.items, &mut |node| {
+        check.report.push(
+            FindingCode::Image, FindingSeverity::Error,
+            FindingTarget::Artwork {page_id: page.id, art_id:node.id},
+            json!({"reason":"terrain_frame_preview_only","message":"This writer cannot publish a screen preview. Use a freshly prepared 300 ppi terrain PNG or choose another page."}),
+            None,
+        );
+    });
     check.walk(&page.items, &IDENTITY, None, false)?;
     let page_target = FindingTarget::Page { page_id: page.id };
     if let Some((art_id, bounds)) = check.first_trim {

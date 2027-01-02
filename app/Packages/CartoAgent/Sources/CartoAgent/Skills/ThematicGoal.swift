@@ -10,6 +10,8 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
         case density = "Per square kilometre"
         case total = "Raw total"
         case circles = "Circle area"
+
+        var skillID: String { self == .circles ? "proportional-symbols" : "thematic-fill" }
     }
 
     public let id: UUID
@@ -47,7 +49,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
         guard summary.stage == .completed, !summary.hasInFlightEffect,
               let kind = Self.intent(SkillDiscovery.intent(summary.goal)),
               let receipt = summary.skillReads.last, receipt.key.runID == run,
-              receipt.identity.id == (kind == .circles ? "proportional-symbols" : "thematic-fill"),
+              receipt.identity.id == kind.skillID,
               receipt.observedByModel, receipt.delivery.status == .complete,
               SkillCatalog.entries.contains(where: { $0.identity == receipt.identity }) else { return nil }
         let reads = summary.toolCompletions.filter { $0.operationID == "data.layer.describe" }

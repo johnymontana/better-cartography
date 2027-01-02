@@ -51,8 +51,7 @@ test-support = []
 # Restrict Swiss survey and WorldCover requests to the isolated smoke server.
 mac-smoke = ["test-support"]
 # `Session::render_png_gpu` (`carto render --gpu`): draw through the Metal
-# backend into an offscreen texture. The app draws into its own MTKView and
-# leaves it off.
+# backend into an offscreen texture. Also used for the Studio scene preview.
 offscreen = ["carto-render/offscreen"]
 
 [dev-dependencies]

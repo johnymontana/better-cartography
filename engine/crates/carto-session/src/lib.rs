@@ -64,9 +64,22 @@ mod pmtiles;
 pub mod policy;
 pub mod profile;
 pub mod raster_prepare;
+pub mod scene_appearance;
+pub mod scene_compat;
+pub mod scene_feature;
+pub mod scene_glb;
+pub mod scene_links;
+pub mod scene_probe;
+pub mod scene_profile;
+pub mod scene_repair;
+pub mod scene_surface;
+pub(crate) use scene_surface::{scene_compare, scene_labels, scene_routes};
+pub mod scene_transfer;
+pub mod scene_view;
 pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;
+pub mod terrain_frame;
 pub mod terrain_masks;
 pub mod terrain_render;
 pub mod terrain_scene;
@@ -1729,6 +1742,7 @@ pub struct Session {
     /// The Layout canvas's last compiled page (#844), reused while nothing
     /// it was built from changed (`page_canvas`).
     page_canvas: RefCell<Option<page_canvas::CompiledPage>>,
+    page_terrain: RefCell<page_terrain::PageTerrain>,
     /// Recent locally prepared clipboard digests, never arbitrary pasteboard data.
     clipboard_copies: RefCell<std::collections::VecDeque<[u8; 32]>>,
     /// The labels of the last canvas frame; see
@@ -1850,6 +1864,7 @@ impl Session {
             assets: Assets::new(),
             last_warnings: RefCell::default(),
             page_canvas: RefCell::default(),
+            page_terrain: RefCell::default(),
             clipboard_copies: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             data: DataLink::default(),
@@ -12051,7 +12066,10 @@ impl Session {
             let lifecycle = self.agent_document_control();
             let journal = match self.jobs.journal() {
                 Some(current) if current.is_at(root, document, &lifecycle) => current,
-                _ => JobJournal::open(root, document),
+                _ => {
+                    scene_surface::build::recover_on_open(root, document);
+                    JobJournal::open(root, document)
+                }
             };
             self.jobs.bind_cancel_journal(&journal, lifecycle);
             journal
@@ -12306,18 +12324,21 @@ pub use page_export::{
 // PDF/X-4 export options (#899).
 mod print_delivery;
 pub use print_delivery::{
-    NamedExportPreset, PageCredits, PreparedPrintExport, PrintResource, PrintReview,
-    ReviewedPrintResult, manifest_path,
+    CheckedPrintInspection, NamedExportPreset, PageCredits, PreparedPrintExport, PrintInspection,
+    PrintResource, PrintReview, ReviewedPrintResult, manifest_path,
 };
 mod export_presets;
 pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
+pub mod page_terrain;
+pub mod terrain_proof;
 pub use carto_render::separations::Region as PlateRegion;
 pub use carto_render::separations::Separations;
 pub use page_canvas::{
     MAX_PAGE_CANVAS_ZOOM, PageScene, PlateCanvas, PrintPageCapture, SeparationJob,
 };
+pub(crate) use scene_surface::scene_plate;
 // Frame overrides and the locator frame (#859).
 pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Graticules and projected grids of a map frame (#872).

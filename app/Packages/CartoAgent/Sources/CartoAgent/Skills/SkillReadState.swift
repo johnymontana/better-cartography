@@ -7,6 +7,7 @@ final class SkillReadState: Sendable {
     private struct State {
         var pending: String?
         var delivered: String?
+        var rankInspections = false
         var clarify = false
     }
     private let state = Mutex(State())
@@ -30,6 +31,7 @@ final class SkillReadState: Sendable {
         }
     }
     var pendingID: String? { state.withLock { $0.pending } }
+    var deliveredID: String? { state.withLock { $0.delivered } }
     var needsClarification: Bool { state.withLock { $0.clarify } }
     func request(_ id: String) {
         guard eligible(id) else { return }
@@ -42,11 +44,18 @@ final class SkillReadState: Sendable {
     func clarify() { state.withLock { $0.clarify = true } }
     func answered() { state.withLock { $0.clarify = false } }
     func completeBoundary() {
-        state.withLock { $0.delivered = $0.pending; $0.pending = nil }
+        state.withLock {
+            $0.delivered = $0.pending
+            $0.pending = nil
+            $0.rankInspections = true
+        }
     }
     func takeInspections() -> [String] {
         let id = state.withLock { value -> String? in
-            defer { value.delivered = nil }
+            // Ordinary ranking consumes the hint once. A native review still
+            // needs the identity of the last delivered skill across switches.
+            guard value.rankInspections else { return nil }
+            value.rankInspections = false
             return value.delivered
         }
         return SkillCatalog.entries.first { $0.id == id }?.inspectionTools ?? []

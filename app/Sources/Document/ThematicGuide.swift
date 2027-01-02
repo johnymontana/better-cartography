@@ -32,6 +32,11 @@ extension ThematicInspectorModel {
             throw EngineError.Failed(message: "Choose the value from the field list.")
         }
         let divisor = fields.first(where: { $0.sql == spec.denominatorSql })
+        if let progress = guide.chat.rateReview,
+           !progress.allows(value: value.name, denominator: divisor?.name) || measure != .rate ||
+            !["ratio", "fraction"].contains(spec.units.lowercased()) {
+            throw EngineError.Failed(message: "Choose joined vacant units divided by total housing units. Use ratio or fraction as the unit.")
+        }
         let fixed = spec.fixedDomain != nil || spec.method == "manual"
         try bind(spec, field: value.name, denominator: divisor?.name, policy: fixed ? "fixed" : "recalculate")
     }

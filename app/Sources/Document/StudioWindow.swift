@@ -206,6 +206,7 @@ extension MapWindowController {
             })
             center.showReview(NSHostingController(rootView: proof))
         } else {
+            studio.review?.terrainProof.close()
             studio.review = nil
             center.showReview(nil)
         }

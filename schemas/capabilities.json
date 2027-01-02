@@ -6602,6 +6602,578 @@
       }
     },
     {
+      "id": "art.terrain_frame.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Insert a terrain frame linked to a saved view. Optionally fit a map frame's current footprint once, as a local camera.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Page UUID from page.tree.list."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "Top-left [x, y] in trim-relative page points, y down."
+        },
+        {
+          "name": "size_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "Positive [width, height] in points."
+        },
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list for this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "copy_map_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Map frame UUID on this page. The saved view still controls crop and colours."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Frame and page UUIDs, dimensions, revision, scene/view IDs, effective pose or repair reason, view lock and local camera state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1311",
+      "tests": [
+        "terrain_frame_rows_share_views_and_undo_one_gesture",
+        "terrain_frame_rejects_stale_locked_and_missing_links"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_terrain_frame"
+        ],
+        "ffi": [
+          "Engine.art_add_terrain_frame"
+        ],
+        "cli": [
+          "art terrain-frame add"
+        ],
+        "native": [
+          "MapWindowController.insertTerrainFrame",
+          "LayoutWorkspaceModel.addTerrainFrame",
+          "TerrainFrameSheet"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.check_labels",
+      "version": 1,
+      "domain": "art",
+      "kind": "job",
+      "summary": "Review terrain lettering, visible anchors and proposed leader endpoints. Preserve pinned text and orphaned labels during review.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID and frame label report with text, local baseline, ink bounds and bends in points, visibility, approved and proposed anchors and repair reasons. Replays return the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1314",
+      "tests": [
+        "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
+        "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"
+      ],
+      "bindings": {
+        "session": [
+          "Session.review_terrain_labels",
+          "Session.snapshot_scene_labels",
+          "Session.finish_scene_labels"
+        ],
+        "ffi": [
+          "Engine.review_terrain_labels",
+          "TerrainLabelRead.report"
+        ],
+        "cli": [
+          "art terrain-frame labels"
+        ],
+        "native": [
+          "MapWindowController.reviewTerrainLabels",
+          "LayoutWorkspaceModel.reviewLettering",
+          "TerrainLetteringSheet"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.check_routes",
+      "version": 1,
+      "domain": "art",
+      "kind": "job",
+      "summary": "Inspect visible runs and gaps for required ground routes in this Terrain Frame. Source geometry stays unchanged.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "feature_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "One to eight distinct scene feature UUIDs for visible ground routes."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID and report with frame ID, revision, sample spacing, measurement method, original ground lengths, visible, hidden, clipped and unknown lengths, required gaps and visible run offsets. Replays return the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1313",
+      "tests": [
+        "route_inspection_preserves_original_lengths_and_reports_clipped_required_gaps",
+        "route_dash_phase_survives_a_hidden_join_and_never_spans_a_gap"
+      ],
+      "bindings": {
+        "session": [
+          "Session.inspect_terrain_routes",
+          "Session.snapshot_scene_routes",
+          "Session.finish_scene_routes"
+        ],
+        "ffi": [
+          "Engine.inspect_terrain_routes"
+        ],
+        "cli": [
+          "art terrain-frame routes"
+        ],
+        "native": [
+          "MapWindowController.reviewTerrainRoutes",
+          "TerrainFrameReview.compare",
+          "TerrainRouteReview"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Read a terrain frame's current camera, source IDs, lock and any missing link without changing its page or saved view.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Frame and page UUIDs, dimensions, revision, scene/view IDs, effective pose or repair reason, view lock and local camera state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1311",
+      "tests": [
+        "terrain_frame_rows_share_views_and_undo_one_gesture",
+        "terrain_frame_rejects_stale_locked_and_missing_links"
+      ],
+      "bindings": {
+        "session": [
+          "Session.terrain_frame"
+        ],
+        "ffi": [
+          "Engine.art_terrain_frame_get"
+        ],
+        "cli": [
+          "art terrain-frame get"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.enterTerrainFrame",
+          "LayoutTerrainFrameInspector"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.preview_cameras",
+      "version": 1,
+      "domain": "art",
+      "kind": "job",
+      "summary": "Compare provisional cameras against required landmarks. Report visibility at each anchor separately from sampled area coverage. Apply a choice separately with art.terrain_frame.set at the reviewed revision.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "feature_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "One to eight distinct scene feature UUIDs for visible ground points or polygons."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID and comparison with frame ID, revision, raster size, sample pitch, cameras, projected anchors and separate counts of clear, occluded, borderline, unknown and outside samples. Images stay in the app. Replays return the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1312",
+      "tests": [
+        "comparison_is_provisional_and_shares_the_agent_result",
+        "tetons_reference"
+      ],
+      "bindings": {
+        "session": [
+          "Session.compare_terrain_frame",
+          "Session.snapshot_scene_comparison",
+          "Session.finish_scene_comparison"
+        ],
+        "ffi": [
+          "Engine.compare_terrain_frame"
+        ],
+        "cli": [
+          "art terrain-frame compare"
+        ],
+        "native": [
+          "MapWindowController.requireTerrainFeatures",
+          "TerrainFrameReview.compare",
+          "TerrainReviewSheet"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Apply one local terrain camera gesture, reset to the saved camera or relink this frame. Supply a complete camera override or explicitly inherit.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list for this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "camera_override",
+          "type": "object",
+          "shape": "SceneCamera with target, heading, depression, width, pivot and exaggeration.",
+          "unit": "none",
+          "required": false,
+          "doc": "Complete local camera in the terrain grid."
+        },
+        {
+          "name": "inherit",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "True to clear the local camera and follow the saved view."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Frame and page UUIDs, dimensions, revision, scene/view IDs, effective pose or repair reason, view lock and local camera state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1311",
+      "tests": [
+        "terrain_frame_rows_share_views_and_undo_one_gesture",
+        "terrain_frame_rejects_stale_locked_and_missing_links"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_terrain_frame"
+        ],
+        "ffi": [
+          "Engine.art_terrain_frame_set",
+          "Engine.art_terrain_frame_navigate"
+        ],
+        "cli": [
+          "art terrain-frame set"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.setTerrainFrame",
+          "LayoutWorkspaceModel.resetTerrainFrame"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.set_label",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Edit one Terrain Frame label. Pin the wording and baseline, reset to automatic placement, suppress, relink explicitly or detach as ordinary text. Only the author can approve the presented leader endpoint.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "edit",
+          "type": "object",
+          "shape": "action=pin with feature_id, text, priority, baseline_pt, leader, optional id and bend_pt. Other actions take id. Use reset, detach, suppress with suppressed, relink with feature_id or author-only approve with anchor_pt. Coordinates are in frame-local points.",
+          "unit": "none",
+          "required": true,
+          "doc": "One label edit for the reviewed frame and revision."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Whether the label changed and the resulting document revision."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable",
+        "unlocked",
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1314",
+      "tests": [
+        "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
+        "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_terrain_label",
+          "Session.set_terrain_label_from_review"
+        ],
+        "ffi": [
+          "Engine.art_terrain_label_set"
+        ],
+        "cli": [
+          "art terrain-frame set-label"
+        ],
+        "native": [
+          "TerrainLettering.commit"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.set_requirements",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Set the required landmarks for Final on this frame. Comparing views alone leaves these requirements unchanged.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "feature_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "One to eight distinct visible ground point or area feature IDs, or an empty list to clear."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current frame information, required feature IDs and resulting document revision."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1315",
+      "tests": [
+        "requirements_row_matches_the_session_and_undoes_as_one_step",
+        "required_features_block_behind_a_ridge_and_recover_on_a_local_camera_edit",
+        "requirements_are_revision_checked_and_clear_without_a_live_target"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_terrain_requirements"
+        ],
+        "ffi": [
+          "Engine.art_terrain_frame_set_requirements"
+        ],
+        "cli": [
+          "art terrain-frame set-requirements"
+        ],
+        "native": [
+          "TerrainFrameReview"
+        ]
+      }
+    },
+    {
       "id": "art.text.add",
       "version": 1,
       "domain": "art",
@@ -17766,7 +18338,9 @@
       "bindings": {
         "session": [
           "Session.review_export_preset",
-          "Session.review_draft_export"
+          "Session.review_draft_export",
+          "Session.capture_print_inspection",
+          "Session.finish_print_inspection"
         ],
         "ffi": [
           "Engine.inspect_print_preset",
@@ -20049,6 +20623,12 @@
         "session": [
           "Session.page_scene",
           "Session.render_page_into_texture",
+          "Session.begin_page_terrain",
+          "Session.finish_page_terrain",
+          "Session.begin_page_terrain_drag",
+          "Session.finish_page_terrain_drag",
+          "Session.clear_page_terrain_preview",
+          "Session.retire_page_terrain",
           "Session.page_proof_cube",
           "Session.capture_print_job",
           "Session.separation_job",
@@ -20057,6 +20637,10 @@
         "ffi": [
           "Engine.page_scene",
           "Engine.render_page_into_texture",
+          "Engine.prepare_page_terrain",
+          "Engine.preview_page_terrain",
+          "Engine.clear_page_terrain_preview",
+          "Engine.retire_page_terrain",
           "Engine.page_proof_cube",
           "Engine.page_separations",
           "Engine.capture_print_page",
@@ -24479,6 +25063,178 @@
         "native": [
           "LayoutWorkspaceModel.apply",
           "LayoutPageInspector"
+        ]
+      }
+    },
+    {
+      "id": "page.terrain_proof.export_png",
+      "version": 1,
+      "domain": "page",
+      "kind": "job",
+      "summary": "Export one terrain page at 300 ppi with embedded sRGB color. Requires author approval. Draft marks the page visibly. Final checks the reviewed page and all warning receipts against the current sources.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed sheet UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute destination for the PNG."
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Stamp DRAFT on the page. Final requires a matching approved review."
+        },
+        {
+          "name": "transparent",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Leave unpainted pixels transparent. The default background is white."
+        },
+        {
+          "name": "replace",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Replace a previously reviewed file only after publication succeeds. Defaults to false."
+        },
+        {
+          "name": "review",
+          "type": "object",
+          "shape": "A current one-page Proof report with accepted warnings.",
+          "unit": "none",
+          "required": false,
+          "doc": "Required for Final. Use the report from page terrain-png --preflight."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job, dimensions, peak usage, revision, warnings, profile, byte count and SHA-256 of the published file. Replays return the job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1317",
+      "tests": [
+        "export_png_row_needs_approval_and_reports_the_published_file",
+        "signed_off_native_plate_is_not_a_preview_or_a_reusable_draft",
+        "short_writes_during_final_idat_iend_or_flush_refuse_and_release"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_terrain_png",
+          "Session.finish_terrain_png",
+          "terrain_png_preflight",
+          "parse_terrain_png_review"
+        ],
+        "ffi": [
+          "Engine.export_terrain_png"
+        ],
+        "cli": [
+          "page terrain-png"
+        ],
+        "native": [
+          "StudioTerrainPNG.export"
+        ]
+      }
+    },
+    {
+      "id": "page.terrain_proof.preview",
+      "version": 1,
+      "domain": "page",
+      "kind": "job",
+      "summary": "Prepare a local draft proof and report usage at the requested print resolution. No files are published. The native viewer can inspect individual pixels.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Sheet UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "dpi",
+          "type": "integer",
+          "unit": "dpi",
+          "required": true,
+          "doc": "Proof resolution, 72 to 450 pixels per inch."
+        },
+        {
+          "name": "tile_side",
+          "type": "integer",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Tile side in pixels. Choose 256, 512 or 1024."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID and private draft proof usage, dimensions, tile count, revision and warnings. Idempotent retries return the job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1316",
+      "tests": [
+        "proof_preview_row_reports_the_session_usage_without_publishing",
+        "proof_reads_stay_in_bounds_and_stale_pages_cannot_publish",
+        "terrain_plate_full_size_boundary_crops"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_terrain_proof",
+          "Session.finish_terrain_proof"
+        ],
+        "ffi": [
+          "Engine.prepare_terrain_proof",
+          "Engine.read_terrain_proof",
+          "TerrainPageProof.usage"
+        ],
+        "cli": [
+          "page terrain-proof"
+        ],
+        "native": [
+          "StudioTerrainProof.prepare",
+          "StudioTerrainProof.read"
         ]
       }
     },
@@ -30155,6 +30911,874 @@
       }
     },
     {
+      "id": "terrain.scene.add_copy",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Duplicate one scene and all its views with fresh UUIDs, sharing terrain.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A distinct scene name."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links duplicate"
+        ],
+        "native": [
+          "StudioSceneLinks"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.check_build",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check the profile revision and dependency fingerprint before a private test build. Does not read terrain files or authorize output.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Revision, dependency count, current fingerprint and artifact byte limit."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1298",
+      "tests": [
+        "private_build_validates_and_rejects_agent_write"
+      ],
+      "bindings": {
+        "session": [
+          "Session.validate_scene_build"
+        ],
+        "ffi": [
+          "Engine.validate_scene_build"
+        ],
+        "cli": [
+          "scene test-build",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioSceneBuild"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.check_compatibility",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check reader compatibility and the open project’s managed assets offline. Reports missing sources and repair steps.",
+      "arguments": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Open document UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed document."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Reader requirement, current and parent ID, scene identities, views, profiles, asset hashes and repair diagnostics."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1343",
+      "tests": [
+        "compatibility_check_is_read_only"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_compatibility"
+        ],
+        "ffi": [
+          "Engine.scene_compatibility"
+        ],
+        "cli": [
+          "scene compatibility check"
+        ],
+        "native": [
+          "StudioSceneCompatibility"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.check_glb",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check a model profile, native terrain clip and transfer restrictions for geometry-only GLB export. Grants no permissions.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Revision, dependency count, profile fingerprint and artifact byte limit."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1301",
+      "tests": [
+        "glb_inspection_never_grants_export_authority"
+      ],
+      "bindings": {
+        "session": [
+          "Session.validate_scene_glb"
+        ],
+        "ffi": [
+          "Engine.validate_scene_glb"
+        ],
+        "cli": [
+          "scene export-glb",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioSceneBuild",
+          "SceneGeometrySheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.check_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check model profile, kit options and restrictions before requesting a review. Grants no permissions.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Revision, dependency count, profile fingerprint and artifact byte limit."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_review_requires_separate_geographic_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.validate_scene_kit"
+        ],
+        "ffi": [
+          "Engine.validate_scene_kit"
+        ],
+        "cli": [
+          "scene export-kit",
+          "capability invoke"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.check_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check a model profile, selected terrain material, route and water restrictions for GLB export. Grants no permissions.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Revision, dependency count, profile fingerprint and artifact byte limit."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_review_binds_mode_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.validate_scene_material"
+        ],
+        "ffi": [
+          "Engine.validate_scene_material"
+        ],
+        "cli": [
+          "scene export-glb",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioSceneBuild",
+          "SceneGeometrySheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.export_glb",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Export every reviewed terrain face in the clip to local metre GLB geometry with credits and a private registration receipt.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Reviewed layer decisions, credits and transfer fingerprint.",
+          "unit": "none",
+          "required": true,
+          "doc": "The author's completed transfer review."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New private build folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Private receipt with geometry measurements, geographic transform and artifact hashes."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1301",
+      "tests": [
+        "glb_keeps_geography_private_and_verifies_the_exact_delivery",
+        "glb_refuses_stale_approval_stop_and_existing_output"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_glb",
+          "Session.finish_scene_build",
+          "verify_scene_build"
+        ],
+        "ffi": [
+          "Engine.export_scene_glb",
+          "Engine.verify_scene_build"
+        ],
+        "cli": [
+          "scene export-glb",
+          "scene verify-build"
+        ],
+        "native": [
+          "StudioSceneBuild",
+          "SceneGeometrySheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.export_handoff",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Write a flattened 960 × 640 scene image with approved credits and a loss report in a new folder. The editable project remains intact.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed page profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Current reviewed document revision."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Ordered layer decisions, approved credits and transfer fingerprint.",
+          "unit": "none",
+          "required": true,
+          "doc": "Completed host review."
+        },
+        {
+          "name": "accept_losses",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Explicit author consent for pixels only, with no editable data, labels or print resolution."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New handoff folder chosen by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Image SHA-256, byte length, losses and attribution."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1343",
+      "tests": [
+        "static_handoff_keeps_original_and_excludes_live_inputs",
+        "static_handoff_denies_unreviewed_and_stale_outputs"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_handoff",
+          "Session.finish_scene_handoff"
+        ],
+        "ffi": [
+          "Engine.export_scene_handoff"
+        ],
+        "cli": [
+          "scene handoff"
+        ],
+        "native": [
+          "StudioSceneBuild"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.export_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Write a reviewed relightable GLB, registered sidecars and public manifest into a new artist kit folder.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Review fingerprint and ordered layers with approved credits, rights and confirmed losses.",
+          "unit": "none",
+          "required": true,
+          "doc": "The author's completed review for these options."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Dimensions, scale, components, omissions and named file checksums."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_verifies_standalone_and_names_modified_files"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_kit",
+          "Session.finish_scene_kit"
+        ],
+        "ffi": [
+          "Engine.export_scene_kit"
+        ],
+        "cli": [
+          "scene export-kit"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.export_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Export a self-contained GLB with reviewed terrain colors, selected water and route ribbons, public credits and a private receipt.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Reviewed layer decisions, credits and transfer fingerprint.",
+          "unit": "none",
+          "required": true,
+          "doc": "The author's completed transfer review."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New private build folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Private receipt with material choice, texture bytes, terrain and route counts, geographic transform and artifact hashes."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_export_roundtrips_selected_water_and_routes",
+        "material_export_rejects_stop_and_missing_textures"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_material",
+          "Session.finish_scene_build",
+          "verify_scene_build"
+        ],
+        "ffi": [
+          "Engine.export_scene_material",
+          "Engine.verify_scene_build"
+        ],
+        "cli": [
+          "scene export-glb",
+          "scene verify-build"
+        ],
+        "native": [
+          "StudioSceneBuild",
+          "SceneGeometrySheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.get_appearance",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect the elevation tint, selected texture pass, water layer options and surface warnings.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Document revision, palette, shaded, water_layer_id, water_visible, candidate vector tables and warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1280",
+      "tests": [
+        "scene_appearance_controls_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_appearance"
+        ],
+        "ffi": [
+          "Engine.scene_appearance"
+        ],
+        "cli": [
+          "scene get-appearance"
+        ],
+        "native": [
+          "StudioSurfaceAppearance"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.get_surface",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Inspect verified local elevation and gaps. With x and y read a single native cell, otherwise summarize bounded preview samples. Host Stop cancels the read.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "x",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Absolute zero-based column in the source processing grid. Supply y too."
+        },
+        {
+          "name": "y",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Absolute zero-based row from the north. Supply x too."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision returned by terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID, grid spacing, coverage, physical elevation range in metres and datum. A gap has no elevation. Replays return the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1271",
+      "tests": [
+        "controlled_scene_surface_reads_a_cell_without_editing"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_scene_surface",
+          "Session.finish_scene_surface",
+          "Session.inspect_scene_surface"
+        ],
+        "ffi": [
+          "Engine.read_scene_surface",
+          "SceneSurfaceRead.scene_id",
+          "SceneSurfaceRead.matches_document",
+          "SceneSurfaceRead.coverage",
+          "SceneSurfaceRead.appearance_textures",
+          "SceneSurfaceRead.sample"
+        ],
+        "cli": [
+          "scene surface",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioSceneSurface"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.list",
       "version": 1,
       "domain": "terrain",
@@ -30191,6 +31815,256 @@
         "native": [
           "StudioScenes",
           "MapWindowController.toggleScenes"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.list_features",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect explicit scene objects, their stable source keys, elevation modes, draw order and candidate tables.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current document revision, project table candidates and selected features in scene order."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1283",
+      "tests": [
+        "scene_features_reject_ambiguous_keys_and_retain_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_features"
+        ],
+        "ffi": [
+          "Engine.scene_features"
+        ],
+        "cli": [
+          "scene feature list"
+        ],
+        "native": [
+          "StudioSceneFeatures"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.list_references",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect terrain consumers and replacement candidates before changing scene links.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Document revision, scene, bound terrain, users and compatible replacement layers."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_references"
+        ],
+        "ffi": [
+          "Engine.scene_references"
+        ],
+        "cli": [
+          "scene links list"
+        ],
+        "native": [
+          "StudioSceneLinks"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.preview",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Resolve an overhead or tilted draft of a local scene and report the projection and visible mesh. The image stays local. Host Stop cancels the job.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "tilted",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "True for 25 degrees, false or omitted for overhead."
+        },
+        {
+          "name": "camera",
+          "type": "object",
+          "shape": "target_e_m, target_n_m, target_h_m, heading_deg, depression_deg, width_m, pivot_m, exaggeration. Omit tilted when supplied.",
+          "unit": "none",
+          "required": false,
+          "doc": "Explicit orthographic camera, transient only."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Use this scene’s saved camera, crop and colors. Omit camera and tilted."
+        },
+        {
+          "name": "pick_x",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Horizontal preview pixel, zero-based from left. Supply pick_y too."
+        },
+        {
+          "name": "pick_y",
+          "type": "integer",
+          "unit": "pixels",
+          "required": false,
+          "doc": "Vertical preview pixel, zero-based from top. Supply pick_x too."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision returned by terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID, camera in metres and degrees, optional original-metre terrain hit, triangle count, sample spacing and optional focus_spacing_m for a finer patch in metres, render time in microseconds, reserved bytes, backend and fallback warning. Replays return the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1275",
+      "tests": [
+        "preview_presets_keep_the_project_and_map_unchanged"
+      ],
+      "bindings": {
+        "session": [
+          "Session.preview_terrain_scene"
+        ],
+        "ffi": [
+          "SceneSurfaceRead.preview",
+          "ScenePreviewRead.image",
+          "ScenePreviewRead.rgba",
+          "ScenePreviewRead.camera",
+          "ScenePreviewRead.navigate",
+          "ScenePreviewRead.pick",
+          "SceneSurfaceRead.project_camera",
+          "SceneSurfaceRead.project_scene_view",
+          "SceneSurfaceRead.project_scene_view_hd",
+          "SceneSurfaceRead.refinement_window"
+        ],
+        "cli": [
+          "scene preview",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioScenePreview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.remove",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Remove a scene and its unlocked views without deleting any terrain assets.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links delete"
+        ],
+        "native": [
+          "StudioSceneLinks"
         ]
       }
     },
@@ -30253,6 +32127,1808 @@
         ],
         "native": [
           "StudioScenes"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.run_guide_probe",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Run the private CPU proof and model experiment with reviewed terrain and water in a new folder.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Reviewed layer decisions, credits and transfer fingerprint.",
+          "unit": "none",
+          "required": true,
+          "doc": "The completed local transfer template."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New private folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Private test receipt with artifact sizes and hashes."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1300",
+      "tests": [
+        "glb_preserves_scale_winding_texel_centres_and_gaps",
+        "probe_refuses_invalid_inputs_limits_and_stop"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_guide_probe",
+          "Session.finish_scene_build"
+        ],
+        "ffi": [
+          "Engine.run_guide_probe"
+        ],
+        "cli": [
+          "scene probe"
+        ],
+        "native": [
+          "StudioSceneBuild"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.run_test_build",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Write a new private scene trial folder and verify its receipt. The author selects a local destination. Never a production export.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New private folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Private build receipt and verified artifact sizes and hashes."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1298",
+      "tests": [
+        "private_build_validates_and_rejects_agent_write"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_build",
+          "Session.finish_scene_build",
+          "verify_scene_build"
+        ],
+        "ffi": [
+          "Engine.test_scene_build",
+          "Engine.verify_scene_build"
+        ],
+        "cli": [
+          "scene test-build",
+          "scene verify-build"
+        ],
+        "native": [
+          "StudioSceneBuild"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.save_copy",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Save or recover a protected editable copy with its own document ID. Reopen it offline before publication. Never replace the selected backup.",
+      "arguments": [
+        {
+          "name": "document_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Open document UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed document."
+        },
+        {
+          "name": "destination",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New .bcarto destination outside an existing package."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Reader requirement, current and parent ID, scene identities, views, profiles, asset hashes and repair diagnostics."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1343",
+      "tests": [
+        "protected_copy_reopens_without_caches_and_refuses_missing_assets",
+        "interrupted_upgrade_preserves_legacy_bytes_and_recovery_never_replaces"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_protected_scene_copy"
+        ],
+        "ffi": [
+          "Engine.save_protected_scene_copy"
+        ],
+        "cli": [
+          "scene compatibility protect",
+          "scene compatibility recover"
+        ],
+        "native": [
+          "StudioSceneCompatibility"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.set_appearance",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Change scene elevation tint, relief display and registered polygon water fill. The shared map recipe and heights stay unchanged.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "palette",
+          "type": "enum",
+          "values": [
+            "original",
+            "linked",
+            "alpine",
+            "parchment"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "linked uses the map recipe. alpine and parchment override elevation tint. original resets to diagnostic tint."
+        },
+        {
+          "name": "shaded",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Show baked relief when true or diffuse color when false. Set true for original."
+        },
+        {
+          "name": "water_layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "Local polygon table UUID. Omit to clear the selection."
+        },
+        {
+          "name": "water_visible",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Use the selected layer for lake color. Requires a water layer. Set false for original."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.get_appearance."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1280",
+      "tests": [
+        "scene_appearance_controls_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_scene_appearance"
+        ],
+        "ffi": [
+          "Engine.set_scene_appearance"
+        ],
+        "cli": [
+          "scene set-appearance"
+        ],
+        "native": [
+          "StudioSurfaceAppearance"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.set_feature",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Add, move, hide, remove or change the height of a keyed object without editing the plan map.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "edit",
+          "type": "object",
+          "shape": "action=add requires layer_id, key_column, key and height. Other actions use feature_id with visible (visible boolean), height (height object), move (index, zero based) or remove. Height mode is ground, relative or absolute. Supply metres for the latter two.",
+          "unit": "none",
+          "required": true,
+          "doc": "One scene feature edit."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_features."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1283",
+      "tests": [
+        "scene_features_reject_ambiguous_keys_and_retain_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_feature"
+        ],
+        "ffi": [
+          "Engine.edit_scene_feature"
+        ],
+        "cli": [
+          "scene feature edit"
+        ],
+        "native": [
+          "StudioSceneFeatures"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.set_surface",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Rebind only this scene to a compatible prepared terrain layer.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links rebind"
+        ],
+        "native": [
+          "StudioSceneLinks"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.verify_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Choose a local folder and compare the artist kit contents and every file checksum to the public manifest without a source project.",
+      "arguments": [
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Dimensions, scale, components, omissions and named file checksums."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "file_read",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_verifies_standalone_and_names_modified_files"
+      ],
+      "bindings": {
+        "session": [
+          "verify_scene_kit"
+        ],
+        "ffi": [
+          "Engine.verify_scene_kit"
+        ],
+        "cli": [
+          "scene verify-kit"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_feature.get_match",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Review a potentially changed key, geometry and anchor without changing the project.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable scene UUID."
+        },
+        {
+          "name": "request",
+          "type": "object",
+          "shape": "feature_id and optionally suppress or replacement {layer_id,key_column,key}.",
+          "unit": "none",
+          "required": true,
+          "doc": "Check the original feature, choose a new key explicitly or suppress without dropping the anchor."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Review signature, revision, status, message, anchor, candidate location, views and whether the choice can be applied."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1286",
+      "tests": [
+        "repair_preserves_identity_and_manual_intent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.review_scene_repair"
+        ],
+        "ffi": [
+          "Engine.review_scene_repair"
+        ],
+        "cli": [
+          "scene repair review"
+        ],
+        "native": [
+          "StudioFeatureRepair"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_feature.set_link",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Apply a reviewed replacement or suppression. Keep world anchors and height settings.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable scene UUID."
+        },
+        {
+          "name": "request",
+          "type": "object",
+          "shape": "feature_id and optionally suppress or replacement {layer_id,key_column,key}.",
+          "unit": "none",
+          "required": true,
+          "doc": "Check the original feature, choose a new key explicitly or suppress without dropping the anchor."
+        },
+        {
+          "name": "signature",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review signature from terrain.scene_feature.get_match."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Changed flag and document revision."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1286",
+      "tests": [
+        "repair_preserves_identity_and_manual_intent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.apply_scene_repair"
+        ],
+        "ffi": [
+          "Engine.apply_scene_repair"
+        ],
+        "cli": [
+          "scene repair apply"
+        ],
+        "native": [
+          "StudioFeatureRepair"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_profile.check",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check a saved profile’s inputs without writing files. Stale settings require author review.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Saved profile, resolved dependency fingerprint, optional pose and dependency labels."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1297",
+      "tests": [
+        "profile_choices_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.resolve_scene_profile"
+        ],
+        "ffi": [
+          "Engine.scene_profiles"
+        ],
+        "cli": [
+          "scene profile validate"
+        ],
+        "native": [
+          "StudioSceneProfiles"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_profile.list",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Review this scene’s publishing profiles, layer choices, settings, dependencies and stale inputs.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Scene UUID, revision, clip, layers and profiles with review status."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1297",
+      "tests": [
+        "profile_choices_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_profiles"
+        ],
+        "ffi": [
+          "Engine.scene_profiles"
+        ],
+        "cli": [
+          "scene profile list"
+        ],
+        "native": [
+          "StudioSceneProfiles"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_profile.set",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Create, update, duplicate or delete a profile. Changes intent only, never writes an artifact.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "edit",
+          "type": "object",
+          "shape": "action create or update with name and version 1 settings (target, units, optional size and view_id, clip, height_factor, pivot_m, quality, byte_limit, triangle_limit, layers). duplicate needs name. All actions except create require id.",
+          "unit": "none",
+          "required": true,
+          "doc": "Profile edit with reviewed settings."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Affected profile UUID and new revision. Null ID after deletion or no change."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1297",
+      "tests": [
+        "profile_choices_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_profile"
+        ],
+        "ffi": [
+          "Engine.edit_scene_profile"
+        ],
+        "cli": [
+          "scene profile create",
+          "scene profile update",
+          "scene profile duplicate",
+          "scene profile delete"
+        ],
+        "native": [
+          "StudioSceneProfiles"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.check",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Check one author-reviewed transfer against current content. No approval is saved and no file is written.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Fingerprint and ordered layers with public credits, rights, loss and site confirmations.",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed template from the local host."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Only approved public attribution."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1299",
+      "tests": [
+        "transfer_review_is_local_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.authorize_scene_transfer"
+        ],
+        "ffi": [
+          "Engine.check_scene_transfer"
+        ],
+        "cli": [
+          "scene transfer check"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.check_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Check a human review against the exact artist kit including geographic consent. No approval is saved.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Review fingerprint and ordered layers with approved credits, rights and confirmed losses.",
+          "unit": "none",
+          "required": true,
+          "doc": "The author's completed review for these options."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Only approved public attribution."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_review_requires_separate_geographic_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.authorize_scene_kit"
+        ],
+        "ffi": [
+          "Engine.check_scene_kit_transfer"
+        ],
+        "cli": [
+          "scene transfer check"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.check_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Check a human review against the exact GLB material and selected layers. No approval is saved and no file is written.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Fingerprint and ordered layers with public credits, rights, loss and site confirmations.",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed template from the local host."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Only approved public attribution."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_review_binds_mode_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.authorize_scene_material"
+        ],
+        "ffi": [
+          "Engine.check_scene_material_transfer"
+        ],
+        "cli": [
+          "scene transfer check"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.list",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Review private layer choices, rights blockers, omissions, proposed credits and required author confirmations. Creates no grants.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Content fingerprint, layers, exclusions and empty approval template."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1299",
+      "tests": [
+        "transfer_review_is_local_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_transfer_plan"
+        ],
+        "ffi": [
+          "Engine.scene_transfer_plan"
+        ],
+        "cli": [
+          "scene transfer plan"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.list_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect the artist kit disclosures, layers, losses, exclusions and proposed credits. Creates no grants.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Review fingerprint, layers, exclusions and blank approval template."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_review_requires_separate_geographic_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_kit_plan"
+        ],
+        "ffi": [
+          "Engine.scene_kit_plan"
+        ],
+        "cli": [
+          "scene transfer plan"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.list_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect GLB material choices, required rights, omitted layers and proposed credits. Creates no grants.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Content fingerprint, layers, exclusions and empty approval template."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_review_binds_mode_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_material_plan"
+        ],
+        "ffi": [
+          "Engine.scene_material_plan"
+        ],
+        "cli": [
+          "scene transfer plan"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.add_copy",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Duplicate a saved pose with a new view UUID and independent reset history.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A distinct name in the scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_view.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision, saved poses and dependent consumers by stable ID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_view"
+        ],
+        "ffi": [
+          "Engine.edit_scene_view"
+        ],
+        "cli": [
+          "scene view duplicate"
+        ],
+        "native": [
+          "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.list",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "List saved views, locks, reset destination and consumers without changing the camera.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Document revision, scene crop, saved views and consumers by UUID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_views"
+        ],
+        "ffi": [
+          "Engine.scene_views"
+        ],
+        "cli": [
+          "scene view list"
+        ],
+        "native": [
+          "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.remove",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Remove one unlocked view and replace its reset link if needed.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "replacement",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Other view UUID in this scene, required only when deleting the default with views remaining."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links remove-view"
+        ],
+        "native": [
+          "StudioSceneLinks"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.rename",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Rename a saved view without changing its camera.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A distinct name in the scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_view.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision, saved poses and dependent consumers by stable ID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_view"
+        ],
+        "ffi": [
+          "Engine.edit_scene_view"
+        ],
+        "cli": [
+          "scene view rename"
+        ],
+        "native": [
+          "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.revert",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Restore the original saved camera, crop and visibility.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_view.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision, saved poses and dependent consumers by stable ID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_view"
+        ],
+        "ffi": [
+          "Engine.edit_scene_view"
+        ],
+        "cli": [
+          "scene view reset"
+        ],
+        "native": [
+          "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.save",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Save a new named view. The first becomes the Reset Camera destination.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A distinct name in the scene."
+        },
+        {
+          "name": "pose",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/ScenePose",
+          "unit": "none",
+          "required": true,
+          "doc": "Orthographic camera in grid metres and degrees, optional crop and color visibility."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_view.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision, saved poses and dependent consumers by stable ID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_view"
+        ],
+        "ffi": [
+          "Engine.edit_scene_view"
+        ],
+        "cli": [
+          "scene view save"
+        ],
+        "native": [
+          "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.set",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Update one unlocked view after reviewing its consumers.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "pose",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/ScenePose",
+          "unit": "none",
+          "required": true,
+          "doc": "Orthographic camera in grid metres and degrees, optional crop and color visibility."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_view.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision, saved poses and dependent consumers by stable ID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_view"
+        ],
+        "ffi": [
+          "Engine.edit_scene_view"
+        ],
+        "cli": [
+          "scene view update"
+        ],
+        "native": [
+          "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.set_default",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Select a saved view for Reset Camera.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_view.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision, saved poses and dependent consumers by stable ID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_view"
+        ],
+        "ffi": [
+          "Engine.edit_scene_view"
+        ],
+        "cli": [
+          "scene view default"
+        ],
+        "native": [
+          "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.set_lock",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Explicit author action to lock or unlock a view. Unavailable to the assistant.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "locked",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "True to lock. An assistant cannot change locks."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_view.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision, saved poses and dependent consumers by stable ID."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1278",
+      "tests": [
+        "saved_views_check_history_permissions_and_consumers"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_view"
+        ],
+        "ffi": [
+          "Engine.edit_scene_view"
+        ],
+        "cli": [
+          "scene view lock"
+        ],
+        "native": [
+          "StudioSavedViews"
         ]
       }
     },

@@ -66,17 +66,25 @@ final class AgentContourReview {
 
     nonisolated static func evidence(_ id: String, plan: ContourPlan, engine: Engine) throws -> String {
         let terrain = try AgentImportReview.terrainDetail(id, engine: engine)
-        let facts = try CatalogJSON.decode(TerrainSourceConflicts.self,
-            from: engine.terrainSourceConflicts(layerId: id, sourcesJson: nil)).recorded
+        let report = try CatalogJSON.decode(TerrainSourceConflicts.self,
+            from: engine.terrainSourceConflicts(layerId: id, sourcesJson: nil))
+        let facts = report.recorded
         guard facts.verticalUnit != nil, facts.extent?.count == 4 else {
             throw EngineError.Failed(message: "Check the DEM units and bounds before preparing contours.")
         }
+        let current = report.currentDerivedLayerIDs
         for item in engine.listLayers() where item.kind == "vector" {
             guard let lineage = try engine.terrainVectorLineage(layerId: item.id),
                   lineage.contour, lineage.sourceLayerId == id else { continue }
             let settings = try engine.contourSourceInfo(layerId: item.id)
             if settings.interval == plan.interval, settings.feet == plan.feet,
                settings.indexEvery == plan.frequency, settings.base == 0, settings.indexOffset == 0 {
+                if !current.contains(item.id) {
+                    guard !item.visible else {
+                        throw EngineError.Failed(message: "Hide the contours from an earlier DEM in \(item.name) before adding new ones.")
+                    }
+                    continue
+                }
                 throw EngineError.Failed(message: "Review the existing contours in \(item.name) before adding another set.")
             }
         }

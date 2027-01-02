@@ -157,7 +157,7 @@ pub fn frame_project<'a>(
 }
 
 /// `(0, 0)–(w, h)`, the frame's clip.
-fn box_path(w: f64, h: f64) -> Path {
+pub(super) fn box_path(w: f64, h: f64) -> Path {
     let (w, h) = (w as f32, h as f32);
     let mut p = Path::new();
     p.move_to([0.0, 0.0])

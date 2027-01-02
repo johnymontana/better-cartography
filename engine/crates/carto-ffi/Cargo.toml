@@ -15,7 +15,8 @@ mac-smoke = ["carto-session/mac-smoke"]
 
 [dependencies]
 carto-core = { workspace = true }
-carto-session = { workspace = true }
+# Scene previews use the same Metal compute and CPU fallback as the CLI.
+carto-session = { workspace = true, features = ["offscreen"] }
 thiserror = { workspace = true }
 uniffi = "0.32"
 uuid = { workspace = true }

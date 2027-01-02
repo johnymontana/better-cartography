@@ -8,7 +8,7 @@ use std::sync::Arc;
 /// Terrain tile selections can have a complete, bounded, pinned manifest;
 /// let the normal provider prove that by reopening the tiles with all
 /// network resolution refused, after releasing the session lock.
-pub(super) fn layer_dependencies(
+pub(crate) fn layer_dependencies(
     session: &Session,
     blocked: &mut Vec<String>,
 ) -> Result<Vec<(String, TerrainSourceCheck)>, SessionError> {
@@ -56,7 +56,7 @@ pub(super) fn layer_dependencies(
     Ok(tiles)
 }
 
-pub(super) fn verify_images(project: &Project, assets: &Assets) -> Result<(), SessionError> {
+pub(crate) fn verify_images(project: &Project, assets: &Assets) -> Result<(), SessionError> {
     let mut blocked = Vec::new();
     // An ordinary embedded image may also be missing or damaged. A successful
     // portable package must open offline even when the source map predates links.

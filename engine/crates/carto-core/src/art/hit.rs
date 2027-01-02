@@ -237,7 +237,9 @@ fn hit_through(
         }
         // A placed image (#874) draws its pixels over its whole box, as a
         // frame draws its map.
-        ArtKind::Frame { w, h, .. } | ArtKind::Image { w, h, .. } => {
+        ArtKind::Frame { w, h, .. }
+        | ArtKind::TerrainFrame { w, h, .. }
+        | ArtKind::Image { w, h, .. } => {
             if *w <= 0.0 || *h <= 0.0 {
                 return None;
             }
@@ -401,6 +403,7 @@ fn inside_clip(by: &ArtNode, t: &Affine, p: [f64; 2]) -> bool {
         } => path_contains(subpaths, *fill_rule, t, p),
         ArtKind::Text { .. }
         | ArtKind::Frame { .. }
+        | ArtKind::TerrainFrame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
         | ArtKind::ScaleBar { .. }
@@ -423,6 +426,7 @@ fn outline_of(node: &ArtNode) -> Vec<Segment> {
         ArtKind::Path { subpaths, .. } => subpaths.iter().flat_map(Subpath::segments).collect(),
         ArtKind::Text { .. }
         | ArtKind::Frame { .. }
+        | ArtKind::TerrainFrame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
         | ArtKind::ScaleBar { .. }

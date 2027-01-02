@@ -85,13 +85,14 @@ struct LayoutShapeDrag {
 extension LayoutWorkspaceModel {
     func beginShape(at point: CGPoint) {
         shapeDrag = nil
-        guard let origin = gestureOrigin(), tool.isShape, !document.isLocked,
+        guard let origin = gestureOrigin(), tool.isShape || terrainPlacement != nil, !document.isLocked,
               let geometry = pageGeometry, isolatedGroupID == nil else {
             refuse("Choose an unlocked page outside group isolation to draw a shape.")
             return
         }
         let press = snapPoint(geometry.pagePoint(point))
-        shapeDrag = LayoutShapeDrag(tool: tool, origin: origin, press: press, pressInView: point, start: press, end: press)
+        shapeDrag = LayoutShapeDrag(tool: terrainPlacement == nil ? tool : .rect,
+                                    origin: origin, press: press, pressInView: point, start: press, end: press)
     }
 
     func dragShape(to point: CGPoint, shift: Bool) {
@@ -109,6 +110,11 @@ extension LayoutWorkspaceModel {
     func finishShape() -> Bool {
         guard let draft = shapeDrag else { return false }
         shapeDrag = nil
+        if let placement = terrainPlacement {
+            guard draft.moved, !draft.bounds.isEmpty else { refuse("Drag out a rectangle or press Escape."); return false }
+            terrainPlacement = nil
+            return addTerrainFrame(placement, rect: draft.bounds) != nil
+        }
         guard draft.moved, draft.tool == tool, selectedPage?.id == draft.origin.pageID,
               !document.isLocked else { return false }
         var added: String?

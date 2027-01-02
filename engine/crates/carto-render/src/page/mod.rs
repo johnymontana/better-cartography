@@ -77,7 +77,7 @@ use std::fmt;
 use carto_core::Project;
 use carto_core::art::transform::{Affine, compose};
 use carto_core::art::{ArtId, ArtKind, ArtNode, IDENTITY, Page, PageId};
-use carto_core::display_list::{DisplayList, Group, Item};
+use carto_core::display_list::{DisplayList, Group, ImageItem, Item};
 
 use crate::SceneOptions;
 
@@ -189,7 +189,30 @@ pub fn compile_page_with(
     opts: &PageCompileOptions,
     scene: &SceneOptions,
 ) -> Result<DisplayList, PageCompileError> {
-    compile_page_observing(project, db, page, opts, scene, None, None)
+    compile_page_observing(project, db, page, opts, scene, Inputs::default())
+}
+
+/// Inspect label placement and effect bounds even on a draft terrain page.
+/// Placeholder images cover the frame rectangles in the requested media box.
+/// This list is for diagnostics only. Export still requires printable artwork.
+pub fn compile_page_for_preflight(
+    project: &Project,
+    db: Option<&carto_data::Database>,
+    page: PageId,
+    opts: &PageCompileOptions,
+    scene: &SceneOptions,
+) -> Result<DisplayList, PageCompileError> {
+    compile_page_observing(
+        project,
+        db,
+        page,
+        opts,
+        scene,
+        Inputs {
+            terrain: Some(&TerrainImages::new()),
+            ..Inputs::default()
+        },
+    )
 }
 
 /// Draw selected roots alone, resolving path text and frame links against
@@ -207,8 +230,10 @@ pub fn compile_selection_with(
         page,
         &PageCompileOptions::default(),
         scene,
-        None,
-        Some(roots),
+        Inputs {
+            roots: Some(roots),
+            ..Inputs::default()
+        },
     )
 }
 
@@ -234,10 +259,48 @@ pub fn artwork_spot_inks(
         page,
         &PageCompileOptions::default(),
         &scene,
-        Some(&spots),
-        None,
+        Inputs {
+            spots: Some(&spots),
+            ..Inputs::default()
+        },
     )?;
     Ok(spots.into_inner())
+}
+
+/// Reviewed draft images for exactly one page. The ordinary export compiler
+/// must never substitute them for a publication render.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrainArtwork {
+    pub image: ImageItem,
+    pub overlays: std::sync::Arc<[Item]>,
+}
+pub type TerrainImages = std::collections::BTreeMap<ArtId, TerrainArtwork>;
+
+#[derive(Default)]
+struct Inputs<'a> {
+    spots: Option<&'a RefCell<ArtworkSpots>>,
+    roots: Option<&'a [ArtNode]>,
+    terrain: Option<&'a TerrainImages>,
+}
+
+pub fn compile_page_canvas(
+    project: &Project,
+    db: Option<&carto_data::Database>,
+    page: PageId,
+    scene: &SceneOptions,
+    terrain: &TerrainImages,
+) -> Result<DisplayList, PageCompileError> {
+    compile_page_observing(
+        project,
+        db,
+        page,
+        &PageCompileOptions::default(),
+        scene,
+        Inputs {
+            terrain: Some(terrain),
+            ..Inputs::default()
+        },
+    )
 }
 
 fn compile_page_observing(
@@ -246,8 +309,11 @@ fn compile_page_observing(
     page: PageId,
     opts: &PageCompileOptions,
     scene: &SceneOptions,
-    spots: Option<&RefCell<ArtworkSpots>>,
-    roots: Option<&[ArtNode]>,
+    Inputs {
+        spots,
+        roots,
+        terrain,
+    }: Inputs<'_>,
 ) -> Result<DisplayList, PageCompileError> {
     let page = project
         .page(page)
@@ -288,6 +354,7 @@ fn compile_page_observing(
             items: &page.items,
             colors: &colors,
             grid_labels: &grid_labels,
+            terrain,
             spots,
         };
         if let Some(group) = compile_node(node, &IDENTITY, &context, &mut warnings)?
@@ -307,6 +374,7 @@ fn compile_page_observing(
 
 /// What compiling one node needs besides the node.
 struct Context<'a, 'c> {
+    terrain: Option<&'a TerrainImages>,
     grid_labels: &'a RefCell<Vec<carto_labels::Obstacle>>,
     spots: Option<&'a RefCell<ArtworkSpots>>,
     project: &'a Project,
@@ -395,6 +463,48 @@ fn compile_kind(
                 ..*context
             };
             compile_kind(&resolved, parent, &local, warnings)?
+        }
+        ArtKind::TerrainFrame { w, h, .. } => {
+            use carto_core::art::frame::{background_items, neatline_items};
+            let mut items = background_items(*w, *h, &node.appearance);
+            if let Some(images) = context.terrain {
+                let prepared = images.get(&node.id);
+                let mut image = if let Some(art) = prepared {
+                    art.image.clone()
+                } else {
+                    warnings.push(format!(
+                        "Terrain frame “{}” is waiting for a preview.",
+                        node.name
+                    ));
+                    ImageItem {
+                        width: 1,
+                        height: 1,
+                        rgba: vec![225, 230, 232, 255].into(),
+                        dest: [0.; 4],
+                    }
+                };
+                image.dest = [0., 0., *w as f32, *h as f32];
+                let mut artwork = vec![Item::Image(image)];
+                if let Some(art) = prepared {
+                    artwork.extend_from_slice(&art.overlays);
+                }
+                items.push(Item::Group(Group {
+                    clip: Some(frame::box_path(*w, *h)),
+                    items: artwork,
+                    ..Group::default()
+                }));
+            } else if context.spots.is_none() {
+                return Err(PageCompileError::Art { id:node.id,name:node.name.clone(),field:"terrain frame",
+                    message:"This frame has only a screen preview. Hide it or choose a page without terrain frames for export.".into()});
+            }
+            items.extend(neatline_items(*w, *h, &node.appearance));
+            Some(Group {
+                id: Some(format!("terrain-frame-{}", node.id)),
+                name: Some(node.name.clone()),
+                transform: node.transform.map(|v| v as f32),
+                items,
+                ..Group::default()
+            })
         }
         ArtKind::Frame { w, h, view, clip } => {
             let f = frame::FrameNode {

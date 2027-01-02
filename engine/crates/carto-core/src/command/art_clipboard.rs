@@ -66,6 +66,7 @@ impl Command for PasteArtwork {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        crate::art::terrain_frame::check_insert(project, &self.items)?;
         let index = project
             .page_index(self.page)
             .ok_or_else(|| CommandError::Other("The destination page is gone.".into()))?;

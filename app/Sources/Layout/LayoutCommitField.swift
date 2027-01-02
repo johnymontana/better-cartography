@@ -202,7 +202,7 @@ struct LayoutLengthField: View {
                 }, session: session)
                 .frame(minWidth: 60, maxWidth: 110)
                 Text(unit.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    .frame(width: 20, alignment: .leading)
+                    .fixedSize().frame(minWidth: 24, alignment: .leading)
             }
         } label: { Text(title) }
     }

@@ -707,6 +707,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             chat.hidePermissionQuestion(); return
         }
         if overlay != nil { dismissOverlay(); return }
+        if let proof = studio.review?.terrainProof, proof.open {
+            proof.close()
+            return
+        }
         if let review = studio.review, review.printReview {
             review.endPrintReview()
             return
@@ -930,6 +934,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(addLegend(_:)) || item.action == #selector(addScaleBar(_:))
             || item.action == #selector(addNorthArrow(_:)) { return canAddLegend }
         if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
+        if item.action == #selector(insertTerrainFrame(_:)) { return canInsertTerrainFrame }
+        if item.action == #selector(reviewTerrainLabels(_:)) {
+            return isLayoutVisible && layoutWorkspace?.model.canReviewLettering == true
+        }
+        if item.action == #selector(requireTerrainFeatures(_:)) || item.action == #selector(reviewTerrainRoutes(_:)) {
+            return isLayoutVisible && layoutWorkspace?.model.canRequireFeatures == true
+        }
         if item.action == #selector(toggleLayoutSnapping(_:)) {
             item.state = layoutWorkspace?.model.snapping == true ? .on : .off
             return isLayoutVisible && layoutWorkspace?.model.selectedPage != nil
@@ -943,7 +954,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
                 && layoutWorkspace?.model.selection.isEmpty == false
         }
         if item.action == #selector(addLocatorFrame(_:)) { return canAddLocatorFrame }
-        if item.action == #selector(editMapContents(_:)) { return canEditMapContents }
+        if item.action == #selector(editMapContents(_:)) {
+            item.title = layoutWorkspace?.model.selectedTerrainItem == nil ? "Edit Map Contents" : "Edit Terrain Contents"
+            return canEditMapContents
+        }
         if item.action == #selector(editArtworkEffects(_:)) { return isLayoutVisible && layoutWorkspace?.model.selection.items.count == 1 }
         if item.action == #selector(editLayerEffects(_:)) { return !isLayoutVisible && (document as? MapDocument)?.state.selectedLayerIDs.count == 1 }
         if item.action == #selector(placeImage(_:)) { return canPlaceImage }

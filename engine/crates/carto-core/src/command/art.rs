@@ -499,6 +499,7 @@ impl ArtPatch {
         }
         match &mut next.kind {
             ArtKind::Ellipse { w, h }
+            | ArtKind::TerrainFrame { w, h, .. }
             | ArtKind::Polygon { w, h, .. }
             | ArtKind::Star { w, h, .. }
             | ArtKind::Line { w, h } => {
@@ -991,6 +992,7 @@ impl Command for AddPage {
     }
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        crate::art::terrain_frame::check_insert(project, &self.page.items)?;
         if let Some(issue) =
             crate::art::page_links::validate_references(std::slice::from_ref(&self.page))
                 .map_err(CommandError::Other)?
@@ -1185,6 +1187,7 @@ impl Command for AddArt {
 
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         self.node.validate().map_err(other)?;
+        crate::art::terrain_frame::check_insert(project, std::slice::from_ref(&self.node))?;
         text_style::check_tree_links(&self.node, &project.text_styles).map_err(other)?;
         if project.art(self.node.id).is_some() {
             return Err(CommandError::Other(format!(
