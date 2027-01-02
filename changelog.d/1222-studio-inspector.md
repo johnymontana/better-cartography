@@ -1,1 +1,0 @@
-Layers and Style now identify the selected layer, summarize mixed selections, distinguish ink from expressions and show measurement units beside keyboard-editable values. Stroke focus survives appearance changes.

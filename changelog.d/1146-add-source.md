@@ -1,1 +1,0 @@
-- Use Catalog → Add Source to inspect a service, file or local folder. Check the destination before contact, filter the full collection listing and inspect only the entries you need. Choose which references to save without importing any layers.

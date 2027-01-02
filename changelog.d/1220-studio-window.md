@@ -1,1 +1,0 @@
-Switch the current map or layout between Workbench (⌘1), Drawing Board (⌘2) and Proof Room (⌘3) from the toolbar or View menu. Review a map without creating a page and return from Catalog or Geoprocessing to the editor you were using.

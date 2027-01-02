@@ -1,1 +1,0 @@
-- Carry the reviewed page preset and warning decisions from Proof Room to Export Pages. Inspect the output intent and scope, recheck links and cancel before publication.

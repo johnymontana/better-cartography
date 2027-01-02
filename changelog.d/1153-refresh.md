@@ -1,1 +1,0 @@
-- [Compare catalog versions](docs/catalog-refresh.md) before applying a refresh. Keep independent local and provider changes, resolve conflicting fields, review uncertain IDs and inspect saved geometry and label changes offline (#1153).

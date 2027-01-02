@@ -1,1 +1,0 @@
-- Inspect the selected artwork’s position and size on the page bar. Align or distribute three or more objects by an edge or centre, with one Undo and a warning for locked items.

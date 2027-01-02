@@ -1,1 +1,0 @@
-- Add scripted design studies for the iPad library, workbench, drawing tools, proofing and recovery at four window widths.

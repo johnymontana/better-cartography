@@ -1,1 +1,0 @@
-Add editable elevation profiles to layout pages using a route or GPX track and a DEM. Review the raw trace, gaps and optional ascent and descent before inserting or refreshing the artwork. Detach a profile to keep its paths and text for independent editing.

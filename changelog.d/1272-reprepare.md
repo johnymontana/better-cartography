@@ -1,1 +1,0 @@
-Re-prepare a parked stroke preview against your current map. Studio checks the original targets and values, asks before revisiting a changed width, and preserves newer ink and label placement when you apply or undo the width.

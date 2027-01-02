@@ -1,1 +1,0 @@
-- In Drawing Board, pick a label to edit its text, type coordinates and rotation, nudge with the arrow keys or pin its position. Reset only the selected feature’s labels.

@@ -1,1 +1,0 @@
-- Ask for full names in a detail map and shorter names on an overview. The Assistant checks source expressions and keeps the two scale ranges disjoint while preserving manual names (#1108).

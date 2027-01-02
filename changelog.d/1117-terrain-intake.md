@@ -1,1 +1,0 @@
-Assistant can check existing terrain sources or guide you through preparing a local elevation GeoTIFF. Review height units, nodata, processing CRS and grid size before adding a managed copy to your map.

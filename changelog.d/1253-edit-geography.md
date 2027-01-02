@@ -1,1 +1,0 @@
-Use Edit Geography in Drawing Board to prepare a keyed local copy, extend a line in source coordinates or open the Layout pen. Preview each change before committing. A cancelled edit leaves the local copy and the linked original intact.

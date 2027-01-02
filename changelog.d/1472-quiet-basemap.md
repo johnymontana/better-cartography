@@ -1,1 +1,0 @@
-Ask Assistant to quiet specific background layers while keeping a route and its crossings intact. Compare the shared style changes before applying them together, then use Undo to restore the original map (#1472).

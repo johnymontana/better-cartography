@@ -1,1 +1,0 @@
-Run `carto preflight map.bcarto --profile pdfx4 --json` to inspect print bleed, fonts, overset text, effective image resolution, spot colors, placed image integrity and source credits. Findings identify the document, page or artwork and include applicable undoable corrections bound to the inspected revision.

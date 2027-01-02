@@ -688,16 +688,15 @@ M3 preview are done. M3.1 and M4 await owner acceptance (#50 and #58).
 **Active UI replacement.** [Studio UI replacement, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
 has a [design kit](design/studio-v1/README.md), [contract](docs/design/studio.md) and
 [execution index #1218](https://github.com/johnymontana/better-cartography/issues/1218).
-The owner authorized this work alongside the existing sequence on 2026-12-28, paused it on 2026-12-30 and resumed it on 2026-12-31. #1295 (pull request #1440), #1296 and owner acceptance #1218 remain. M5.1 Studio production retains its own scope and position.
+The owner authorized this work alongside the existing sequence on 2026-12-28. All of its slices are merged, and Studio is the app's interface. Owner acceptance #1218 remains. M5.1 Studio production retains its own scope and position.
 
 **Parallel work (owner decision of 2026-12-31).** [3D cartographic scenes and publishing, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21)
 ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected for
-implementation in full. It runs in parallel with M5.2 and Studio UI. The drain of approved
-Catalog v2 pull requests (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16))
-ran beside them and finished that day; the milestone has no open issue. #1267 stays open as the owner's gate, and implementation proceeds
-while it is open. The order above is unchanged for the other milestones. AGENTS.md records the
-order inside milestone 21. Implementation paused late on 2026-12-31 for a handover to a new
-coding agent; [the handover](docs/handover-2026-12-31.md) records where each stream stood.
+implementation in full. It runs in parallel with M5.2 and Studio UI. Catalog v2 (M8,
+[milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)) is complete.
+#1267 stays open as the owner's gate, and implementation proceeds while it is open. The order
+above is unchanged for the other milestones. The existing 3D slices, through terrain frames and
+PNG proofs, landed on 2027-01-02. [docs/3d-status.md](docs/3d-status.md) has the order of the rest.
 
 **iOS apps (owner decision of 2026-12-31).** [iOS apps — Reader and iPad authoring, milestone 22](https://github.com/johnymontana/better-cartography/milestone/22)
 ([index #1500](https://github.com/johnymontana/better-cartography/issues/1500)) is active by owner
@@ -708,8 +707,7 @@ foundation (engine on iOS and shared code), publish and reader, and iPad. The ow
 [#420](https://github.com/johnymontana/better-cartography/issues/420) admission gates for it, and it
 supersedes iPad discovery [#86](https://github.com/johnymontana/better-cartography/issues/86); the
 Post-1.0 paragraph below keeps its earlier wording for the other candidates. Slices follow the
-standing process rules in AGENTS.md. Implementation is handed to a new coding agent;
-[docs/ios-status.md](docs/ios-status.md) records where the work stands.
+standing process rules in AGENTS.md. [docs/ios-status.md](docs/ios-status.md) records where the work stands.
 
 **M5.2 implementation may begin now while M5 human verification is pending.**
 Keep the [M5 checks](docs/m5-status.md#what-remains) and acceptance issues open until
@@ -841,11 +839,10 @@ implementation; do not infer compliance from project names or dynamic linkage al
 Mac app and stand. The apps of §3.11 add two identifiers: Better Cartography Reader is
 `com.bettercartography.reader` (iPhone and iPad) and Better Cartography for iPad is
 `com.bettercartography.ipad`. The iPad app reads and writes the existing
-`com.bettercartography.bcarto.project` type. The types proposed for a published map (`.bcmap`,
+`com.bettercartography.bcarto.project` type. The types for a published map (`.bcmap`,
 `com.bettercartography.bcmap`) and for returned field data (`.bcfield`,
 `com.bettercartography.bcfield`) are in [docs/design/published-map.md](docs/design/published-map.md).
-They await the owner's confirmation before the format is frozen; the design recommends confirming
-them. Both apps require 27.0 (iOS 27.0 and iPadOS 27.0), equal to the Mac minimum, and every
+The owner confirmed them and froze format 1.0 on 2027-01-01 (#1509). Both apps require 27.0 (iOS 27.0 and iPadOS 27.0), equal to the Mac minimum, and every
 deployment target stays equal ([ADR 0006](docs/adr/0006-macos-27-apple-silicon.md), amendment of
 2026-12-31). iOS has no Developer ID path: both apps are distributed only through TestFlight and
 the App Store, as two App Store records under the owner's Apple Developer Program membership, with
@@ -974,10 +971,10 @@ owner acceptance (#50 and #58). M3.1 retains full coverage of implemented v1 cap
 and the local-only, model and integrity requirements in #328 and #50.
 
 1. Continue M5.2 from its index [#1091](https://github.com/johnymontana/better-cartography/issues/1091).
-   Its 43 original slices (#1092 to #1134) are merged. Remaining as of 2026-12-31: the journeys
-   #1135 to #1137, the cartographer reviews of #1107, #1109 and #1112 and the 24 skill issues
-   #1461 to #1464 and #1466 to #1485. Check their dependencies. 3D milestone 21, Studio UI and
-   the Catalog v2 drain run in parallel (see §5). [M5 verification](docs/m5-status.md#what-remains)
+   All code written so far is merged: 48 bundled skills and the three journeys. Remaining as of
+   2027-01-02: the twelve skills #1474 to #1485, a recorded run of each journey on a local model,
+   and the human reviews. 3D milestone 21 and iOS milestone 22 run in parallel (see §5).
+   [M5 verification](docs/m5-status.md#what-remains)
    continues separately. The portable package (#913) and PDF/X-4 (#914) checks precede
    technical qualification (#390), then customer and print-shop acceptance (#391).
    All remain required for #68.

@@ -1,1 +1,0 @@
-- Inspect imported features with Option-click in Pan, read settled coordinates and map units, and zoom to the selected rows from the Studio map status bar or View menu.

@@ -1,1 +1,0 @@
-- Catalog → Connections shows which open projects use each account and lets you test, replace or revoke a saved key. Review permitted uses and credits for each edition before printing a map, sharing data or making a portable copy.

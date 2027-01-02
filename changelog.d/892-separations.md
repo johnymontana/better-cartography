@@ -1,1 +1,0 @@
-- Inspect average ink coverage and show or hide process and spot plates in Layout → Proof. Preview overprinting and check for white overprint without changing the export.

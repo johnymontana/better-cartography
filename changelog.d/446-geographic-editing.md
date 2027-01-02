@@ -1,1 +1,0 @@
-Create an editable local copy of an imported layer. Preview feature, coordinate, ring, multipart and attribute edits in the source CRS. Review split and merge lineage and compare incoming source changes with the original snapshot and local work.

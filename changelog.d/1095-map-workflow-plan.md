@@ -1,1 +1,0 @@
-Assistant can now plan a visitor PDF or a map image from your brief, show which map inputs it can reuse, and flag missing elevation before any edits. You can reserve a step for manual work or ask your selected local model to suggest a file format.

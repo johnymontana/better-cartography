@@ -1,1 +1,0 @@
-Sample a local raster at keyed point coordinates. Review each value and missing reason before adding the attributes to a separate layer, then refresh and rerun the saved recipe as inputs change. (#451)

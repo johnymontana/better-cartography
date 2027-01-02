@@ -1,1 +1,0 @@
-Place a saved 3D view on the Drawing Board as a Terrain Frame. Orbit a frame independently, reset it to the shared view, or copy a map extent once. Terrain Frames currently show screen previews only and block print and export while visible.

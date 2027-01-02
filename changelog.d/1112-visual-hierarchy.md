@@ -1,1 +1,0 @@
-- Ask what readers should notice first. Compare actual map proposals at two sizes, review affected layers and keep background context visible (#1112).

@@ -1,6 +1,11 @@
 # M5 Illustration and layout — execution status
 
-**2026-12-26 checkpoint · M5 is the active milestone.** On 2026-10-25 the owner re-sliced
+**2027-01-02.** Every M5 slice except two is merged, and the page tools ship in the app. What is
+open needs a person: the offline package check in a second account (#913), independent PDF/X-4
+validation (#914), technical qualification (#390), then customer and print-shop acceptance (#391).
+M5.1's four issues (#384 to #387) are not started.
+
+**2026-12-26 checkpoint.** On 2026-10-25 the owner re-sliced
 [milestone 6](https://github.com/johnymontana/better-cartography/milestone/6) into 79
 "A tester can …" issues, #837–#915, labelled `m5-slice`. The original M5 issues are their
 parents, labelled `type:epic`, and the scheduler picks slices only. At `2e931695`, **77 slices are closed

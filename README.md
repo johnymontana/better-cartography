@@ -6,100 +6,118 @@
 </h1>
 
 <p align="center">
-  <a href="#feature-tour">Tour</a> ·
-  <a href="#mac-preview">Mac preview</a> ·
+  <a href="#what-you-can-do-today">Features</a> ·
+  <a href="#status">Status</a> ·
+  <a href="#download">Download</a> ·
   <a href="#building">Build</a> ·
-  <a href="design/studio-v1/README.md">Studio design study</a> ·
   <a href="docs/data-and-terrain.md">CLI guide</a>
 </p>
 
 **Better Cartography** is a native Mac app for making maps. Combine geographic data
 with shaded relief, style roads and rivers, place labels, and lay out a page for print.
-The map and the page live together in one `.bcarto` document.
+The map and the page live together in one `.bcarto` document, and an optional assistant
+runs entirely on your Mac.
 
-**Apple silicon · macOS 27 or later**<br>
-The tour covers the [source build](#building), including features added since the [M4 preview](#mac-preview).
+**Apple silicon · macOS 27 or later**
 
-![The Tetons sample in Better Cartography with Relief selected, Jackson Lake in blue, and labeled rivers and towns over shaded terrain](docs/releases/images/beta-0.5-sample.png)
+![The Tetons sample in the Workbench: layers on the left, rivers over shaded relief, and the river stroke open in the Style inspector](docs/images/studio/workbench.jpg)
 
-## Feature tour
+One window has three modes. **Workbench** (⌘1) holds layers, data, tools and the inspector.
+**Drawing Board** (⌘2) clears the panels for drawing and lettering. **Proof Room** (⌘3)
+reviews a map or page before you export it.
 
-### Try the Tetons map
+## What you can do today
 
-1. Choose **Window → Welcome → Open Sample**. Each copy starts with four layers.
-2. Toggle **Relief** to see how the Snake River follows the valley floor. Turn it back on
-   and adjust its opacity until the place names stand out.
-3. Select **Relief** and choose **File → Generate Contours…**. Try a 100 m interval with
-   a heavier line every fifth contour. Click **Run**, review the count, then **Add to Map**.
-4. Save your copy and choose **File → Export…** for PNG, GeoTIFF, JPEG or SVG.
+### Find data and know what you are adding
 
-### Check a dataset before adding it
+**View → Catalog** searches offline and compares resolution, coverage, licence and download
+size before anything is fetched. Sources include Overture, Natural Earth, OpenStreetMap, USGS
+3DEP, Copernicus, GEBCO, Sentinel-2, NAIP, US Census, HydroSHEDS and WorldCover. You can also
+connect your own STAC, WMS, WMTS, WFS, OGC API and ArcGIS services.
 
-Open **View → Catalog** to compare coverage, licensing and download requirements.
-Try Natural Earth countries or search for elevation data. Here the Catalog flags
-a Montana fire lookout inventory because the reuse terms and coordinate datum
-are unverified. The separate USGS dataset is available to add.
+![Catalog results for the Tetons with source specifications and an acquisition plan](docs/images/studio/catalog.jpg)
 
-![The Catalog outlines the requested area on the project map and explains why the Forest Fire Lookout Association inventory cannot be added](docs/images/lookout-blocked-source.jpg)
+Your own files work too: GeoPackage, GeoParquet, FileGDB, Shapefile, GeoJSON, KML, GPX, CSV,
+worksheets and GeoTIFF. Inspect tables, fields and coordinate systems before importing.
+Each layer keeps its source, licence and credit.
 
-For US states and territories, choose **Administrative Boundaries → United
-States → ADM1 · Compare**. The gbOpen files represent 2018 and were built on
-6 November 2026. Choose full or simplified geometry, review the Census Bureau
-viewpoint, then keep whole units or cut them to your area. **Add to Map**
-downloads the pinned file. Place the displayed geoBoundaries credit on a
-printed map. GADM stays visible for comparison. Its terms require prior
-permission for commercial use or redistribution, and the app has no verified
-permission for this edition.
+### Shape terrain and analyse
 
-### Shape the terrain and style the map
+- **Relief and contours.** Set light direction and exaggeration, generate contours and slope or
+  aspect classes, and review the result before adding it.
+- **Geoprocessing.** Clip, buffer, dissolve, join, repair and measure. Saved recipes show when an
+  input has changed.
+- **Classification.** Build choropleths and proportional symbols, with the distribution and the
+  legend beside them.
 
-In **View → Geoprocessing**, choose **Build Terrain Surface** to set the light direction,
-vertical exaggeration and contour interval. Review the hillshade and contour count
-together before adding both layers. Reopen the recipe from the layer to try different settings.
+### Style and letter by hand
 
-<p align="center">
-  <a href="docs/images/terrain-recipe-preview.jpg"><img src="docs/images/terrain-recipe-preview.jpg" width="60%" alt="The Tetons terrain recipe previews shaded relief and reports 884 contours at 100 m intervals"></a>
-  <a href="docs/qa/terrain-contour-export-evidence/outputs/Alps%20detail.png"><img src="docs/qa/terrain-contour-export-evidence/outputs/Alps%20detail.png" width="37.6%" alt="Detail from a separate Alps export with labeled contours, heavier index lines and shaded slopes"></a>
-</p>
+Stack strokes and fills, drive any property with SQL, and set rules by scale. In Drawing Board,
+move, rotate or pin a single name. Redraw a feature for one scale without touching its source
+geometry.
 
-*The Tetons preview (left) and a detail from a [300 dpi contour export of the Alps](docs/qa/terrain-contour-export.md) (right).*
-
-Style vector features by attribute with SQL expressions and set a scale range for each
-rule. For contours, label lines with `display_elevation` to keep the [units you chose](docs/data-and-terrain.md#contours).
-Choose **View → Labels Tool** to drag individual labels into place.
+![Drawing Board with the label for Moose selected and its text, rotation and pin controls open](docs/images/studio/label.jpg)
 
 ### Compose a page and check it for print
 
-Open **View → Layout**, add a page and choose **Layout → Add Map Frame**. Use
-**Add Legend** or **Add Locator Frame** to give readers context. Changes to the
-map carry through to its frames.
+Lay out map frames, legends, scale bars, grids, locators and inset maps with editable type and
+vector artwork. Compare two treatments side by side, proof them in CMYK, inspect the plates and
+fix what preflight finds.
 
-| Draw on the page | Check the print file |
+| Compare two treatments | Proof for press |
 | --- | --- |
-| ![Editable Osborne Fire Finder diagram with a graduated dial and two sight lines on a page beside the Layout inspector](docs/images/osborne-fire-finder.jpg) | ![The PDF/X-4 export sheet flags stale attribution and insufficient bleed and offers corrections](docs/images/print-delivery.jpg) |
-| **Insert Osborne Fire Finder…** adds a diagram with editable artwork and captions. | **Layout → Export…** checks bleed and source credits before writing a multipage PDF and its manifest. |
+| ![Two title treatments of the same page side by side in the Proof Room](docs/images/studio/compare-titles.jpg) | ![Document colors beside a generic CMYK soft proof, with ink separations](docs/images/studio/print-proof.jpg) |
+
+Export maps as PNG, JPEG, GeoTIFF or SVG, pages as PDF, PDF/X-4, PNG, SVG or GeoTIFF, and layers as
+GeoPackage, GeoJSON or CSV.
 
 ### Ask the on-device assistant
 
-A model is optional. Choose **Better Cartography → Models…** to set one up, then
-**View → Show Assistant**. Ask for one change at a time, such as renaming a layer.
-Inference runs on your Mac. Check the **Engine result** and the canvas after each request.
+A model is optional. Choose one in **Better Cartography → Models…**, then press ⌘K. The
+assistant follows bundled cartography playbooks for tasks such as choosing a projection,
+finding a missing label or checking a page for print. It proposes changes you can compare,
+apply or discard, and it asks before it writes a file. Models misread requests, especially long
+ones, so check the **Engine result** and the map.
 
-![The assistant shows the exact PNG export request for a Tetons waterways map and waits for permission to overwrite a file](docs/releases/images/beta-0.5-chat-approval.png)
+### Script it
 
-In this example, you can allow or deny a file overwrite. Models can misinterpret requests,
-especially those with several steps. [Read the assistant’s known limits](docs/releases/beta-0.5.md#known-limitations).
+The `carto` command line tool creates, styles, renders and exports the same documents.
 
-## Mac preview
+## Status
 
-[Download the M4 preview (0.5.0)](https://github.com/johnymontana/better-cartography/releases/tag/v0.5.0-m4)
-for Apple silicon on macOS 27 or later. This internal prerelease is ad-hoc signed and
-lacks Apple notarization. Follow the [checksum and installation instructions](docs/releases/m4-preview.md)
-and review the [provider limitations](docs/releases/m4-preview.md#known-limitations).
+The app is in beta. The table follows the
+[GitHub milestones](https://github.com/johnymontana/better-cartography/milestones) as of
+January 2, 2027.
 
-Build from source for the latest terrain and layout tools. The screenshots above come
-from running Mac builds, including the earlier Beta 0.5 interface for the sample and
-assistant. The banner is an illustration.
+| | Area | State |
+| --- | --- | --- |
+| ✅ | [Styling and labels](docs/m1-status.md), [terrain](docs/m2-status.md) | Done |
+| ✅ | [Data acquisition](docs/m4-status.md) and Catalog | Built. The owner's acceptance walk is open. |
+| ✅ | [On-device assistant](docs/m3.1-status.md) | Built. Owner acceptance and model qualification are open. |
+| ✅ | [Three-mode Studio window](docs/design/studio-roadmap.md) | Built. Owner acceptance is open. |
+| ✅ | [Pages, illustration and print](docs/m5-status.md) | Built. Independent PDF/X-4 validation and a print-shop check are open. |
+| 🚧 | [Assistant playbooks](docs/m5.2-status.md) | Most are built. The last set and the cartographer reviews remain. |
+| 🚧 | [Data and production workflows](docs/m5.5-status.md) | Most are built. Gazetteers, geospatial PDF and integrated qualification remain. |
+| 🚧 | [3D scenes](docs/3d-status.md) | You can open and inspect scenes. Creating and publishing them is in development and switched off in release builds. |
+| 🚧 | [iPhone and iPad apps](docs/ios-status.md) | Foundations only. The Reader and iPad apps show empty screens. |
+| 🗓 | Studio production | Reusable templates, atlases, batch revisions and PDF, EPS and AI import |
+| 🗓 | Terrain v2 | A non-destructive retouch brush for relief |
+| 🗓 | 1.0 | Automatic updates, accessibility qualification and a wider beta |
+
+![A 3D scene of the east face of the Tetons with lakes and elevation tint, in a development build](docs/images/studio/scene.jpg)
+
+*A 3D scene in a development build.*
+
+## Download
+
+[Releases](https://github.com/johnymontana/better-cartography/releases) has the prebuilt apps.
+The newest is the [M4 preview (0.5.0)](https://github.com/johnymontana/better-cartography/releases/tag/v0.5.0-m4).
+It predates the Studio window, is ad-hoc signed and is not notarized, so follow its
+[installation instructions](docs/releases/m4-preview.md). A Developer ID signed and notarized
+[0.6.0 beta](docs/releases/0.6.0-beta.1.md) is in preparation. Until it is out, build from
+source for everything shown above.
+
+To start, choose **Window → Welcome → Open Sample**. Each opening makes a fresh copy of the Tetons map.
 
 ## Building
 
@@ -157,16 +175,11 @@ without launching the app. See [Build and test](AGENTS.md#build-and-test) for CI
 
 </details>
 
-## Project status
+## More
 
-[Illustration and layout](docs/m5-status.md) are in development. The
-[assistant](https://github.com/johnymontana/better-cartography/issues/50) and
-[Catalog](https://github.com/johnymontana/better-cartography/issues/58) still await
-final acceptance. The [notarized Beta 0.5 build](docs/releases/beta-0.5.md) is pending.
-
-- **Milestone notes** · [Styling and labels](docs/m1-status.md) · [Terrain](docs/m2-status.md) · [Assistant preview](docs/m3-status.md) · [Full agent](docs/m3.1-status.md) · [Data acquisition](docs/m4-status.md) · [Production workflows](docs/m5.5-status.md)
-- **Earlier previews** · [M1](docs/releases/m1-preview.md) · [M2](docs/releases/m2-preview.md) · [M3](docs/releases/m3-preview.md)
-- **Contributing** · [Start here](AGENTS.md) · [Product plan](PLAN.md) · [Architecture decisions](docs/adr/) · [Milestones](https://github.com/johnymontana/better-cartography/milestones)
+- **Contributing** · [Start here](AGENTS.md) · [Product plan](PLAN.md) · [Architecture decisions](docs/adr/) · [Releasing](docs/releasing.md)
+- **Earlier previews** · [M1](docs/releases/m1-preview.md) · [M2](docs/releases/m2-preview.md) · [M3](docs/releases/m3-preview.md) · [M4](docs/releases/m4-preview.md)
+- **Changes** · [Changelog](CHANGELOG.md)
 
 ## Code and licenses
 
@@ -186,7 +199,7 @@ See [NOTICE](NOTICE) for third-party notices.
 | [app/](app/) | Proprietary app sources. The Mac app uses AppKit, SwiftUI, a Metal canvas and an on-device assistant. Run `make ios-app` to build the empty Reader and iPad authoring screens for the iOS 27 simulator. |
 | [ml/](ml/) | Relief-shading research and design notes |
 | [skills/](skills/) and [evals/](evals/) | Cartography playbooks, agent tasks and fixtures |
-| [deps/](deps/) | Static GDAL, PROJ and GEOS builds for release packaging and the DuckDB fetch script |
+| [deps/](deps/) | Pinned GDAL, PROJ, GEOS and DuckDB builds for the distributed apps |
 | [schemas/](schemas/) | Project and style schemas and the capability manifest |
 | [testdata/](testdata/) | Fixtures and download scripts, with terms per dataset |
 | [docs/](docs/) | Guides, release notes, QA records and architecture decisions |

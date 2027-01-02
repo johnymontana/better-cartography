@@ -1,1 +1,0 @@
-Size point circles by area, linear length or graduated classes. Choose radius or diameter in points, inspect omitted and capped values, and link a legend to representative values drawn with the map’s actual symbols. Manual labels and order survive compatible style changes.

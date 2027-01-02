@@ -1,1 +1,0 @@
-- Choose US Census state and county boundaries by year in Catalog. Compare detailed TIGER/Line with generalized map scales before Add, and keep GEOID leading zeros, land and water areas, source credit and original NAD83 coordinates. The Assistant separates population statistics from geography and checks table keys and vintages before a join.

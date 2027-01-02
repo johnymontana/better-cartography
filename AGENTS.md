@@ -27,7 +27,8 @@ for every milestone. They override anything below that conflicts:
 ## Beta 0.5: tester feedback
 
 Beta 0.5 ([milestone 15](https://github.com/johnymontana/better-cartography/milestone/15),
-epic #733, `docs/beta-0.5.md`) is the signed, notarized build for invited testers. Since
+epic #733, `docs/beta-0.5.md`) began as the signed build for invited testers, which 0.6.0-beta.1
+(`docs/releasing.md`) replaces. Since
 2026-10-16 its milestone **groups user feedback**; it is not an execution gate. Tester and
 dogfooding findings arrive on triage issue #731 and the owner triages them. A finding to fix
 now becomes an issue in the active milestone; the rest stay in Beta 0.5 as the record of
@@ -37,77 +38,49 @@ Known gaps go in the release notes.
 ## What this is
 
 Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
-plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, their
-intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
-the issues it depends on. Read `docs/m1-status.md` and `docs/m5-status.md` for the handoff. For the 3D, M5.2,
-Studio UI and Catalog v2 work as it stood at the pause of 2026-12-31, read
-`docs/handover-2026-12-31.md` first.
-Use this execution sequence (owner revision of 2026-12-28) wherever older status records
-or scheduler notes differ. GitHub milestone numbers do not determine priority.
+plan; `docs/adr/` holds the architecture decisions. GitHub milestones and their issues track
+execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names the issues
+it depends on. The README's *Status* table says what is built and what is planned.
+
+Use this execution sequence (owner revision of 2026-12-28) wherever older records differ. GitHub
+milestone numbers do not determine priority.
 
 **M3.1 Full Agent → M4 Data acquisition → M5 Illustration and layout →
 M5.2 Spatial workflow skills → M5.1 Studio production → M3.5 Terrain v2 → M5.5 → M6 → M7**.
 
-Pick `agent-ready` issues with satisfied dependencies from the earliest open milestone.
-For [M5.2 Spatial workflow skills](https://github.com/johnymontana/better-cartography/milestone/19),
-the pending M3.1, M4 and M5 sign-offs do not block implementation. Pick issues directly
-from milestone 19 using the [execution index #1091](https://github.com/johnymontana/better-cartography/issues/1091).
-Its 43 original slices (#1092 to #1134) are merged. Remaining as of 2026-12-31: the journeys
-#1135 to #1137 (draft pull requests #1214, #1216 and #1217; they need a supported local
-model and an independent review), #1107, #1109 and #1112, reopened for cartographer review,
-and the 24 skill issues filed on 2026-12-31 (#1461 to #1464 and #1466 to #1485).
-Check each issue's explicit dependencies.
+Pick `agent-ready` issues with satisfied dependencies from the earliest open milestone. By the
+owner's selections of 2026-12-28 and 2026-12-31 these run beside that sequence, each from its own
+index. An agent working in milestones 19 to 21 has the full loop: branch, commit, push, open pull
+requests, one correctness review, add `approved`, and merge by hand once the hosted gate or a
+local CI train passes.
 
-**Owner direction of 2026-12-31.** The owner selected four streams to run in parallel. Late
-the same day he paused implementation to hand the work to a new coding agent; the
-selections stand. The relative order of the other milestones is unchanged.
+**State on 2027-01-02**
 
-- [3D cartographic scenes and publishing, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21)
-  ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected
-  for implementation in full. Land the existing slices first (scenes and editing, publishing
-  profiles and builds, the authoring gate in #1343, GLB export, terrain frames and
-  PNG/SVG/PDF export), then physical relief (#1335, #1336, #1339), then survey,
-  photogrammetry, web, recovery and qualification. The owner confirmed this order on
-  2026-12-31. P09 #1319 and P10 #1320 close the existing slices, in parallel with physical
-  relief; the rest of physical relief (#1337, #1338, #1340) follows #1339 as a second lane
-  beside the survey wave. W01 #1329 implements the minimal static bundle itself and does not
-  wait for #89. The optional G04 #1304 and G05 #1305 are not scheduled: no agent starts
-  them. Slices land as one pull request per
-  issue, tested and merged in order as local CI trains. Scene edits must be refused outside
-  debug, test or `CARTO_SCENE_AUTHORING=1` builds until #1457 lands: add that check to
-  #1443's branch, or as the next pull request if #1443 has already merged. Milestone 21 is
-  built now but stays post-1.0: it gates no release and is not a 1.0 commitment. #1267 stays
-  open as the owner's gate: it is not marked satisfied, and implementation proceeds while it
-  is open. Issues
-  labelled `needs-human` stay open for the owner to accept: land their code, but do not
-  close them or mark them satisfied. The one exception is #1300, which the owner decided on
-  2026-12-31: the merge of #1458 closes it and it is not reopened (see the handover).
-  Milestone 21 issues carry no `agent-ready` label; pick
-  from index #1229 and each issue's *Needs* list, in the order in `docs/3d-status.md`.
-- M5.2 (milestone 19) continues as described above. `docs/m5.2-status.md` has its state,
-  the plan for the remaining skills and the owner's choices for them. Its stacks land in
-  this order: the skill chain (#1487 to #1498), the journeys (#1214, #1216, #1217), then the
-  chain for #1474 to #1485. A pull request whose only open acceptance line needs a person
-  merges with `Refs` and leaves its issue open for the evidence.
-- Studio UI (milestone 20) is active again. See *Product design and UX references*.
-- Catalog v2 (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)):
-  complete. Its last 25 pull requests merged on 2026-12-31 as one local CI train, and the
-  milestone has no open issue.
+| Stream | Landed | Remaining |
+|---|---|---|
+| [M5.2 skills, milestone 19](https://github.com/johnymontana/better-cartography/milestone/19) ([index #1091](https://github.com/johnymontana/better-cartography/issues/1091), [status](docs/m5.2-status.md)) | The 43 original slices, the twelve skills #1487 to #1498 and the code of the three journeys | The twelve skills #1474 to #1485 are not started. Human reviews keep #1107, #1109, #1112, #1135 to #1137 and six of the skill issues open. |
+| [3D scenes, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21) ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229), [status](docs/3d-status.md)) | The stack #1443 to #1460, #1465, #1486 and #1605 to #1611 | The running-app check of #1281, the rest of #1343, SVG, PDF and PDF/X-4 export (P08 #1318, P09 #1319, P10 #1320), then physical relief, survey, photogrammetry, web, recovery and qualification |
+| [Studio UI, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) ([index #1218](https://github.com/johnymontana/better-cartography/issues/1218)) | All 64 tasks | The owner's acceptance, #1218 |
+| [iOS apps, milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) ([index #1500](https://github.com/johnymontana/better-cartography/issues/1500), [status](docs/ios-status.md)) | The foundation slices so far, format 1.0 and the publish profiles | Everything a person can use: the Reader and iPad apps show empty screens |
+| Catalog v2, milestone 16 | Complete | None |
 
-Implementation in these streams paused late on 2026-12-31 for the handover. An agent that
-takes them up does not continue on an earlier thread's instructions. It reads
-[the handover](docs/handover-2026-12-31.md) first, then the comments headed
-"Handover 2026-12-31" and "Owner decisions" on its stream's index issue (#1229, #1091 or
-#1218; the Catalog v2 drain has no index issue). The first was written before the owner's
-answers of that night: what it lists as waiting for him is answered in the second, and in
-the handover under *Decided by the owner after the pause*. By the owner's decision of 2026-12-31 that agent has the full
-loop in milestones 19, 20 and 21: branch, commit, push, open pull requests, one correctness
-review, add `approved`, and merge by hand once the hosted gate or a local CI train passes.
+Rules that stand in those streams:
 
-**iOS apps (owner direction of 2026-12-31).** Apart from the four streams above, the owner made
-[milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) active: a free
-Reader for published maps and an iPad authoring app. It is not part of that handover. Read
-`docs/ios-status.md` first, then the iOS paragraph under *Product design and UX references*.
+- **M5.2.** The pending M3.1, M4 and M5 sign-offs do not block it. A pull request whose only open
+  acceptance line needs a person merges with `Refs` and leaves its issue open for the evidence.
+- **3D.** The order is P08 to P10 beside physical relief (#1335, #1336, #1339), then the rest of
+  physical relief (#1337, #1338, #1340) beside the survey wave, then the others. W01 #1329
+  implements the minimal static bundle itself and does not wait for #89. The optional G04 #1304 and
+  G05 #1305 are not scheduled: no agent starts them. Milestone 21 is built now but stays post-1.0:
+  it gates no release. Its issues carry no `agent-ready` label; pick from the index, each issue's
+  *Needs* list and the order in `docs/3d-status.md`.
+- **Scene authoring stays off in release builds.** Edits are refused outside debug, test or
+  `CARTO_SCENE_AUTHORING=1` builds until the owner opens that gate (#1343).
+- Issues labelled `needs-human` stay open for the owner: land their code, but do not close them or
+  mark them satisfied. #1267 is the owner's gate and stays open while implementation proceeds.
+
+[The handover of 2026-12-31](docs/handover-2026-12-31.md) is history. Its decisions stand; its
+state does not.
 
 M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
 (#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
@@ -151,10 +124,7 @@ any other milestone or to releases.
 ## Product design and UX references
 
 [Studio UI, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
-is **active by owner request**: authorized on 2026-12-28, paused on 2026-12-30 and resumed
-on 2026-12-31. Remaining: #1295 (pull request #1440), #1296 and owner acceptance #1218.
-Work through its dependencies independently
-of the other milestones, whose relative order is unchanged. It is separate from M5.1 Studio production.
+is implemented and waits for owner acceptance (#1218). It is separate from M5.1 Studio production.
 For milestone 20 use [the index #1218](https://github.com/johnymontana/better-cartography/issues/1218),
 [Studio v1](design/studio-v1/README.md), the [contract](docs/design/studio.md),
 [dependencies](docs/design/studio-roadmap.md) and [route inventory](docs/design/studio-routes.md).
@@ -177,11 +147,11 @@ the [published-map format](docs/design/published-map.md) and the
 and are proprietary. The engine-on-iOS build scripts and the iOS host app are on branch
 `ios/engine-spike` (draft pull request #1501), which is not merged as it stands: the foundation
 slices take its changes piece by piece. `docs/ios-status.md` says what that proof reached; its
-results are reported, not yet independently verified. The #420 admission gates
+results are evidence, not product code. The #420 admission gates
 are waived for this milestone (owner, 2026-12-31). Signing, device runs, pricing and App Store
 release are the owner's; issues labelled `needs-human` stay open for the owner. For iOS user-facing
 work, put a simulator click path and a screenshot in the pull request, and say "simulator only"
-where nothing ran on a device. The concept-board rule below applies once `design/ios-v1` exists.
+where nothing ran on a device. The concept-board rule below applies with the boards in `design/ios-v1`.
 Local-only inference and truthful reporting apply unchanged.
 
 For other user-facing work, start with [native concept v0.2](design/native-v0.2/README.md) (the adopted design basis and its annotated boards), [the native adoption plan](docs/design/reviews/698-native-adoption-plan.md) and [the consolidated design baseline](docs/design/baseline.md)
@@ -278,7 +248,7 @@ repository. Cache and artifact storage remain limited.
   grid implementation (ADR 0009). Check both `pkg-config --modversion proj` and
   `gdalinfo --build` when updating that pin. A Mac whose Homebrew PROJ is newer fails local
   engine tests on the bounded grid path with `requires audited PROJ 9.8.1`;
-  `docs/handover-2026-12-31.md` describes the private 9.8.1 copy on the owner's development
+  `docs/development-mac.md` describes the private 9.8.1 copy on the owner's development
   Mac and how local CI is pointed at it.
 - A pull request that changes only `app/iOS/`, `scripts/ios/` and optionally CI-ignored paths
   merges on a successful `iOS-only changes` step in Guard, takes no Mac slot and neither holds

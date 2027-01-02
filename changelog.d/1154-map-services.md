@@ -1,1 +1,0 @@
-- Search large map services by layer name and choose a WMTS tile matrix directly. Catalog distinguishes editable feature snapshots from display images, preserves sparse columns, and reports incomplete pages or missing tiles. Prepare Offline can verify a stored display image locally. Local PMTiles subsets report their archive extent.

@@ -1,1 +1,0 @@
-Review the full layer before calculating attributes or joining a table. Inspect NULLs, conversion failures, duplicate keys and unmatched records, and detach a spreadsheet mapping while keeping its values.

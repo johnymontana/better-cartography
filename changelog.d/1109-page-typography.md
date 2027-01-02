@@ -1,1 +1,0 @@
-The Assistant can compare two title treatments on the same page after checking the selected artwork, text layout and fonts. Both options preserve wording and map position until you choose one (#1109).

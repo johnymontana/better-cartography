@@ -1,1 +1,0 @@
-Ask Assistant to check up to twelve required names on a Layout frame. See which labels were placed, pinned, hidden, suppressed, clipped or left out, and which need a closer look at the edge of the printed map (#1461).
