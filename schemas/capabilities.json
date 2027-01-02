@@ -30396,6 +30396,77 @@
       }
     },
     {
+      "id": "terrain.scene.check_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check model profile, kit options and restrictions before requesting a review. Grants no permissions.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Revision, dependency count, profile fingerprint and artifact byte limit."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_review_requires_separate_geographic_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.validate_scene_kit"
+        ],
+        "ffi": [
+          "Engine.validate_scene_kit"
+        ],
+        "cli": [
+          "scene export-kit",
+          "capability invoke"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.check_material",
       "version": 1,
       "domain": "terrain",
@@ -30639,6 +30710,95 @@
         ],
         "native": [
           "StudioSceneBuild"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.export_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Write a reviewed relightable GLB, registered sidecars and public manifest into a new artist kit folder.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Review fingerprint and ordered layers with approved credits, rights and confirmed losses.",
+          "unit": "none",
+          "required": true,
+          "doc": "The author's completed review for these options."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Dimensions, scale, components, omissions and named file checksums."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_verifies_standalone_and_names_modified_files"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_kit",
+          "Session.finish_scene_kit"
+        ],
+        "ffi": [
+          "Engine.export_scene_kit"
+        ],
+        "cli": [
+          "scene export-kit"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
         ]
       }
     },
@@ -31648,6 +31808,55 @@
       }
     },
     {
+      "id": "terrain.scene.verify_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Choose a local folder and compare the artist kit contents and every file checksum to the public manifest without a source project.",
+      "arguments": [
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Dimensions, scale, components, omissions and named file checksums."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "file_read",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_verifies_standalone_and_names_modified_files"
+      ],
+      "bindings": {
+        "session": [
+          "verify_scene_kit"
+        ],
+        "ffi": [
+          "Engine.verify_scene_kit"
+        ],
+        "cli": [
+          "scene verify-kit"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene_feature.get_match",
       "version": 1,
       "domain": "terrain",
@@ -32017,6 +32226,85 @@
       }
     },
     {
+      "id": "terrain.scene_transfer.check_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Check a human review against the exact artist kit including geographic consent. No approval is saved.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Review fingerprint and ordered layers with approved credits, rights and confirmed losses.",
+          "unit": "none",
+          "required": true,
+          "doc": "The author's completed review for these options."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Only approved public attribution."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_review_requires_separate_geographic_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.authorize_scene_kit"
+        ],
+        "ffi": [
+          "Engine.check_scene_kit_transfer"
+        ],
+        "cli": [
+          "scene transfer check"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene_transfer.check_material",
       "version": 1,
       "domain": "terrain",
@@ -32155,6 +32443,76 @@
         ],
         "native": [
           "SceneTransferReview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.list_kit",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect the artist kit disclosures, layers, losses, exclusions and proposed credits. Creates no grants.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Model profile UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "shape": "Optional booleans geographic, height, normals, occlusion, camera, annotations. All default to false.",
+          "unit": "none",
+          "required": true,
+          "doc": "Artist kit options. Height requires geographic sharing."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Review fingerprint, layers, exclusions and blank approval template."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1303",
+      "tests": [
+        "artist_kit_review_requires_separate_geographic_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_kit_plan"
+        ],
+        "ffi": [
+          "Engine.scene_kit_plan"
+        ],
+        "cli": [
+          "scene transfer plan"
+        ],
+        "native": [
+          "SceneKitModel",
+          "SceneKitSheet"
         ]
       }
     },

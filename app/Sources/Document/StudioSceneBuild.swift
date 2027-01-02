@@ -167,10 +167,12 @@ struct StudioSceneBuild: View {
     let model: StudioSceneModel
     let scene: TerrainSceneSummary
     let profile: PublishedSceneProfile
+    let owner: DocumentLifecycleControl
     @State private var build = SceneBuildModel()
     @State private var approval: SceneTransferApproval?
     @State private var showingLosses = false
     @State private var showingGeometry = false
+    @State private var artistKit: SceneKitModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -179,7 +181,13 @@ struct StudioSceneBuild: View {
                     Button("Portable GLB…", systemImage: "cube") { showingGeometry = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(profile.stale || build.waiting)
-                    Text("Geometry or materials · \(profile.settings.heightFactor.formatted())× height · metres")
+                    Button("Artist Kit…", systemImage: "shippingbox") {
+                        artistKit = SceneKitModel(source: .init(model: model, scene: scene, profile: profile,
+                                                                 revision: revision, owner: owner))
+                    }
+                    .disabled(profile.stale || build.waiting || model.preventsEdits)
+                    .sheet(item: $artistKit) { kit in SceneKitSheet(kit: kit) }
+                    Text("\(profile.settings.heightFactor.formatted())× height · metres")
                         .foregroundStyle(.secondary)
                 }
                 .sheet(isPresented: $showingGeometry) {

@@ -339,7 +339,7 @@ impl Session {
 }
 
 impl GlbComponents {
-    fn decoded_bytes(&self, geometry: &GlbMetrics) -> u64 {
+    pub(super) fn decoded_bytes(&self, geometry: &GlbMetrics) -> u64 {
         // Water instances the same terrain accessors. Count their storage once.
         geometry
             .decoded_bytes

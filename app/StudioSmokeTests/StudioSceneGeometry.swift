@@ -120,6 +120,11 @@ extension StudioSmokeTests {
                             build: SceneBuildModel, filename: String) async throws {
         let content = SceneGeometrySheet(model: model, scene: try XCTUnwrap(model.selected),
             profile: profile, revision: try XCTUnwrap(build.report?.revision), build: build)
+        try await capturePublishingSheet(content, sample: sample, filename: filename)
+    }
+
+    @MainActor
+    func capturePublishingSheet<Content: View>(_ content: Content, sample: StudioSample, filename: String) async throws {
         let sheet = NSWindow(contentViewController: NSHostingController(rootView: content))
         sample.window.beginSheet(sheet, completionHandler: nil)
         defer { sample.window.endSheet(sheet) }

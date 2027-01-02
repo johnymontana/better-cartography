@@ -35,7 +35,7 @@ pub(in crate::scene_surface) struct PrivateOutput {
 fn io<E: std::fmt::Display>(error: E) -> SessionError {
     SessionError::Other(format!("Private scene build: {error}"))
 }
-fn require_space(path: &Path, bytes: u64) -> Result<(), SessionError> {
+pub(super) fn require_space(path: &Path, bytes: u64) -> Result<(), SessionError> {
     crate::acquisition::checkpoint::require_space(path, bytes).map_err(io)
 }
 
@@ -71,7 +71,7 @@ impl PrivateOutput {
             _lease: lease,
         })
     }
-    fn write(
+    pub(super) fn write(
         &self,
         name: &str,
         bytes: &[u8],
@@ -176,7 +176,7 @@ impl PrivateOutput {
         self.stage.verify_basis()
     }
 }
-fn open(path: &Path, cap: u64) -> Result<(File, u64), SessionError> {
+pub(super) fn open(path: &Path, cap: u64) -> Result<(File, u64), SessionError> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

@@ -1,0 +1,1 @@
+Export an Artist Kit with a relightable model, unshaded tint, coverage masks and eligible route paths. Add normals, local occlusion, a saved camera or generated route captions when needed. Geographic registration and the elevation GeoTIFF require a separate sharing choice. Verify the contents of a received kit without opening the source project.

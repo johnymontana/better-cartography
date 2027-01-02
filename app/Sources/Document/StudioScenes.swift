@@ -182,6 +182,7 @@ struct StudioScenes: View {
             HStack {
                 Button("Show Map", systemImage: "chevron.backward", action: showMap)
                 Spacer()
+                VerifyArtistKitButton(engine: model.document.engine)
                 StudioSceneCompatibility(model: model)
                 Button("New 3D Scene…", systemImage: "plus") { model.begin() }
                     .disabled(model.catalog == nil || model.preventsEdits)

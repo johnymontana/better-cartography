@@ -119,6 +119,7 @@ mod scene_build;
 mod scene_compat;
 mod scene_feature;
 mod scene_handoff;
+mod scene_kit;
 mod scene_links;
 mod scene_profile;
 mod scene_repair;
@@ -616,6 +617,7 @@ pub fn manifest() -> &'static [Capability] {
             scene_appearance::ROWS,
             scene_feature::ROWS,
             scene_build::ROWS,
+            scene_kit::ROWS,
             terrain_scene::ROWS,
             scene_links::ROWS,
             scene_repair::ROWS,
