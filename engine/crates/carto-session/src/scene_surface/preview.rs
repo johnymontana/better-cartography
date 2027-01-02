@@ -1,7 +1,7 @@
 //! Off-lock mesh compilation and host-independent presentation.
 use super::{SceneSurface, SurfaceTask};
 use crate::{JobId, JobRequest, Session, SessionError, Started, terrain_source::problem};
-use carto_render::scene_mesh::{SceneCamera, ScenePreview, SurfaceGrid, render_preview};
+use carto_render::scene_mesh::{SceneCamera, ScenePreview, SurfaceGrid, render_preview_features};
 use carto_terrain::TerrainReadControl;
 
 pub const PREVIEW_WIDTH: u32 = 960;
@@ -30,7 +30,7 @@ impl SceneSurface {
         // pixels or other views are modified by a recall.
         let mut values = std::borrow::Cow::Borrowed(self.heights_m.as_slice());
         let mut colors = std::borrow::Cow::Borrowed(self.rgba.as_slice());
-        if let PreviewPose::View(view) = pose {
+        let crop = if let PreviewPose::View(view) = pose {
             if let Some(bounds) = view.crop {
                 if !bounds.is_valid() {
                     return Err(problem("/crop", "range", "Choose valid metre bounds."));
@@ -39,8 +39,7 @@ impl SceneSurface {
                 for (i, z) in values.to_mut().iter_mut().enumerate() {
                     let e = self.easting_m + step * (i % self.width as usize) as f64;
                     let n = self.northing_m - step * (i / self.width as usize) as f64;
-                    if e < bounds.min_x || e > bounds.max_x || n < bounds.min_y || n > bounds.max_y
-                    {
+                    if !bounds.contains_point([e, n]) {
                         *z = None;
                     }
                 }
@@ -54,7 +53,10 @@ impl SceneSurface {
                     });
                 }
             }
-        }
+            view.crop
+        } else {
+            None
+        };
         let grid = SurfaceGrid {
             baked: self.textures.is_some()
                 && !matches!(pose, PreviewPose::View(view) if !view.show_colors),
@@ -86,9 +88,15 @@ impl SceneSurface {
                 )
                 .map_err(|e| problem("/scene_id", "coverage", e))?,
         };
-        let image = render_preview(grid, camera, PREVIEW_WIDTH, PREVIEW_HEIGHT, || {
-            control.check_cancelled().is_err()
-        });
+        let image = render_preview_features(
+            grid,
+            camera,
+            PREVIEW_WIDTH,
+            PREVIEW_HEIGHT,
+            &self.features,
+            crop,
+            || control.check_cancelled().is_err(),
+        );
         control.check_cancelled()?;
         Ok(SceneFrame {
             camera,

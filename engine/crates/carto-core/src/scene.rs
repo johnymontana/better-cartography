@@ -197,6 +197,10 @@ pub struct Scene {
     #[schemars(range(min = 1))]
     pub revision: u64,
     pub surface: SurfaceBinding,
+    /// Back to front in scene order. New map layers stay out by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(min = 1, max = 64))]
+    pub features: Vec<crate::scene_feature::SceneFeature>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "crate::scene_appearance::SceneAppearance")]
     pub appearance: Option<crate::scene_appearance::SceneAppearance>,
@@ -248,6 +252,7 @@ impl Scene {
             name,
             revision: 1,
             appearance: None,
+            features: Vec::new(),
             project_crs: project.crs.clone(),
             crop: crop.unwrap_or_else(|| surface.extent()),
             surface,
@@ -261,6 +266,7 @@ impl Scene {
     fn validate(&self) -> Result<(), String> {
         validate_scene_name(&self.name)?;
         self.surface.validate()?;
+        crate::scene_feature::validate_features(&self.features)?;
         if let Some(appearance) = &self.appearance {
             appearance.validate()?;
         }
@@ -344,6 +350,7 @@ impl Command for CreateScene {
         if scene.revision != 1
             || scene.views.is_some()
             || scene.appearance.is_some()
+            || !scene.features.is_empty()
             || scene.project_crs != project.crs
             || !scene.surface.is_current(project)
         {

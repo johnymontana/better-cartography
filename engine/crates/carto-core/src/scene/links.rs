@@ -34,6 +34,7 @@ impl Project {
             .iter()
             .filter(|s| {
                 layer.find(s.surface.layer).is_some()
+                    || s.features.iter().any(|f| layer.find(f.layer).is_some())
                     || s.appearance
                         .and_then(|a| a.water_layer)
                         .is_some_and(|id| layer.find(id).is_some())
@@ -44,7 +45,7 @@ impl Project {
             return Ok(());
         }
         Err(CommandError::Other(format!(
-            "Layer used by {}. In 3D Scenes, change the terrain or water selection before removing this layer.",
+            "Layer used by {}. In 3D Scenes, change the terrain, feature or water selection before removing this layer.",
             users.join(", ")
         )))
     }
@@ -97,6 +98,9 @@ fn independent_copy(scene: &Scene, name: String) -> Scene {
     copy.name = name;
     copy.id = SceneId::new();
     copy.revision = 1;
+    for f in &mut copy.features {
+        f.id = Uuid::new_v4();
+    }
     if let Some(views) = &mut copy.views {
         let old_default = views.default_view_id;
         for view in &mut views.entries {

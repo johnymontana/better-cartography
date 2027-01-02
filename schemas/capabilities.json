@@ -30380,6 +30380,53 @@
       }
     },
     {
+      "id": "terrain.scene.list_features",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect explicit scene objects, their stable source keys, elevation modes, draw order and candidate tables.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current document revision, project table candidates and selected features in scene order."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1283",
+      "tests": [
+        "scene_features_reject_ambiguous_keys_and_retain_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_features"
+        ],
+        "ffi": [
+          "Engine.scene_features"
+        ],
+        "cli": [
+          "scene feature list"
+        ],
+        "native": [
+          "StudioSceneFeatures"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.list_references",
       "version": 1,
       "domain": "terrain",
@@ -30727,6 +30774,68 @@
         ],
         "native": [
           "StudioSurfaceAppearance"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.set_feature",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Add, move, hide, remove or change the height of a keyed object without editing the plan map.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "edit",
+          "type": "object",
+          "shape": "action=add requires layer_id, key_column, key and height. Other actions use feature_id with visible (visible boolean), height (height object), move (index, zero based) or remove. Height mode is ground, relative or absolute. Supply metres for the latter two.",
+          "unit": "none",
+          "required": true,
+          "doc": "One scene feature edit."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_features."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1283",
+      "tests": [
+        "scene_features_reject_ambiguous_keys_and_retain_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_feature"
+        ],
+        "ffi": [
+          "Engine.edit_scene_feature"
+        ],
+        "cli": [
+          "scene feature edit"
+        ],
+        "native": [
+          "StudioSceneFeatures"
         ]
       }
     },

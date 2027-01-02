@@ -350,3 +350,112 @@ fn stop_is_polled_inside_large_triangles_and_staging_is_budgeted() {
     assert!(result.unwrap_err().contains("cancelled"));
     assert!(ramp().preview_bytes(1920, 1080).unwrap() >= 1920 * 1080 * 48);
 }
+
+#[test]
+fn features_follow_the_selected_triangle_and_preserve_terrain_picking() {
+    use crate::feature_override::SourcePath;
+    use crate::scene_feature::SceneHeight::*;
+    use features::FeatureOverlay;
+    let grid = ramp();
+    let point = [100.75, 201.5];
+    assert_eq!(grid.feature_height(point, Ground), Some(3.25));
+    assert_eq!(
+        grid.feature_height(point, Relative { metres: 10. }),
+        Some(13.25)
+    );
+    assert_eq!(
+        grid.feature_height(point, Absolute { metres: 1200. }),
+        Some(1200.)
+    );
+    let mut gap = RAMP;
+    gap[4] = None;
+    let hole = SurfaceGrid {
+        elevations_m: &gap,
+        ..grid
+    };
+    assert_eq!(hole.feature_height(point, Relative { metres: 10. }), None);
+    assert_eq!(
+        hole.feature_height(point, Absolute { metres: 12. }),
+        Some(12.)
+    );
+    let mut image = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
+    let before = image.pick(50, 50);
+    let item = FeatureOverlay {
+        feature_id: uuid::Uuid::new_v4(),
+        path: SourcePath::LineString(vec![[100., 201.], [102., 201.]]),
+        height: Ground,
+        color: crate::Color::BLACK,
+    };
+    image.draw_features(grid, &[item], None, &|| false).unwrap();
+    assert_eq!(before, image.pick(50, 50));
+    assert_eq!(image.rgba[(50 * 100 + 50) * 4], 0);
+}
+
+#[test]
+fn saved_crop_clips_absolute_markers_and_routes_but_keeps_interior_gaps_crossable() {
+    use crate::{Bbox, Color, feature_override::SourcePath, scene_feature::SceneHeight};
+    use features::FeatureOverlay;
+
+    // The NW cell is a real DEM gap. The crop's west edge crosses that gap.
+    let mut dem = RAMP;
+    dem[0] = None;
+    let grid = SurfaceGrid {
+        elevations_m: &dem,
+        ..ramp()
+    };
+    let crop = Bbox::new(100.5, 200.5, 101.5, 201.5);
+    let west = [100.25, 201.5];
+    let edge = [100.5, 201.5];
+    let east = [101.75, 201.5];
+    let north = [100.5, 201.75];
+    let south = [100.5, 200.25];
+    for path in [
+        SourcePath::MultiPoint(vec![west, edge, east, north, south]),
+        SourcePath::MultiLineString(vec![vec![west, east], vec![north, south]]),
+    ] {
+        let item = FeatureOverlay {
+            feature_id: uuid::Uuid::new_v4(),
+            path,
+            height: SceneHeight::Absolute { metres: 12. },
+            color: Color::BLACK,
+        };
+        let mut image = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
+        let original = image.rgba.clone();
+        image
+            .draw_features(grid, &[item], Some(crop), &|| false)
+            .unwrap();
+        // At this scale 100.5 E and 201.5 N project exactly to (25, 25).
+        let pixel = |x: usize, y: usize| (y * 100 + x) * 4;
+        for (x, y) in [(12, 25), (87, 25), (25, 12), (25, 87)] {
+            let i = pixel(x, y);
+            assert_eq!(&image.rgba[i..i + 4], &original[i..i + 4]);
+        }
+        let i = pixel(25, 25);
+        assert_eq!(&original[i..i + 4], &[0; 4]);
+        assert_eq!(&image.rgba[i..i + 4], &[0, 0, 0, 255]);
+        assert!(image.pick(25, 25).is_none());
+    }
+}
+
+#[test]
+fn polygon_drape_preserves_an_interior_ring() {
+    use crate::feature_override::SourcePath;
+    let ring = |r: f64| {
+        vec![
+            [101. - r, 201. - r],
+            [101. + r, 201. - r],
+            [101. + r, 201. + r],
+            [101. - r, 201. + r],
+            [101. - r, 201. - r],
+        ]
+    };
+    let area = features::FeatureOverlay {
+        feature_id: uuid::Uuid::new_v4(),
+        path: SourcePath::Polygon(vec![ring(1.5), ring(0.25)]),
+        height: crate::scene_feature::SceneHeight::Ground,
+        color: crate::Color::BLACK,
+    };
+    let rgba = ramp().drape_areas(&[area], &|| false).unwrap();
+    assert_eq!(rgba[0], 0);
+    assert_eq!(rgba[16], 255);
+}
