@@ -30217,6 +30217,68 @@
       }
     },
     {
+      "id": "terrain.scene.check_build",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check the profile revision and dependency fingerprint before a private test build. Does not read terrain files or authorize output.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Revision, dependency count, current fingerprint and artifact byte limit."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1298",
+      "tests": [
+        "private_build_validates_and_rejects_agent_write"
+      ],
+      "bindings": {
+        "session": [
+          "Session.validate_scene_build"
+        ],
+        "ffi": [
+          "Engine.validate_scene_build"
+        ],
+        "cli": [
+          "scene test-build",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioSceneBuild"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.get_appearance",
       "version": 1,
       "domain": "terrain",
@@ -30686,6 +30748,81 @@
         ],
         "native": [
           "StudioScenes"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.run_test_build",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Write a new private scene trial folder and verify its receipt. The author selects a local destination. Never a production export.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New private folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Private build receipt and verified artifact sizes and hashes."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1298",
+      "tests": [
+        "private_build_validates_and_rejects_agent_write"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_build",
+          "Session.finish_scene_build",
+          "verify_scene_build"
+        ],
+        "ffi": [
+          "Engine.test_scene_build",
+          "Engine.verify_scene_build"
+        ],
+        "cli": [
+          "scene test-build",
+          "scene verify-build"
+        ],
+        "native": [
+          "StudioSceneBuild"
         ]
       }
     },

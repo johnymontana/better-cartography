@@ -115,6 +115,7 @@ mod refresh;
 pub mod registry;
 mod render;
 mod scene_appearance;
+mod scene_build;
 mod scene_feature;
 mod scene_links;
 mod scene_profile;
@@ -611,6 +612,7 @@ pub fn manifest() -> &'static [Capability] {
             terrain::ROWS,
             scene_appearance::ROWS,
             scene_feature::ROWS,
+            scene_build::ROWS,
             terrain_scene::ROWS,
             scene_links::ROWS,
             scene_repair::ROWS,

@@ -114,7 +114,7 @@ fn write(path: &Path, bytes: &[u8], checksum: Option<&[u8]>) -> io::Result<()> {
 
 /// Check the actual volume before staging the next block. An intervening
 /// ENOSPC still fails the atomic write, leaving all earlier blocks intact.
-pub(super) fn require_space(path: &Path, bytes: u64) -> io::Result<()> {
+pub(crate) fn require_space(path: &Path, bytes: u64) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     let mut stats = std::mem::MaybeUninit::uninit();

@@ -120,10 +120,22 @@ struct StudioSceneProfiles: View {
                 .foregroundStyle(selected.stale ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             DisclosureGroup("Saved dependencies") {
-                Text(selected.dependencies.joined(separator: "\n")).font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    Text(selected.dependencies.joined(separator: "\n")).font(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 72)
             }
-            // #1298: StudioSceneBuild(model: model, scene: scene, profile: selected)
+            if draft.settings == selected.settings, draft.name == selected.name,
+               model.catalog?.revision == draft.catalog.revision, !draft.owner.isClosed(),
+               draft.owner.incarnationId() == model.document.engine.documentLifecycleControl().incarnationId() {
+                ScrollView {
+                    StudioSceneBuild(model: model, scene: scene, profile: selected)
+                        .id(selected.profileId)
+                }.frame(maxHeight: 212)
+            } else {
+                Text("Reload changed sources or save the reviewed settings before building.")
+                    .foregroundStyle(.secondary)
+            }
         }
         Form {
             TextField("Name", text: $draft.name)

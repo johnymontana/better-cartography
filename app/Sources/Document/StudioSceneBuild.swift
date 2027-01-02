@@ -1,0 +1,199 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoEngine
+import SwiftUI
+
+/// A single private build per pane. Hold the exact document epoch and
+/// reviewed revision throughout the picker and detached worker.
+@MainActor @Observable
+final class SceneBuildModel {
+    private(set) var validation: SceneBuildValidation?
+    private(set) var report: SceneBuildReport?
+    private(set) var folder: URL?
+    private(set) var control: TerrainOperationControl?
+    private(set) var waiting = false
+    private(set) var stopping = false
+    private(set) var message: String?
+    private(set) var failed = false
+    private var token = UUID()
+
+    func clear() {
+        token = UUID()
+        control?.cancel()
+        control = nil
+        validation = nil
+        report = nil
+        folder = nil
+        message = nil
+        failed = false
+        waiting = false
+        stopping = false
+    }
+
+    func stop() {
+        control?.cancel()
+        stopping = true
+    }
+
+    enum Step: Sendable {
+        case validate, build(URL), verify(URL)
+    }
+
+    @discardableResult
+    func run(_ step: Step, engine: Engine, scene: String, profile: String,
+             revision: UInt64) -> Task<Void, Never>? {
+        guard !waiting else { return nil }
+        let owner = engine.documentLifecycleControl()
+        let ticket = UUID()
+        token = ticket
+        waiting = true
+        failed = false
+        message = nil
+        stopping = false
+        return Task { [weak self] in
+            guard let self, ticket == self.token else { return }
+            defer {
+                if ticket == self.token {
+                    self.waiting = false
+                    self.control = nil
+                    self.stopping = false
+                }
+            }
+            @MainActor func current() -> Bool {
+                ticket == self.token && !owner.isClosed()
+                    && owner.incarnationId() == engine.documentLifecycleControl().incarnationId()
+            }
+            guard current() else { return }
+            do {
+                switch step {
+                case .validate:
+                    let checked = try await Task.detached(priority: .userInitiated) {
+                        try engine.validateSceneBuild(sceneId: scene, profileId: profile, expectedRevision: revision)
+                    }.value
+                    guard current(), engine.revision() == revision else { return }
+                    self.validation = checked
+                case .build(let destination):
+                    let stop = try TerrainOperationControl()
+                    self.control = stop
+                    let receipt = try await Task.detached(priority: .userInitiated) {
+                        try engine.testSceneBuild(sceneId: scene, profileId: profile, expectedRevision: revision,
+                                                  folder: destination.path, control: stop)
+                    }.value
+                    guard current() else { return }
+                    // Successful publication is authoritative even when Stop
+                    // arrived after its external effect was admitted.
+                    self.report = receipt
+                    self.folder = destination
+                    self.message = stop.isCancelled() ? "Committed before Stop. Inspect the receipt." : "Private build verified."
+                case .verify(let destination):
+                    let receipt = try await Task.detached(priority: .userInitiated) {
+                        try engine.verifySceneBuild(folder: destination.path)
+                    }.value
+                    guard current() else { return }
+                    guard receipt.sceneId == scene, receipt.profileId == profile else {
+                        throw EngineError.Failed(message: "This receipt belongs to another scene or profile.")
+                    }
+                    self.report = receipt
+                    self.folder = destination
+                    self.message = "Artifact sizes and hashes verified."
+                }
+            } catch {
+                guard current() else { return }
+                self.failed = true
+                self.message = tableErrorMessage(error)
+            }
+        }
+    }
+}
+
+@MainActor
+struct StudioSceneBuild: View {
+    let model: StudioSceneModel
+    let scene: TerrainSceneSummary
+    let profile: PublishedSceneProfile
+    @State private var build = SceneBuildModel()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            Text("Private test build").font(.headline)
+            Text("Check the profile, read the clipped terrain and save measurements with a private receipt. Keep this folder local.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let revision = model.catalog?.revision {
+                actions(revision)
+                if let checked = build.validation, checked.revision == revision {
+                    Text("\(checked.dependencies) dependencies · \(checked.artifactLimit.formatted()) byte limit")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let message = build.message {
+                Text(message).foregroundStyle(build.failed ? Color.orange : Color.secondary)
+            }
+            if let report = build.report, let url = build.folder {
+                DisclosureGroup("Receipt · \(url.lastPathComponent)") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if profile.stale || report.fingerprint != profile.fingerprint {
+                            Label("Earlier profile inputs. Validate before rebuilding.", systemImage: "exclamationmark.triangle")
+                        }
+                        Text("\(report.writer) · Engine \(report.engineVersion)")
+                        Text("Job \(report.jobId) · Revision \(report.revision)")
+                        Text("\(report.artifactBytes.formatted()) bytes · \(report.preparationMs.formatted()) ms · \(report.peakReservedBytes.formatted()) bytes reserved at peak")
+                        ForEach(report.products, id: \.name) { product in
+                            Text("\(product.name) · \(product.bytes.formatted()) bytes")
+                            Text(product.sha256).font(.caption.monospaced())
+                        }
+                        ForEach(report.warnings, id: \.self) { Text($0) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }
+            }
+        }
+        .onChange(of: scene.sceneId) { build.clear() }
+        .onChange(of: profile.profileId) { build.clear() }
+        .onDisappear { build.clear() }
+    }
+
+    @ViewBuilder private func actions(_ revision: UInt64) -> some View {
+        if build.waiting {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(build.stopping ? "Stopping…" : "Checking inputs and files…")
+                if build.control != nil {
+                    Button("Stop") { build.stop() }.disabled(build.stopping)
+                }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack { buttons(revision) }
+                VStack(alignment: .leading) { buttons(revision) }
+            }
+        }
+    }
+
+    @ViewBuilder private func buttons(_ revision: UInt64) -> some View {
+        Button("Validate") {
+            build.run(.validate, engine: model.document.engine, scene: scene.sceneId,
+                      profile: profile.profileId, revision: revision)
+        }
+        Button(build.failed ? "Retry…" : "Build…") { choose(revision, verify: false) }
+            .disabled(profile.stale || build.validation?.revision != revision || build.validation?.fingerprint != profile.fingerprint)
+        Button("Inspect Receipt…") { choose(revision, verify: true) }
+    }
+
+    private func choose(_ revision: UInt64, verify: Bool) {
+        let engine = model.document.engine
+        let owner = engine.documentLifecycleControl()
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = !verify
+        panel.message = verify ? "Choose the private build folder." : "Choose a parent folder for a new private build. Existing files stay untouched."
+        panel.prompt = verify ? "Inspect" : "Build"
+        guard panel.runModal() == .OK, let url = panel.url, model.active,
+              !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
+              model.selection == scene.sceneId else { return }
+        let path = url.appending(path: "Scene Test \(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
+        build.run(verify ? .verify(url) : .build(path), engine: engine, scene: scene.sceneId,
+                  profile: profile.profileId, revision: revision)
+    }
+}

@@ -12058,7 +12058,10 @@ impl Session {
             let lifecycle = self.agent_document_control();
             let journal = match self.jobs.journal() {
                 Some(current) if current.is_at(root, document, &lifecycle) => current,
-                _ => JobJournal::open(root, document),
+                _ => {
+                    scene_surface::build::recover_on_open(root, document);
+                    JobJournal::open(root, document)
+                }
             };
             self.jobs.bind_cancel_journal(&journal, lifecycle);
             journal
