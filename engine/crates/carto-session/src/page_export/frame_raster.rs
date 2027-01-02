@@ -189,6 +189,15 @@ impl Session {
                 .art(id)
                 .ok_or_else(|| refuse("/frame_id", "The selected frame is not on this page."))?,
             None => {
+                if group::visible_nodes(&page.items)
+                    .iter()
+                    .any(|n| matches!(n.kind, ArtKind::TerrainFrame { .. }))
+                {
+                    return Err(refuse(
+                        "/page_id",
+                        "An oblique terrain view cannot share a world file. Select a single plan frame or export an unregistered page.",
+                    ));
+                }
                 let nodes = group::all_nodes(&page.items);
                 let mut frames = nodes
                     .into_iter()
@@ -208,6 +217,12 @@ impl Session {
                 node
             }
         };
+        if matches!(node.kind, ArtKind::TerrainFrame { .. }) {
+            return Err(refuse(
+                "/frame_id",
+                "An oblique terrain view has no uniform ground scale. Select a plan frame for a world file.",
+            ));
+        }
         let ArtKind::Frame { w, h, view, .. } = &node.kind else {
             return Err(refuse("/frame_id", "Select a map frame."));
         };

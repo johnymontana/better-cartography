@@ -1,7 +1,7 @@
 //! Terrain frame admission. These are app-owned reservations, not a measurement
 //! of Skia/driver RSS. Cached resources have a separate soft Skia allowance.
 use crate::RenderError;
-use carto_core::display_list::{BlendMode, DisplayList, Group, Item};
+use carto_core::display_list::{DisplayList, Group, Item};
 use skia_safe::{gpu::FlushInfo, wrapper::NativeTransmutableWrapper};
 use std::{
     ffi::c_void,
@@ -103,13 +103,10 @@ fn estimate(
     width: u32,
     height: u32,
     owned_only: bool,
-) -> Result<(u64, bool), RenderError> {
+    max_samples: usize,
+) -> Result<(u64, bool, usize), RenderError> {
     fn walk(group: &Group, images: &mut u64, isolated: &mut u64) -> Result<(), RenderError> {
-        if group.opacity < 1.
-            || group.blend != BlendMode::Normal
-            || group.clip.is_some()
-            || group.mask.is_some()
-        {
+        if crate::raster::needs_layer(group) {
             *isolated = plus(*isolated, 1)?;
         }
         // A mask (#882) is a second layer, and its items draw too.
@@ -132,27 +129,48 @@ fn estimate(
     let (mut images, mut isolated) = (0, 0);
     walk(&dl.root, &mut images, &mut isolated)?;
     if images == 0 && owned_only {
-        return Ok((0, false));
+        return Ok((0, false, max_samples));
     }
     let rgba = times(times(width.into(), height.into())?, 4)?;
-    let surfaces = times(
-        times(rgba, super::MSAA as u64 + 1)?,
-        plus(1, times(isolated, 4)?)?,
-    )?;
-    Ok((plus(plus(images, surfaces)?, 4096)?, images != 0))
+    // A single-sample target needs no separate MSAA texture or resolve.
+    // Keep every isolation layer and the same pixel grid. Prefer 4x when
+    // the submission leaves half the shared budget for live terrain,
+    // renderer caches and in-flight commands. The ledger still admits or
+    // refuses the complete request before creating any Skia surfaces.
+    let surface = times(rgba, plus(1, times(isolated, 4)?)?)?;
+    let base = plus(images, 4096)?;
+    let preferred = if max_samples > 1 {
+        plus(1, max_samples as u64)?
+    } else {
+        1
+    };
+    let full = plus(base, times(surface, preferred)?)?;
+    if images > 0 && max_samples > 1 && full > budget().limit / 2 {
+        Ok((plus(base, surface)?, true, 1))
+    } else {
+        Ok((full, images != 0, max_samples))
+    }
 }
+#[cfg(test)]
 fn bytes(dl: &DisplayList, width: u32, height: u32) -> Result<Option<u64>, RenderError> {
-    let (bytes, owned_images) = estimate(dl, width, height, true)?;
+    let (bytes, owned_images, _) = estimate(dl, width, height, true, super::MSAA)?;
     Ok(owned_images.then_some(bytes))
 }
 pub(super) fn reserve(
     dl: &DisplayList,
     width: u32,
     height: u32,
-) -> Result<Option<SubmissionLease>, RenderError> {
-    let terrain = bytes(dl, width, height)?;
+    max_samples: usize,
+) -> Result<(Option<SubmissionLease>, usize), RenderError> {
+    let (bytes, owned, samples) = estimate(
+        dl,
+        width,
+        height,
+        !carto_terrain::native_resources_installed(),
+        max_samples,
+    )?;
+    let terrain = owned.then_some(bytes);
     if terrain.is_none() && carto_terrain::native_resources_installed() {
-        let (bytes, _) = estimate(dl, width, height, false)?;
         let host = carto_terrain::process_terrain_budget()
             .and_then(|budget| {
                 budget
@@ -161,12 +179,15 @@ pub(super) fn reserve(
                     .reserve_host_bytes(bytes)
             })
             .map_err(resource_error)?;
-        return Ok(host.map(|host| SubmissionLease {
-            bytes: 0,
-            budget: None,
-            _process: None,
-            _host: Some(host),
-        }));
+        return Ok((
+            host.map(|host| SubmissionLease {
+                bytes: 0,
+                budget: None,
+                _process: None,
+                _host: Some(host),
+            }),
+            samples,
+        ));
     }
     terrain
         .map(|bytes| {
@@ -183,6 +204,7 @@ pub(super) fn reserve(
             Ok(lease)
         })
         .transpose()
+        .map(|lease| (lease, samples))
 }
 
 pub(super) fn uses_terrain(dl: &DisplayList) -> bool {
@@ -236,6 +258,42 @@ mod tests {
         dl.root.opacity = 0.5;
         assert_eq!(bytes(&dl, 2, 2).unwrap().unwrap() - first - 1024, 320);
     }
+    #[test]
+    fn retina_frame_clips_keep_uploads_without_extra_canvas_layers() {
+        let mut dl = fixture();
+        let single = bytes(&dl, 2640, 1708).unwrap().unwrap();
+        dl.root.clip = Some(Default::default());
+        assert_eq!(bytes(&dl, 2640, 1708).unwrap(), Some(single));
+        let mut page = DisplayList::default();
+        page.root.items = vec![Item::Group(dl.root.clone()); 2];
+        assert_eq!(bytes(&page, 2640, 1708).unwrap(), Some(single + 1024));
+        dl.root.knockout = true;
+        assert!(crate::raster::needs_layer(&dl.root));
+        dl.root.knockout = false;
+        dl.root.items.push(dl.root.items[0].clone());
+        assert!(crate::raster::needs_layer(&dl.root));
+    }
+
+    #[test]
+    fn retina_overlays_keep_an_isolated_full_resolution_clip() {
+        let mut dl = fixture();
+        dl.root.clip = Some(Default::default());
+        dl.root.items.push(dl.root.items[0].clone());
+        assert!(crate::raster::needs_layer(&dl.root));
+        let (size, owned, samples) = estimate(&dl, 2640, 1708, true, 4).unwrap();
+        assert!(owned);
+        assert_eq!(samples, 1);
+        assert_eq!(size, 2640 * 1708 * 4 * 5 + 2048 + 4096);
+        assert_eq!(estimate(&dl, 1000, 800, true, 4).unwrap().2, 4);
+        assert_eq!(estimate(&dl, 1000, 800, true, 1).unwrap().2, 1);
+        assert_eq!(
+            estimate(&DisplayList::default(), 4096, 4096, false, 4)
+                .unwrap()
+                .2,
+            4
+        );
+    }
+
     #[test]
     fn admission_and_preflush_failures_release_and_callback_owns_success_lifetime() {
         let budget = Budget::new(4096);

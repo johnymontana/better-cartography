@@ -74,6 +74,35 @@ final class NativeAgentChatBackend: AgentChatBackend {
         return request.targets(layers: state.layers.filter { $0.kind == "vector" }.map { ($0.id, $0.name) },
                                selection: attachSelection ? Set(state.selectedLayerIDs) : nil)
     }
+
+    /// A parked draft by itself must never redirect ordinary styling. Pin the
+    /// explicit request before model preparation and re-plan after any flush.
+    func widthPreparation(for goal: String) -> WidthPreparation? {
+        let text = goal.lowercased()
+        guard text.contains("width"), text.contains("preview") || text.contains("propos") else { return nil }
+        let draft = document?.state.parkedWidth
+        let quotesPlan = draft.map { !$0.expression.isEmpty && goal.range(of: $0.expression, options: .literal) != nil } ?? false
+        let namesReview = ["parked width", "parked stroke width", "reviewed width", "reviewed stroke width"].contains(where: text.contains)
+        guard quotesPlan || namesReview else { return nil }
+        let specifiesExpression = text.contains("case when") || text.contains("expression is ")
+        let revision = document?.state.revision
+        return { [weak document] in
+            let stale = EngineError.Failed(message: "Recheck and park the named stroke width for the selected layer before asking for this preview.")
+            guard let document, let draft, !specifiesExpression || quotesPlan,
+                  document.state.revision == revision, let revision, let expected = UInt64(exactly: revision),
+                  let name = document.state.layers.first(where: { $0.id == draft.layer })?.name,
+                  let points = Double(draft.input.width.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw stale }
+            let engine = document.engine
+            let style = try await Self.offMain { try engine.styleRules(layerId: draft.layer) }
+            guard let review = draft.resume(in: document, current: style, name: name) else { throw stale }
+            await review.check()
+            guard let checked = review.preview, document.state.revision == revision else { throw stale }
+            let width = ReviewedStrokeWidth(revision: expected, layer: draft.layer, rule: draft.rule, pass: draft.pass,
+                                            points: points, expression: checked.expression)
+            return (draft.id, width)
+        }
+    }
+
     var skillFocus: Set<SkillFocus> {
         guard let state = document?.state else { return [] }
         var focus: Set<SkillFocus> = []
@@ -199,7 +228,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
         document?.catalogPlanProposal.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased())
     }
 
-    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?, widthDraftID: UUID?) {
         // #362: a verified catalog proposal of this run opens the catalog plan card.
         if let document, let current, current.incarnation == incarnation, completion.key.runID == runID {
             document.catalogPlanProposal.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased())
@@ -207,7 +236,8 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard let document, let current, current.incarnation == incarnation,
               completion.key.runID == runID, let record = AgentStagedProposal.decode(completion) else { return }
         let context = ProposalRequestContext(humanRequest: humanRequest, runID: runID, documentID: documentID,
-            incarnation: current.incarnation.uuidString.lowercased(), targetLayerIDs: requiredTargets ?? record.targets.sorted())
+            incarnation: current.incarnation.uuidString.lowercased(), targetLayerIDs: requiredTargets ?? record.targets.sorted(),
+            widthDraftID: widthDraftID)
         document.proposalModel.accept(completion, expectedIncarnation: current.incarnation.uuidString.lowercased(), context: context)
     }
 

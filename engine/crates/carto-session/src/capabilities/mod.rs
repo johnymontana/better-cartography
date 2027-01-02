@@ -52,6 +52,7 @@ mod art_effect;
 // Opacity and luminance masks of page artwork (#882).
 mod art_frame;
 mod art_mask;
+mod art_terrain_frame;
 // Groups of page artwork (#855).
 mod art_frame_override;
 mod art_group;
@@ -115,6 +116,17 @@ mod recipe;
 mod refresh;
 pub mod registry;
 mod render;
+mod scene_appearance;
+mod scene_build;
+mod scene_compat;
+mod scene_feature;
+mod scene_handoff;
+mod scene_kit;
+mod scene_links;
+mod scene_profile;
+mod scene_repair;
+mod scene_transfer;
+mod scene_view;
 mod service;
 mod stac;
 mod style;
@@ -607,7 +619,18 @@ pub fn manifest() -> &'static [Capability] {
             render::ROWS,
             style::ROWS,
             terrain::ROWS,
+            scene_appearance::ROWS,
+            scene_feature::ROWS,
+            scene_build::ROWS,
+            scene_kit::ROWS,
             terrain_scene::ROWS,
+            scene_links::ROWS,
+            scene_repair::ROWS,
+            scene_profile::ROWS,
+            scene_view::ROWS,
+            scene_transfer::ROWS,
+            scene_compat::ROWS,
+            scene_handoff::ROWS,
             tile::ROWS,
             view::ROWS,
             visibility::ROWS,
@@ -626,6 +649,7 @@ pub fn manifest() -> &'static [Capability] {
             art::ROWS,
             art_path::ROWS,
             art_frame::ROWS,
+            art_terrain_frame::ROWS,
             page_export::ROWS,
             print_delivery::ROWS,
             publish::ROWS,

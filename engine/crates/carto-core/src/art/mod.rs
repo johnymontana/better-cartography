@@ -38,7 +38,8 @@
 //! [`ArtKind::check_appearance`] and [`ArtNode::page_bounds`], so a slice
 //! adding a kind (`Group`) adds one arm to each. `Rect` (#837), `Path`
 //! (#842), point `Text` (#845, [`text`]) and the map frame `Frame`
-//! ([`frame`], #844), the placed image `Image` ([`image`], #874), the
+//! ([`frame`], #844), the scene-linked `TerrainFrame` ([`terrain_frame`],
+//! #1311), the placed image `Image` ([`image`], #874), the
 //! frame-linked scale bar `ScaleBar` ([`furniture`], #853), the north arrow
 //! `NorthArrow` ([`north_arrow`], #865), the attribution block
 //! `Attribution` ([`attribution`], #884) and the frame-linked legend
@@ -98,6 +99,7 @@ pub mod path;
 pub mod path_edit;
 mod rect;
 pub mod shape;
+pub mod terrain_frame;
 pub mod text;
 // Paragraph and character styles and style runs (#867).
 pub mod text_style;
@@ -480,6 +482,26 @@ pub enum ArtKind {
         #[serde(default = "clip_by_default")]
         clip: bool,
     },
+    /// A saved 3D view clipped to its own point box. The camera alone
+    /// can be forked here. The crop and appearance remain shared.
+    TerrainFrame {
+        w: f64,
+        h: f64,
+        scene_id: crate::SceneId,
+        view_id: crate::scene_view::SceneViewId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera_override: Option<crate::scene_mesh::SceneCamera>,
+        /// Page lettering and its own reviewed anchors never follow edits
+        /// to another placement of the same view.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 64))]
+        labels: Vec<terrain_frame::TerrainLabel>,
+        /// Persistent publication requirements, independent of the
+        /// temporary feature selection used to compare cameras.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 8))]
+        required_features: Vec<terrain_frame::TerrainRequirement>,
+    },
     /// A group ([`group`], #855): child nodes, bottom first, each placed in
     /// the group's own space by its transform. It has no fill or stroke of
     /// its own (#866 adds that); hiding or locking it hides or locks them.
@@ -708,6 +730,12 @@ pub enum ArtField {
     SourceName,
     /// The map frame a scale bar is linked to (#853).
     LinkedFrame,
+    /// The scene, saved view and optional page-local camera.
+    SceneId,
+    ViewId,
+    CameraOverride,
+    TerrainLabels,
+    RequiredFeatures,
     /// A scale bar's units (#853).
     Units,
     /// A scale bar's segments (#853).
@@ -856,6 +884,11 @@ impl ArtField {
             ArtField::Profile => "profile",
             ArtField::SourceName => "source_name",
             ArtField::LinkedFrame => "frame",
+            ArtField::SceneId => "scene_id",
+            ArtField::ViewId => "view_id",
+            ArtField::CameraOverride => "camera_override",
+            ArtField::TerrainLabels => "labels",
+            ArtField::RequiredFeatures => "required_features",
             ArtField::Units => "units",
             ArtField::Segments => "segments",
             ArtField::LengthHintPt => "length_hint_pt",
@@ -1085,6 +1118,20 @@ impl ArtNode {
     }
 
     pub(crate) fn required_reader(&self) -> u32 {
+        if let ArtKind::TerrainFrame {
+            labels,
+            required_features,
+            ..
+        } = &self.kind
+        {
+            return if !required_features.is_empty() {
+                crate::project::TERRAIN_REQUIREMENTS_SCHEMA_VERSION
+            } else if !labels.is_empty() {
+                crate::project::TERRAIN_LABEL_SCHEMA_VERSION
+            } else {
+                crate::project::TERRAIN_FRAME_SCHEMA_VERSION
+            };
+        }
         if self.route_profile.is_some() {
             return crate::project::PROFILE_SCHEMA_VERSION;
         }
@@ -1180,6 +1227,9 @@ impl ArtNode {
         if let ArtKind::Frame { .. } = self.kind {
             frame::validate_transform(&self.transform).map_err(context)?;
         }
+        if let ArtKind::TerrainFrame { .. } = self.kind {
+            furniture::check_rigid("terrain frame", "size_pt", &self.transform).map_err(context)?;
+        }
         // Each child's page transform is bounded as a node's own (#855).
         if let ArtKind::Group { children, .. } = &self.kind {
             group::check_nested(children, &self.transform).map_err(context)?;
@@ -1249,6 +1299,7 @@ impl ArtNode {
         let mut bounds = match &self.kind {
             ArtKind::Rect { w, h, .. }
             | ArtKind::Frame { w, h, .. }
+            | ArtKind::TerrainFrame { w, h, .. }
             | ArtKind::Image { w, h, .. } => transformed_box(t, [0.0, 0.0, *w, *h]),
             ArtKind::Ellipse { .. }
             | ArtKind::Polygon { .. }
@@ -1353,6 +1404,7 @@ impl ArtKind {
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "frame",
+            ArtKind::TerrainFrame { .. } => "terrain_frame",
             ArtKind::Group { .. } => "group",
             ArtKind::Attribution { .. } => "attribution",
             ArtKind::Image { .. } => "image",
@@ -1374,6 +1426,7 @@ impl ArtKind {
             ArtKind::Path { .. } => "path",
             ArtKind::Text { .. } => "text",
             ArtKind::Frame { .. } => "map frame",
+            ArtKind::TerrainFrame { .. } => "terrain frame",
             ArtKind::Group { .. } => "group",
             ArtKind::Attribution { .. } => "attribution",
             ArtKind::Image { .. } => "image",
@@ -1413,6 +1466,23 @@ impl ArtKind {
                 .and_then(|()| text::validate_frame(frame))
                 .and_then(|()| text::validate_styling(self)),
             ArtKind::Frame { w, h, view, .. } => frame::validate(*w, *h, view),
+            ArtKind::TerrainFrame {
+                w,
+                h,
+                scene_id,
+                view_id,
+                camera_override,
+                labels,
+                required_features,
+            } => terrain_frame::validate(
+                *w,
+                *h,
+                *scene_id,
+                *view_id,
+                *camera_override,
+                labels,
+                required_features,
+            ),
             ArtKind::Attribution {
                 text_style,
                 anchor,
@@ -1535,6 +1605,7 @@ impl ArtKind {
             | ArtKind::Rect { .. }
             | ArtKind::Path { .. }
             | ArtKind::Frame { .. }
+            | ArtKind::TerrainFrame { .. }
             | ArtKind::Image { .. } => Ok(()),
             ArtKind::Text { .. } => {
                 text::check_appearance(appearance).and_then(|()| appearance.check_one_plain_fill())
@@ -1567,7 +1638,9 @@ impl ArtKind {
             | ArtKind::Line { .. } => path::bounds(&[shape::outline(self)], &IDENTITY),
             ArtKind::Path { subpaths, .. } => path::bounds(subpaths, &IDENTITY),
             ArtKind::Text { anchor, frame, .. } => text::bounds(*anchor, frame),
-            ArtKind::Frame { w, h, .. } => rect::bounds(*w, *h),
+            ArtKind::Frame { w, h, .. } | ArtKind::TerrainFrame { w, h, .. } => {
+                rect::bounds(*w, *h)
+            }
             ArtKind::Group { children, clip, .. } => match mask::clip_child(children, *clip) {
                 Some(by) => by.bounds_in(&IDENTITY),
                 None => group::bounds(children, &IDENTITY),
@@ -1648,7 +1721,9 @@ impl ArtKind {
                     appearance,
                 )
             }
-            ArtKind::Frame { w, h, .. } => frame::to_items(*w, *h, appearance),
+            ArtKind::Frame { w, h, .. } | ArtKind::TerrainFrame { w, h, .. } => {
+                frame::to_items(*w, *h, appearance)
+            }
             ArtKind::Group {
                 children,
                 clip,
@@ -1725,6 +1800,7 @@ impl ArtKind {
             | ArtKind::Path { .. }
             | ArtKind::Text { .. }
             | ArtKind::Frame { .. }
+            | ArtKind::TerrainFrame { .. }
             | ArtKind::Group { .. }
             | ArtKind::Image { .. }
             | ArtKind::SymbolInstance { .. }

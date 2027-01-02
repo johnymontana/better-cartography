@@ -47,6 +47,62 @@ struct PhaseSwitchPromiseTests {
         #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: goal)) == promised)
     }
 
+    @Test func schemaReviewsExposeOnlyTheirInspectionsAcrossPhaseSwitches() throws {
+        let library = try SkillTestFixtures.library()
+        let schema = ControlToolName.all + ["layer_tree_list", "data_layer_describe"]
+        let classification = schema + ["style_thematic_list", "style_thematic_get"]
+        for (text, skill, expected) in [
+            ("Match this spreadsheet by district_id", "join-attributes", schema),
+            (RateMapRequest.classify, "thematic-fill", classification),
+            ("Size the town circles by the number of visitors", "proportional-symbols", classification)
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: library)
+            let goal = RoutingRequest(text: text)
+            let phase = bridge.router.initialPhase(for: goal)
+            bridge.turn.requireRoute(forGoal: goal, ranking: bridge.router.ranking)
+            bridge.requestInitialSkill(for: text, focus: [.vector])
+            try #require(bridge.skillState?.pendingID == skill)
+            #expect(Self.names(bridge.nextTurnTools(phase: phase, request: goal)) == SkillReadState.toolNames)
+            bridge.skillState?.completeBoundary()
+            #expect(Self.names(bridge.nextTurnTools(phase: phase, request: goal)) == expected)
+            for (next, reason) in [("style_labels", "data.layer.describe"), ("document_data", "data.layer.describe"),
+                                   ("output", "export.raster.run")] {
+                let answer = try Self.switchTool(bridge).switchPhase(to: next, reason: reason)
+                #expect(try Self.promised(answer) == expected)
+                #expect(Self.names(bridge.nextTurnTools(phase: phase, request: goal)) == expected)
+            }
+            for id in ["agent.proposal.begin", "data.join.apply", "style.thematic.apply", "export.raster.run"] {
+                let row = try #require(bridge.catalog.manifest.row(id: id))
+                #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+            }
+        }
+    }
+
+    @Test func schemaReviewsNeedAMatchingHostRequestAndEligibleRead() throws {
+        let library = try SkillTestFixtures.library()
+        let goal = RoutingRequest(text: RateMapRequest.classify)
+        let preview = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: library, scope: .interactivePreview)
+        preview.turn.requireRoute(forGoal: goal, ranking: preview.router.ranking)
+        preview.requestInitialSkill(for: goal.text)
+        #expect(preview.skillState?.pendingID == nil)
+        #expect(preview.turn.schemaReviewTools(preview.router.ranking, after: preview.skillState?.deliveredID) == nil)
+
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: library)
+        bridge.turn.requireRoute(forGoal: goal, ranking: bridge.router.ranking)
+        _ = try Self.switchTool(bridge).switchPhase(to: "document_data", reason: "read skill join-attributes")
+        #expect(Self.names(bridge.nextTurnTools(phase: .documentData, request: goal)) == SkillReadState.toolNames)
+        bridge.skillState?.completeBoundary()
+        #expect(bridge.skillState?.deliveredID == "join-attributes")
+        #expect(bridge.turn.schemaReviewTools(bridge.router.ranking, after: bridge.skillState?.deliveredID) == nil)
+
+        let circles = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: library)
+        circles.turn.requireRoute(forGoal: .init(text: "Size the town circles by the number of visitors"),
+                                  ranking: circles.router.ranking)
+        #expect(circles.turn.schemaReviewTools(circles.router.ranking, after: "thematic-fill") == nil)
+        let apply = try #require(circles.catalog.manifest.row(id: "style.thematic.apply"))
+        #expect(circles.turn.collaborationRefusal(row: apply, argumentsJSON: "{}") != nil)
+    }
+
     @Test func nextTurnToolsConsumesTheSwitchOnce() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let fallback = RoutingRequest(text: "which layers are there?")

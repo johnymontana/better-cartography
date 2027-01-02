@@ -47,11 +47,16 @@ pub(crate) const COVERAGE_SCHEMA_VERSION: u32 = 29;
 pub(crate) const PROFILE_SCHEMA_VERSION: u32 = 30;
 const CATALOG_SCHEMA_VERSION: u32 = 31;
 const SCENE_SCHEMA_VERSION: u32 = 32;
-// The 3D integration branch uses 33–39. Only admit those versions as
-// their respective readers land, even when this build can write 40.
+const SCENE_VIEW_SCHEMA_VERSION: u32 = 33;
+const SCENE_APPEARANCE_SCHEMA_VERSION: u32 = 34;
+const SCENE_FEATURE_SCHEMA_VERSION: u32 = 35;
+const SCENE_PROFILE_SCHEMA_VERSION: u32 = 36;
+pub(crate) const TERRAIN_FRAME_SCHEMA_VERSION: u32 = 37;
+pub(crate) const TERRAIN_LABEL_SCHEMA_VERSION: u32 = 38;
+pub(crate) const TERRAIN_REQUIREMENTS_SCHEMA_VERSION: u32 = 39;
 const PUBLISH_PROFILE_SCHEMA_VERSION: u32 = 40;
 pub const SCHEMA_VERSION: u32 = PUBLISH_PROFILE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13, 15–32 and 40";
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–40";
 
 pub fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -73,6 +78,13 @@ pub fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(PROFILE_SCHEMA_VERSION)
         || version == u64::from(CATALOG_SCHEMA_VERSION)
         || version == u64::from(SCENE_SCHEMA_VERSION)
+        || version == u64::from(SCENE_VIEW_SCHEMA_VERSION)
+        || version == u64::from(SCENE_APPEARANCE_SCHEMA_VERSION)
+        || version == u64::from(SCENE_FEATURE_SCHEMA_VERSION)
+        || version == u64::from(SCENE_PROFILE_SCHEMA_VERSION)
+        || version == u64::from(TERRAIN_FRAME_SCHEMA_VERSION)
+        || version == u64::from(TERRAIN_LABEL_SCHEMA_VERSION)
+        || version == u64::from(TERRAIN_REQUIREMENTS_SCHEMA_VERSION)
         || version == u64::from(PUBLISH_PROFILE_SCHEMA_VERSION)
 }
 
@@ -517,10 +529,75 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     schema.insert("if".into(), json!({"required":["scenes"]}));
     schema.insert(
         "then".into(),
-        field("schema_version", json!({"const":SCENE_SCHEMA_VERSION})),
+        json!({
+            "if":field("scenes",json!({"contains":{"required":["profiles"]}})),
+            "then":field("schema_version",json!({"const":SCENE_PROFILE_SCHEMA_VERSION})),
+            "else":{
+            "if":field("scenes",json!({"contains":{"required":["features"]}})),
+            "then":field("schema_version",json!({"const":SCENE_FEATURE_SCHEMA_VERSION})),
+            "else":{
+            "if":field("scenes",json!({"contains":{"required":["appearance"]}})),
+            "then":field("schema_version",json!({"const":SCENE_APPEARANCE_SCHEMA_VERSION})),
+            "else":{
+            "if":field("scenes",json!({"contains":{"required":["views"]}})),
+            "then":field("schema_version", json!({"const":SCENE_VIEW_SCHEMA_VERSION})),
+            "else":field("schema_version", json!({"const":SCENE_SCHEMA_VERSION})),
+            },
+            },
+            },
+        }),
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_SCHEMA_VERSION}},"required":["scenes"]}));
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_VIEW_SCHEMA_VERSION}},"required":["scenes"]}));
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_APPEARANCE_SCHEMA_VERSION}},"required":["scenes"]}));
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_FEATURE_SCHEMA_VERSION}},"required":["scenes"]}));
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_PROFILE_SCHEMA_VERSION}},"required":["scenes"]}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    let frame = json!({"$anchor":"terrainFrameNode","anyOf":[
+        field("kind",field("type",json!({"const":"terrain_frame"}))),
+        field("kind",contains("children",json!({"$ref":"#terrainFrameNode"})))
+    ]});
+    schema.insert("if".into(), contains("pages", contains("items", frame)));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":TERRAIN_FRAME_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":TERRAIN_FRAME_SCHEMA_VERSION}},"required":["pages"]}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    let labelled = json!({"$anchor":"terrainLetteringNode","anyOf":[
+        field("kind",field("labels",json!({"type":"array","minItems":1}))),
+        field("kind",contains("children",json!({"$ref":"#terrainLetteringNode"})))
+    ]});
+    schema.insert("if".into(), contains("pages", contains("items", labelled)));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":TERRAIN_LABEL_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":TERRAIN_LABEL_SCHEMA_VERSION}},"required":["pages"]}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    let required = json!({"$anchor":"terrainRequirementsNode","anyOf":[
+        field("kind",field("required_features",json!({"type":"array","minItems":1}))),
+        field("kind",contains("children",json!({"$ref":"#terrainRequirementsNode"})))
+    ]});
+    schema.insert("if".into(), contains("pages", contains("items", required)));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":TERRAIN_REQUIREMENTS_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":TERRAIN_REQUIREMENTS_SCHEMA_VERSION}},"required":["pages"]}));
     let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
     schema.insert("if".into(), json!({"required":["publish_profiles"]}));
     schema.insert(
@@ -762,6 +839,40 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if let Some(scenes) = value.get("scenes").and_then(|v| v.as_array()) {
+            for profiles in scenes.iter().filter_map(|scene| scene.get("profiles")) {
+                if version < u64::from(SCENE_PROFILE_SCHEMA_VERSION)
+                    || profiles.as_array().is_none_or(Vec::is_empty)
+                {
+                    return Err(serde::de::Error::custom(
+                        "scene publishing profiles require reader 36 and a nonempty list",
+                    ));
+                }
+            }
+            for features in scenes.iter().filter_map(|scene| scene.get("features")) {
+                if version < u64::from(SCENE_FEATURE_SCHEMA_VERSION)
+                    || features.as_array().is_none_or(Vec::is_empty)
+                {
+                    return Err(serde::de::Error::custom(
+                        "scene features require reader 35 and a nonempty list",
+                    ));
+                }
+            }
+            for appearance in scenes.iter().filter_map(|scene| scene.get("appearance")) {
+                if version < u64::from(SCENE_APPEARANCE_SCHEMA_VERSION) || appearance.is_null() {
+                    return Err(serde::de::Error::custom(
+                        "scene appearance requires reader 34 and a nonempty object",
+                    ));
+                }
+            }
+            for view_set in scenes.iter().filter_map(|scene| scene.get("views")) {
+                if version < u64::from(SCENE_VIEW_SCHEMA_VERSION) || view_set.is_null() {
+                    return Err(serde::de::Error::custom(
+                        "saved view registry requires project schema 33 and a nonempty object",
+                    ));
+                }
+            }
+        }
         if version < u64::from(SCENE_SCHEMA_VERSION) && value.get("scenes").is_some() {
             return Err(serde::de::Error::custom(
                 "stored 3D scenes require project schema 32",
@@ -950,6 +1061,26 @@ impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
         if !self.publish_profiles.is_empty() {
             return PUBLISH_PROFILE_SCHEMA_VERSION;
+        }
+        if let Some(version) = self
+            .resource_nodes()
+            .filter(|node| matches!(node.kind, crate::art::ArtKind::TerrainFrame { .. }))
+            .map(|node| node.required_reader())
+            .max()
+        {
+            return version;
+        }
+        if self.scenes.iter().any(|scene| !scene.profiles.is_empty()) {
+            return SCENE_PROFILE_SCHEMA_VERSION;
+        }
+        if self.scenes.iter().any(|scene| !scene.features.is_empty()) {
+            return SCENE_FEATURE_SCHEMA_VERSION;
+        }
+        if self.scenes.iter().any(|scene| scene.appearance.is_some()) {
+            return SCENE_APPEARANCE_SCHEMA_VERSION;
+        }
+        if self.scenes.iter().any(|scene| scene.views.is_some()) {
+            return SCENE_VIEW_SCHEMA_VERSION;
         }
         if !self.scenes.is_empty() {
             return SCENE_SCHEMA_VERSION;

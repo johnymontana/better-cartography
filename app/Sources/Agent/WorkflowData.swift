@@ -152,7 +152,7 @@ struct WorkflowData: Codable, Equatable, Sendable {
         } catch { return false }
     }
 
-    private static func hasPaths(_ id: String, engine: Engine) -> Bool {
+    static func hasPaths(_ id: String, engine: Engine) -> Bool {
         let query = TableQuery(offset: 0, limit: 1, sort: nil,
             filter: #""class" IN ('path','footway','bridleway','track')"#)
         return (try? engine.queryTable(layerId: id, query: query).total) ?? 0 > 0

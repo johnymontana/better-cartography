@@ -167,7 +167,7 @@ fn refuse(path: &str, message: impl Into<String>) -> SessionError {
 }
 
 /// The image of `size_pt` at `dpi`: `round(pt × dpi / 72)` pixels a side.
-fn pixels(size_pt: [f64; 2], dpi: f64) -> Result<(u32, u32), SessionError> {
+pub(crate) fn pixels(size_pt: [f64; 2], dpi: f64) -> Result<(u32, u32), SessionError> {
     if !(dpi.is_finite() && dpi > 0.0 && dpi <= MAX_PAGE_EXPORT_DPI) {
         return Err(refuse(
             "/dpi",
@@ -307,6 +307,7 @@ impl Session {
         page: &carto_core::art::Page,
         include_bleed: bool,
     ) -> Result<(DisplayList, HazardWindow), SessionError> {
+        crate::page_terrain::require_printable(page)?;
         let hazards = self.require_print_rights(project, page)?;
         let compile = PageCompileOptions { include_bleed };
         // Map frames (#844) build their scenes as a map export does: every
@@ -706,7 +707,7 @@ mod terrain;
 mod tests;
 
 pub use pages::{ExportedPage, PagesExport, PagesExportJob, PagesExportOptions};
-pub(crate) use terrain::ComparisonTerrain;
 pub use terrain::PAGE_TERRAIN_DPI;
+pub(crate) use terrain::{ComparisonTerrain, MAX_FRAME_TERRAIN_PIXELS};
 
 mod page_range;

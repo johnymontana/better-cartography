@@ -74,6 +74,7 @@ pub struct MetalRenderer {
     // as the native context and its soft cache. In-flight work has separate
     // completion-owned reservations in the same process ledger.
     terrain_cache: Option<carto_terrain::TerrainMemoryReservation>,
+    cache_allowance: usize,
 }
 
 /// Renderers created so far, for [`MetalRenderer::id`].
@@ -97,6 +98,18 @@ impl MetalRenderer {
     /// `id<MTLCommandQueue>` pointers, the queue created by the device. Both
     /// are retained until the renderer is dropped.
     pub unsafe fn new(device: Handle, queue: Handle) -> Result<Self, RenderError> {
+        // The canvas uses the process allowance. A preview may request less.
+        // SAFETY: forwarded from the caller.
+        unsafe { Self::with_cache_limit(device, queue, usize::MAX) }
+    }
+
+    /// # Safety
+    /// The same live device and queue contract as [Self::new].
+    pub(crate) unsafe fn with_cache_limit(
+        device: Handle,
+        queue: Handle,
+        cache_allowance: usize,
+    ) -> Result<Self, RenderError> {
         carto_terrain::mark_native_runtime_started();
         if device.is_null() || queue.is_null() {
             return Err(RenderError::Gpu("null Metal device or queue".into()));
@@ -111,6 +124,8 @@ impl MetalRenderer {
             contexts_created: 0,
             id: RENDERERS_CREATED.fetch_add(1, Ordering::Relaxed) + 1,
             terrain_cache: None,
+            cache_allowance: cache_allowance
+                .min(carto_terrain::process_resources().skia_gpu_cache_bytes as usize),
         };
         // Create the context now so a bad device fails here, not mid-frame.
         let context = renderer.take_context()?;
@@ -188,7 +203,7 @@ impl MetalRenderer {
                         budget
                             .control()
                             .with_resource_context(carto_terrain::NativeResourceContext::preview())
-                            .reserve_bytes(carto_terrain::process_resources().skia_gpu_cache_bytes)
+                            .reserve_bytes(self.cache_allowance as u64)
                     })
                     .map_err(submission::resource_error)?,
             );
@@ -211,9 +226,7 @@ impl MetalRenderer {
             .ok_or_else(|| RenderError::Gpu("could not create a Metal context".into()))?;
         // Pinned/in-flight resources may exceed this soft cache limit. Their
         // app-owned workload allowance is retained through native completion.
-        context.set_resource_cache_limit(
-            carto_terrain::process_resources().skia_gpu_cache_bytes as usize,
-        );
+        context.set_resource_cache_limit(self.cache_allowance);
         self.contexts_created += 1;
         Ok(context)
     }
@@ -245,7 +258,6 @@ unsafe fn draw_into(
     transform: ViewTransform,
 ) -> Result<(), RenderError> {
     context.check_async_work_completion();
-    let lease = submission::reserve(dl, target.width, target.height)?;
     let (width, height) = (target.width as i32, target.height as i32);
     // SAFETY: the caller guarantees a live texture; Skia retains it while the
     // surface (and then its command buffer) uses it.
@@ -258,11 +270,13 @@ unsafe fn draw_into(
     // anti-aliased paths (a coastline, a country) on the CPU on every frame;
     // with it, it tessellates them on the GPU. Skia renders into a
     // multisampled texture of its own and resolves it into `target`.
-    let samples = if context.max_surface_sample_count_for_color_type(ColorType::BGRA8888) >= MSAA {
-        MSAA
-    } else {
-        1
-    };
+    let max_samples =
+        if context.max_surface_sample_count_for_color_type(ColorType::BGRA8888) >= MSAA {
+            MSAA
+        } else {
+            1
+        };
+    let (lease, samples) = submission::reserve(dl, target.width, target.height, max_samples)?;
     let mut surface = gpu::surfaces::wrap_backend_texture(
         context,
         &texture,

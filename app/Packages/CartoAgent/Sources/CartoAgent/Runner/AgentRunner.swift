@@ -163,17 +163,18 @@ public actor AgentRunner {
     public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                       limits: AgentRunLimits? = nil, history: Transcript? = nil,
                       skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil,
-                      requestSelection: AgentRequestSelection? = nil) async throws -> UUID {
+                      requestSelection: AgentRequestSelection? = nil, reviewedWidth: ReviewedStrokeWidth? = nil) async throws -> UUID {
         let generation = stopGeneration.withLock { $0 }
         return try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history,
                                userAuthoredGoal: workflowStep == nil, expectedStopGeneration: generation,
-                               skillFocus: skillFocus, workflowStep: workflowStep, requestSelection: requestSelection)
+                               skillFocus: skillFocus, workflowStep: workflowStep, requestSelection: requestSelection,
+                               reviewedWidth: reviewedWidth)
     }
 
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
                        expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil,
-                       requestSelection: AgentRequestSelection? = nil) async throws -> UUID {
+                       requestSelection: AgentRequestSelection? = nil, reviewedWidth: ReviewedStrokeWidth? = nil) async throws -> UUID {
         guard stopGeneration.withLock({ $0 == expectedStopGeneration }) else { throw CancellationError() }
         guard context == nil && !starting else { throw AgentRunnerError.busy }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
@@ -237,7 +238,7 @@ public actor AgentRunner {
         let userEvent: Int64
         // Record the restriction with the run itself, even if interruption
         // prevents the later workflowStep event from reaching the store.
-        let requiresFreshReview = workflowStep != nil
+        let requiresFreshReview = workflowStep != nil || reviewedWidth != nil
         do {
             id = try store.beginRun(conversationID: conversationID, model: model, goal: goal,
                                     baseRevision: revision, requiresFreshReview: requiresFreshReview)
@@ -294,6 +295,7 @@ public actor AgentRunner {
                                                     scope: effectiveScope, limits: limits)
                         if let workflowStep { bridge.turn.requireWorkflowStep(workflowStep) }
                         else { bridge.turn.requireRoute(forGoal: RoutingRequest(text: goal), ranking: bridge.router.ranking) }
+                        if let reviewedWidth { bridge.turn.requireWidthProposal(reviewedWidth) }
                         bridge.requestInitialSkill(for: goal, focus: skillFocus)
                         if binding.documentID() != documentID {
                             monitor.stop(reason: "The document identity changed during preparation.", kind: .documentChanged)
@@ -371,6 +373,7 @@ public actor AgentRunner {
     public func steer(goal: String) async throws {
         let generation = stopGeneration.withLock { $0 }
         guard let current = context else { throw AgentRunnerError.noRun }
+        guard current.bridge.turn.reviewedWidth == nil else { throw AgentRunnerError.recoveryRequiresInspection }
         current.monitor.stop(reason: "The user changed the goal; preparation was interrupted.")
         current.task?.cancel()
         await current.task?.value
@@ -902,7 +905,9 @@ public actor AgentRunner {
             let constraints = store.activeConstraints(conversationID: conversationID).map(\.text).joined(separator: "\n")
             let priorFacts = try RetainedRunFacts.text(store: store, conversationID: conversationID)
             let instructions = Self.instructions(documentID: documentID, revision: current.bridge.turn.lastKnownRevision,
-                skillHint: current.bridge.skillHint + (current.bridge.turn.requiresLabelOverlap ? Self.labelOverlapInstruction : ""),
+                skillHint: current.bridge.skillHint + (current.bridge.turn.requiresLabelOverlap ? Self.labelOverlapInstruction : "")
+                    + (current.bridge.turn.reviewedWidth == nil ? "" :
+                       "\nReviewed width preview only. Inspect the layer. Propose a single style.simple.set step with layer_id and numeric width only. The host binds that width to the checked feature expression before staging. Never apply it."),
                 goal: current.goal, constraints: constraints, priorFacts: priorFacts,
                 catalogInspection: current.bridge.turn.requiresCatalogPlan || current.bridge.turn.sourceInspection != nil)
             let controls = current.bridge.controls

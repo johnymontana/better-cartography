@@ -166,6 +166,26 @@ final class TetonsSmokeTests: XCTestCase {
     }
 
     @MainActor
+    func testVisitorDelivery() async throws {
+        try await exercise("Visitor PDF") { try await $0.visitorPDF() }
+    }
+
+    @MainActor
+    func testDistrictDelivery() async throws {
+        try await exercise("District PNG") { try await $0.vacancyMap() }
+    }
+
+    @MainActor
+    func testHikingDelivery() async throws {
+        try await exercise("Hiking PDF") { try await $0.hikingPage(.fictional) }
+    }
+
+    @MainActor
+    func testJennyLakeDelivery() async throws {
+        try await exercise("Jenny Lake PDF") { try await $0.hikingPage(.westShore) }
+    }
+
+    @MainActor
     private func exercise(_ name: String, _ body: @MainActor (Journey) async throws -> Void) async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate else { throw Failure("Expected the isolated smoke app") }
@@ -1692,7 +1712,7 @@ struct Journey {
     // Keep both side panels docked. At 2× a full-height canvas and its
     // multisample buffers can crowd out a simultaneous export or proposal
     // preview. Keep the engine budget and Final quality unchanged.
-    private static let retinaTerrainSize = NSSize(width: 1120, height: 600)
+    static let retinaTerrainSize = NSSize(width: 1120, height: 560)
 
     func reviewReliefAndLayout() async throws {
         // Layout proofs and a dual-surface export each own a full sample.
@@ -1728,6 +1748,9 @@ struct Journey {
         let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" })
         try await rendered(sample, "design-sample", terrainIDs: [relief.id])
         try await diagnoseRivers(sample, controller: controller, window: window)
+        // Undo restores the camera before its terrain render finishes.
+        // Wait for that frame before the two comparison renders share the budget.
+        try await rendered(sample, "design-restored", terrainIDs: [relief.id])
         try await withAgentUndo(sample) {
             try await riverWeight(sample, controller: controller, window: window)
         }
@@ -2215,13 +2238,17 @@ struct Journey {
     }
 
     func exportPage(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
-                    window: NSWindow, frame: AgentPageResult) async throws {
+                    window: NSWindow, frame: AgentPageResult, continuation: UUID? = nil) async throws {
         let revision = document.engine.revision()
-        let destination = evidence.appending(path: "visitor-page.pdf")
+        let destination = evidence.appending(path: continuation == nil ? "visitor-page.pdf" : "visitor-revised.pdf")
         controller.showInspector(tab: .assistant)
-        chat.newConversation()
-        chat.composer = "Export this whole page as a PDF"
-        chat.submitComposer()
+        if let continuation {
+            chat.nextVisitor(continuation, document: document)
+        } else {
+            chat.newConversation()
+            chat.composer = "Export this whole page as a PDF"
+            chat.submitComposer()
+        }
         try await wait("Whole-page destination") { chat.question != nil || !chat.busy }
         let picker = try XCTUnwrap(chat.question?.pageDestination, chat.rows.last?.text ?? "No page picker")
         XCTAssertEqual(picker.pageID, frame.pageID)
@@ -2248,7 +2275,8 @@ struct Journey {
         mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Whole-page export history") { !mounted.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
-        try capture(window, "page-export")
+        let captureName = continuation == nil ? "page-export" : "visitor-delivery"
+        try capture(window, captureName)
 
         // Inspect the artifact independently of the capability's receipt.
         let pdf = try XCTUnwrap(PDFDocument(url: destination))
@@ -2262,14 +2290,19 @@ struct Journey {
             XCTAssertNotNil(bytes.range(of: Data(key.utf8)), key)
         }
         let content = try XCTUnwrap(sheet.string).filter { !$0.isWhitespace }.lowercased()
-        for line in ["grandtetonnationalpark", "km", "3delevationprogram", "gnis", "nhd"] {
+        if continuation != nil {
+            XCTAssertTrue(content.contains("visitor"))
+            XCTAssertTrue(content.contains("colterbayvillage"), "Missing pinned town in visitor PDF")
+        }
+        let expectedTitle = continuation == nil ? "grandtetonnationalpark" : "grandteton"
+        for line in [expectedTitle, "km", "3delevationprogram", "gnis", "nhd"] {
             XCTAssertTrue(content.contains(line), line)
         }
         XCTAssertTrue(["moose", "jackson", "kelly", "moran", "wilson", "grovont", "colterbay"].contains { content.contains($0) })
         let image = sheet.thumbnail(of: NSSize(width: 1191, height: 1684), for: .mediaBox)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
         let rendered = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        try rendered.write(to: evidence.appending(path: "page-export-proof.png"))
+        try rendered.write(to: evidence.appending(path: captureName + "-proof.png"))
         try log("Confirmed a single A4 PDF with the selected frame, relief image, labels and credits.")
         controller.showLayout()
         try await wait("Layout after page PDF") { controller.isLayoutVisible }
@@ -2756,6 +2789,7 @@ struct Journey {
     }
 
     func prepareReview(_ document: MapDocument, goal: String, script: [FakeTurn],
+                       onPrepare: (@MainActor @Sendable () throws -> Void)? = nil,
                        resolve: FakeToolArgumentsResolver? = nil) async throws -> (AgentChatModel, NSWindow) {
         let engine = document.engine
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
@@ -2767,6 +2801,7 @@ struct Journey {
                                               thermal: FakeThermalStateSource())
         let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
             try await resources.ensureProvider(provider, role: .text)
+            try await onPrepare?()
             return ModelProfile(id: "local", name: "Scripted smoke", text: identity.reference, vision: nil)
         }, skillLibrary: library)
         let chat = AgentChatModel(backend: backend)

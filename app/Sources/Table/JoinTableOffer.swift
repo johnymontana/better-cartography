@@ -75,6 +75,7 @@ struct JoinTableApproval {
                                            otherKey: fileKey, columns: columns, prefix: prefix)
             return true
         }
+        if let summary { model.rateReview?.joined(review, document: document, result: summary) }
         return summary
     }
 }

@@ -9,8 +9,11 @@ use uuid::Uuid;
 use super::manifest::Sharing;
 use crate::{Bbox, Crs, LayerId, PageId};
 
+// Scenes have a PublishProfile too (`crate::scene_profile`). Capability rows name
+// a definition of the project schema, so the two need different names there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "ReaderPublishProfile")]
 pub struct PublishProfile {
     /// Assigned once on creation, retained on rename and subsequent builds.
     pub id: Uuid,

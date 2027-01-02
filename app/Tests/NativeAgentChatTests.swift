@@ -262,6 +262,66 @@ struct NativeAgentChatTests {
         #expect(chat.workflow == nil)
     }
 
+    @Test(arguments: [false, true])
+    func parkedNamePreviewKeepsTheCheckedExpressionAfterRecoloring(replaceDraft: Bool) async throws {
+        let root = try directory()
+        let document = MapDocument()
+        defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        let engine = document.engine
+        #expect(try engine.setSimpleStyle(layerId: layer, style: .init(
+            fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 0.8)))
+        document.state.refresh(from: engine)
+        document.state.selectedLayerIDs = [layer]
+        let review = StrokeWidthReview(document: document, layerID: layer, layerName: "River",
+            style: try engine.styleRules(layerId: layer), rule: 0, pass: 0, width: .constant(0.8))
+        review.input = .init(scope: .name, width: "1.2", name: "River")
+        await review.check()
+        let sql = try #require(review.preview?.expression)
+        #expect(review.park())
+        #expect(try engine.setSimpleStyle(layerId: layer, style: .init(
+            fill: nil, stroke: .init(r: 10, g: 90, b: 140, a: 255), strokeWidth: 0.8)))
+        document.state.refresh(from: engine)
+        let revision = engine.revision()
+        let original = try engine.styleRules(layerId: layer)
+        let defaultsName = "WidthScope-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let args = #"{"operation_id":"width","title":"Width","rationale":"Named river","base_revision":\#(revision),"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"\#(layer)","width":1.2}}]}"#
+        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: args)])
+        ], settings: settings)
+        #expect(document.installChatPresentationForTesting(chat))
+        chat.includesSelection = false
+        chat.composer = "Preview my parked width of 1.2 pt on the River layer."
+        chat.send()
+        let model = document.proposalModel
+        try await eventually(model: chat) { !chat.busy && model.canApply }
+        #expect(model.record?.steps.first?.operation == "layer.style.set_patch")
+        #expect(engine.revision() == revision)
+        let originalDraft = try #require(document.state.parkedWidth)
+        #expect(model.requestContext?.widthDraftID == originalDraft.id)
+        if replaceDraft {
+            document.state.parkedWidth = nil
+            let replacement = StrokeWidthReview(document: document, layerID: layer, layerName: "River",
+                style: original, rule: 0, pass: 0, width: .constant(0.8))
+            replacement.input = .init(scope: .name, width: "1.5", name: "River")
+            await replacement.check()
+            #expect(replacement.park())
+        }
+        let expectedDraft = replaceDraft ? document.state.parkedWidth?.id : nil
+        await model.apply(review: try #require(model.review))
+        #expect(document.state.parkedWidth?.id == expectedDraft)
+        var expected = original
+        guard case var .stroke(line) = expected.rules[0].layers[0] else { Issue.record("Missing line"); return }
+        line.width = .sql(sql)
+        expected.rules[0].layers[0] = .stroke(stroke: line)
+        #expect(try engine.styleRules(layerId: layer) == expected)
+    }
+
     @Test func reprepareRunsTheTrustedGoalAgainAndReadsTheActualManualWidth() async throws {
         try await repeatWidth(sameProperty: true)
     }
@@ -848,6 +908,58 @@ struct NativeAgentChatTests {
         #expect(store.recentEvents(conversationID: conversation).filter { $0.kind == .toolResult && $0.capabilityID == "layer.tree.list" }.count == 10)
     }
 
+    @Test func revisingAPendingVacancyJoinKeepsTheNewExportReview() async throws {
+        let root = try directory()
+        let document = MapDocument()
+        defer { document.close() }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+        let library = try BundledSkillLibrary.packaged(directory: repo.appending(path: "skills"),
+            manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let name = "VacancyRevision-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let probe = GenerationProbe()
+        let finish = FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Review in Assistant.","outcome":"done"}"#)])
+        let chat = try await model(document: document, root: root.appending(path: "history"), script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"local-intake"}"#)]),
+            .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]), finish,
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"join-attributes"}"#)]),
+            .init(steps: [.delay(.seconds(30)), .text("Superseded join")]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"export"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"output","reason":"export.terrain.check"}"#)]),
+            .init(steps: [.toolCall(name: "export_terrain_check", argumentsJSON: "{}")]), finish
+        ], probe: probe, settings: settings, skillLibrary: library)
+        try #require(document.installChatPresentationForTesting(chat))
+        chat.composer = "Use these district boundaries and this vacancy table to show vacancy rates. Give me a PNG of just the map."
+        chat.submitComposer()
+        try await eventually(model: chat) { !chat.busy }
+        let progress = try #require(chat.rateReview)
+        let review = try #require(chat.importReview)
+        let file = repo.appending(path: "evals/skills/data/vacancy/districts.geojson")
+        let intake = try #require(review.present(file, document: document, chat: chat))
+        await intake.inspect().value
+        let draft = try #require(intake.drafts.first)
+        draft.include = true
+        draft.accepted = true
+        let job = try #require(intake.add())
+        await job.value
+        try await eventually(model: chat) { !review.layers.isEmpty }
+        try #require(progress.step == .key)
+        let revision = document.engine.revision()
+        chat.advanceRateMap(progress, document: document, key: "district_id")
+        try await eventually(model: chat) { probe.provider?.model.turnsPlayed == 5 || !chat.busy }
+        chat.composer = RateMapRequest.image
+        try #require(chat.canSteer)
+        chat.steer()
+        try await eventually(model: chat) { !chat.busy }
+        let image = try #require(chat.imageReview)
+        #expect(chat.rateReview == nil && chat.joinReview == nil)
+        #expect(chat.canReviewImage(image) && image.request.format == "png" && !image.submitted)
+        #expect(document.engine.revision() == revision && document.state.selectedLayerID == progress.layer)
+    }
+
     @Test func revisedGoalUsesTheSameActualRunnerAfterQuiescingAPausedQuestion() async throws {
         let root = try directory()
         let document = MapDocument(); defer { document.close() }
@@ -932,6 +1044,7 @@ private final class FixtureBackend: AgentChatBackend, MapBriefProviding {
     }
     var documentID: String { backend.documentID }
     var documentName: String { backend.documentName }
+    func widthPreparation(for goal: String) -> WidthPreparation? { backend.widthPreparation(for: goal) }
     var capabilityScope: AgentCapabilityScope { backend.capabilityScope }
     var incarnation: UUID? { backend.incarnation }
     func approvalDetails(approvalID: String) -> AgentApprovalDetails? {
@@ -939,8 +1052,8 @@ private final class FixtureBackend: AgentChatBackend, MapBriefProviding {
     }
     var nativePreparationInFlight: Bool { backend.nativePreparationInFlight }
     func proposalStaged(_ completion: AgentToolCompletion) { backend.proposalStaged(completion) }
-    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
-        backend.proposalStaged(completion, humanRequest: humanRequest, runID: runID, requiredTargets: requiredTargets)
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?, widthDraftID: UUID?) {
+        backend.proposalStaged(completion, humanRequest: humanRequest, runID: runID, requiredTargets: requiredTargets, widthDraftID: widthDraftID)
     }
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         guard !closed else { throw CancellationError() }

@@ -82,6 +82,7 @@ struct LayoutPreflightInspector: View {
             }
             if let shown = review.result, shown.key == key {
                 Section("Findings") {
+                    if shown.report.hasTerrain { TerrainPreflightSummary() }
                     HStack {
                         ForEach(["error", "warning", "note"], id: \.self) { severity in
                             let count = shown.report.findings.filter { $0.severity == severity && !shown.report.isAccepted($0) }.count
@@ -139,7 +140,18 @@ struct LayoutPreflightInspector: View {
                     .accessibilityLabel("\(finding.code), \(finding.severity)")
                 if accepted { Text("Accepted").font(.caption).foregroundStyle(.secondary) }
             }
-            Text(finding.message).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if finding.terrain {
+                TerrainFindingDetail(finding: finding).font(.callout)
+                if let link = finding.terrainLink {
+                    Button(link.action.title) {
+                        guard shown.key == review.key(model.document), shown.json == review.result?.json else { return }
+                        model.followTerrainFinding(finding, revision: shown.report.revision, incarnation: shown.key.incarnation)
+                    }
+                    .disabled(review.acting || !model.canSwitchSheet)
+                }
+            } else {
+                Text(finding.message).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             DisclosureGroup("Evidence") { Text(finding.evidence.jsonText).font(.caption.monospaced()).textSelection(.enabled) }
             Button("Locate") {
                 guard shown.key == review.key(model.document) else { return }
@@ -203,7 +215,8 @@ extension LayoutWorkspaceModel {
     /// them until their owner commits or cancels, including when focus changes.
     var hasPreflightGesture: Bool {
         drag != nil || nodeDrag != nil || shapeDrag != nil || penDraft != nil || textPress != nil
-            || crop?.gesture != nil || frameContents?.gesture != nil
+            || crop?.gesture != nil || frameContents?.gesture != nil || terrainPlacement != nil || terrainPicker != nil
+            || terrainReview != nil || lettering != nil
     }
 
     var preflightCanChangeSelection: Bool {

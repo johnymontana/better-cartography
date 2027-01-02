@@ -18,6 +18,7 @@ mod art;
 mod art_appearance;
 mod art_frame;
 mod art_frame_override;
+mod art_terrain_frame;
 mod visibility;
 // `carto art grid` (#872).
 mod art_frame_grid;
@@ -71,6 +72,14 @@ mod print_delivery;
 mod proposal;
 mod publish;
 mod scene;
+mod scene_compat;
+mod scene_feature;
+mod scene_handoff;
+mod scene_links;
+mod scene_profile;
+mod scene_repair;
+mod scene_transfer;
+mod scene_view;
 mod terrain;
 
 #[derive(Parser)]
@@ -4785,6 +4794,11 @@ mod capability_coverage {
     use clap::CommandFactory;
 
     use super::Cli;
+
+    #[test]
+    fn command_tree_has_no_argument_or_group_collisions() {
+        Cli::command().debug_assert();
+    }
 
     /// Collects every subcommand path into `all`, and into `needed` the ones
     /// that need a row: each leaf, and each node that also runs on its own

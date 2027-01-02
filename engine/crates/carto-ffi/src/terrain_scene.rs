@@ -74,6 +74,7 @@ pub struct TerrainSceneSource {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct TerrainSceneCatalog {
     pub revision: u64,
+    pub edit_blocker: Option<String>,
     pub scenes: Vec<TerrainSceneSummary>,
     pub sources: Vec<TerrainSceneSource>,
 }
@@ -85,6 +86,7 @@ impl Engine {
             let catalog = session.terrain_scenes();
             Ok(TerrainSceneCatalog {
                 revision: catalog.revision,
+                edit_blocker: catalog.edit_blocker,
                 scenes: catalog.scenes.into_iter().map(Into::into).collect(),
                 sources: catalog
                     .sources

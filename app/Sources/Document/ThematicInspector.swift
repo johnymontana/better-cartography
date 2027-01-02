@@ -112,6 +112,7 @@ final class ThematicInspectorModel {
         didSet { if oldValue != measure { cancel() } }
     }
     private(set) var verifiedBinding = false
+    private var savedRecipe: ThematicRecipe?
     private(set) var sizeReview: String?
     let request = MetadataRequest()
     let catalogRequest = MetadataRequest()
@@ -202,6 +203,7 @@ final class ThematicInspectorModel {
         catalog = nil
         revision = nil
         saved = nil
+        savedRecipe = nil
         savedSizes = nil
         measured = []
         do {
@@ -210,12 +212,16 @@ final class ThematicInspectorModel {
             let state = try CatalogJSON.decode(Inspection.self, from: document.engine.thematicInspect(layerId: layerID))
             revision = state.revision
             saved = state.binding?.summary
+            savedRecipe = state.binding?.spec
             savedSizes = state.binding?.sizes
             draft = ThematicDraft(state.binding?.spec ?? .init())
             if guide != nil, state.binding != nil {
                 // Saved presets include the actual cuts. A live automatic
                 // recipe on its own would silently estimate them again.
                 draft = ThematicDraft(try SavedThematicPreset.read(savedPresetData()).thematic)
+            }
+            if guide?.chat.rateReview != nil, state.binding == nil {
+                draft.recipe.units = "ratio"
             }
             if guide?.goal.measure == .circles && state.binding == nil {
                 draft.magnitude.enabled = true
@@ -332,6 +338,9 @@ final class ThematicInspectorModel {
                     (expected?.fixedDomain == nil || actual?.fixedDomain == expected?.fixedDomain)
                 if verifiedBinding, measure == .circles {
                     verifiedBinding = verifySizes(sizeSamples, legends: linked)
+                }
+                if verifiedBinding, let guide, let savedRecipe, let counts = saved?.counts {
+                    guide.chat.rateReview?.classified(guide.goal, recipe: savedRecipe, counts: counts, document: document)
                 }
                 if !verifiedBinding { message = "Classification applied. Reopen and inspect the binding before continuing." }
             }

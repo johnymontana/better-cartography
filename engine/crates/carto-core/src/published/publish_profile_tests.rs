@@ -95,7 +95,7 @@ fn publish_profile_package_round_trip_keeps_settings_and_unresolved_references()
 }
 
 #[test]
-fn publish_profile_gates_match_project_schema_and_reject_reserved_versions() {
+fn publish_profile_gates_match_project_schema_and_reject_older_versions() {
     let mut project = Project::new("Field");
     let schema = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
     let legacy = serde_json::to_value(&project).unwrap();
@@ -121,9 +121,7 @@ fn publish_profile_gates_match_project_schema_and_reject_reserved_versions() {
         let mut invalid = wire.clone();
         invalid["schema_version"] = json!(version);
         rejected(&invalid);
-        if version > 32 {
-            assert!(!crate::project::supported_schema_version(version));
-        }
+        assert!(crate::project::supported_schema_version(version));
     }
     for (pointer, bad) in [
         ("/publish_profiles", json!([])),

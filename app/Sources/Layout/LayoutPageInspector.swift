@@ -53,6 +53,9 @@ struct LayoutPageInspector: View {
                     if let item = model.selectedFurniture {
                         StudioFurnitureInspector(model: model, item: item).id(item.id)
                     }
+                    if let item = model.selectedTerrainItem, let info = model.terrainInfo(item.id) {
+                        LayoutTerrainFrameInspector(model: model, item: item, frame: info).id(item.id)
+                    }
                     if model.selection.items.count == 1, let item = model.selection.items.first,
                        item.kind == .path || item.kind.isShape {
                         ArtworkAppearanceInspector(model: model, item: item).id(item.id)
@@ -84,7 +87,7 @@ struct LayoutPageInspector: View {
                         LayoutFrameInspector(model: model, frame: frame)
                     }
                     if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil,
-                       model.selectedFurniture == nil {
+                       model.selectedFurniture == nil, model.selectedTerrainItem == nil {
                         Section {
                             Text(model.selection.isEmpty
                                  ? "Select a map frame on the page or in Items on This Page to set its centre and scale."

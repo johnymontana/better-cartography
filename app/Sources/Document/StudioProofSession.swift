@@ -9,6 +9,7 @@ import SwiftUI
 final class StudioProofSession {
     /// Do not invalidate the editor’s plate cache by navigating another sheet.
     let plates = LayoutSeparations()
+    let terrainProof = StudioTerrainProof()
     let origin: StudioMode
     let entryPage: String?
     let frame: String?
@@ -79,7 +80,7 @@ final class StudioProofSession {
     private var panCancelled = false
 
     func canNavigate(_ step: Int, model: LayoutWorkspaceModel) -> Bool {
-        guard panStart == nil, !comparing else { return false }
+        guard panStart == nil, !comparing, !terrainProof.open else { return false }
         if let pageID {
             guard layoutAvailable, let page = model.pages.first(where: { $0.id == pageID }),
                   let scale = pageCamera.effectiveZoom(page, in: size) else { return false }
@@ -133,6 +134,7 @@ final class StudioProofSession {
 
     func choose(_ id: String?) {
         guard id != pageID, id == nil || layoutAvailable else { return }
+        terrainProof.close()
         endPan()
         comparing = false
         if id == nil {

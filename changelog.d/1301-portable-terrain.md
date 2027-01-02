@@ -1,0 +1,1 @@
+Export a clipped terrain scene as a portable GLB without creating a page. Review the entire clip, including hidden slopes, and choose true scale or a height factor about a fixed elevation. The geometry includes normals and UVs. Water and materials stay in Studio. Share the model and credits together and keep the geographic receipt private.

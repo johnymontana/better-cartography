@@ -262,6 +262,10 @@ impl Session {
     ) -> Result<Vec<ArtId>, SessionError> {
         self.terrain_writable()?;
         let mut data = self.copied_artwork(payload, true)?;
+        self.check_frame_copies(
+            &data.items,
+            data.document_id != self.project.document_id.to_string(),
+        )?;
         let page = self.existing_page(page_id)?;
         let (definitions, assets) = if data.document_id != self.project.document_id.to_string() {
             let (definitions, assets) = transfer::stage(self, &mut data)?;

@@ -5,7 +5,7 @@ use super::prelude::*;
 const OWNER: &str = "#1552";
 const PROFILE_TESTS: &[&str] = &["publish_profile_edits_undo_and_redo"];
 const PROFILE: ValueType = ValueType::Json {
-    schema: "project.schema.json#/$defs/PublishProfile",
+    schema: "project.schema.json#/$defs/ReaderPublishProfile",
 };
 const PROFILE_ID: Parameter = arg(
     "profile_id",
