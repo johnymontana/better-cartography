@@ -272,3 +272,25 @@ fn grid_light_changes_only_unlit_color_and_stays_fixed_when_heading_or_height_ch
     };
     assert_eq!(&*flat.colors(|| false).unwrap(), flat.rgba);
 }
+
+#[test]
+fn transient_navigation_preserves_heading_and_reverses_ground_pan() {
+    let initial = camera();
+    let overhead = initial.navigate(0., 0., -90., 20., 1.).unwrap();
+    close(overhead.heading_deg, 270.);
+    close(overhead.depression_deg, 90.);
+    let tilted = overhead.navigate(0., 0., 0., -65., 2.).unwrap();
+    close(tilted.width_m, 1.);
+    let moved = tilted.navigate(0.5, 0.25, 0., 0., 1.).unwrap();
+    close(
+        moved.target_e_m,
+        tilted.target_e_m - 0.25 / 25f64.to_radians().sin(),
+    );
+    close(moved.target_n_m, tilted.target_n_m - 0.5);
+    let back = moved.navigate(-0.5, -0.25, 90., 65., 0.5).unwrap();
+    close(back.target_e_m, initial.target_e_m);
+    close(back.target_n_m, initial.target_n_m);
+    close(back.heading_deg, initial.heading_deg);
+    assert!(back.navigate(0., 0., 0., 0., 0.).is_err());
+    assert!(back.navigate(f64::NAN, 0., 0., 0., 1.).is_err());
+}

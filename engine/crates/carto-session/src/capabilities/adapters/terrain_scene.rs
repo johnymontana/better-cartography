@@ -13,7 +13,28 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     use super::terrain::{existing, request_of};
     use crate::scene_surface::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose};
     let id = a.str("scene_id")?;
-    let pose = if a.opt_bool("tilted")?.unwrap_or(false) {
+    let pixel = match (a.opt::<u32>("pick_x")?, a.opt::<u32>("pick_y")?) {
+        (Some(x), Some(y)) => Some((x, y)),
+        (None, None) => None,
+        _ => {
+            return Err(a.refuse(
+                "pick_x",
+                "missing_target",
+                "Provide both pixel coordinates.".into(),
+            ));
+        }
+    };
+    let tilted = a.opt_bool("tilted")?;
+    let pose = if let Some(camera) = a.opt("camera")? {
+        if tilted.is_some() {
+            return Err(a.refuse(
+                "tilted",
+                "conflict",
+                "Choose either a camera or the tilt preset.".into(),
+            ));
+        }
+        PreviewPose::Custom(camera)
+    } else if tilted.unwrap_or(false) {
         PreviewPose::Tilted
     } else {
         PreviewPose::Overhead
@@ -28,6 +49,7 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         serde_json::json!({
             "job_id":job.as_str(), "scene_id":id, "revision":rev,
             "width":PREVIEW_WIDTH,"height":PREVIEW_HEIGHT,"camera":frame.camera,
+            "hit":pixel.and_then(|(x,y)|image.pick(x,y)),
             "triangles":image.triangles(),"backend":image.backend(),"warning":image.warning(),
         }),
         format!(

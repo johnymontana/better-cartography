@@ -23,6 +23,44 @@ pub struct SceneCamera {
 }
 
 impl SceneCamera {
+    /// Pan uses drag displacement divided by viewport width on both axes.
+    /// Invert the ground-plane projection at the current heading and pitch.
+    /// Orbit and zoom leave the physical pivot and target unchanged.
+    pub fn navigate(
+        &self,
+        pan_right: f64,
+        pan_down: f64,
+        orbit_deg: f64,
+        pitch_deg: f64,
+        zoom: f64,
+    ) -> Result<Self, String> {
+        self.validate()?;
+        if ![pan_right, pan_down, orbit_deg, pitch_deg, zoom]
+            .iter()
+            .all(|v| v.is_finite())
+            || zoom <= 0.
+        {
+            return Err("Use finite movement and a positive zoom.".into());
+        }
+        let (s, c) = self.heading_deg.to_radians().sin_cos();
+        let right = -self.width_m * pan_right;
+        let forward = self.width_m * pan_down / self.depression_deg.to_radians().sin();
+        let mut heading = (self.heading_deg + orbit_deg).rem_euclid(360.);
+        if heading == 360. {
+            heading = 0.;
+        }
+        let next = Self {
+            heading_deg: heading,
+            depression_deg: (self.depression_deg + pitch_deg).clamp(10., 90.),
+            width_m: self.width_m / zoom,
+            target_e_m: self.target_e_m + right * c + forward * s,
+            target_n_m: self.target_n_m - right * s + forward * c,
+            ..*self
+        };
+        next.validate()?;
+        Ok(next)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if ![
             self.target_e_m,
