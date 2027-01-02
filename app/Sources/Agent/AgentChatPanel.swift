@@ -65,6 +65,10 @@ struct AgentChatPanel: View {
                         if returnToAsk != nil || model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
             }
+            if let guide = model.hike, !model.busy {
+                AgentHikingGuideView(guide: guide, document: document, chat: model)
+                    .id(guide.origin.originalEventID)
+            }
             if let chain = model.visitor, !model.busy {
                 VisitorPageProgress(chain: chain, model: model, document: document)
             }

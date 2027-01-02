@@ -117,6 +117,201 @@ struct AgentMapPlanTests {
         }
     }
 
+    @Test func hikingDeliveryRequiresTheConfirmedProofEvenWhenAnotherPageIsCurrent() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let defaults = try #require(UserDefaults(suiteName: "HikePages-\(UUID())"))
+        let layout = LayoutWorkspaceModel(document: document, defaults: defaults)
+        let first = try #require(layout.addPage(.a4, landscape: false))
+        let other = try #require(layout.addPage(.a4, landscape: true))
+        layout.select(first.id)
+        let confirmation = UUID()
+        let revision = document.engine.revision()
+        let proof = AgentHikingGuide.PDFProof(runID: confirmation, pageID: first.id, revision: revision)
+        #expect(proof.matches(confirmation: confirmation, page: first.id, revision: revision, format: "pdf"))
+        #expect(!proof.matches(confirmation: nil, page: first.id, revision: revision, format: "pdf"))
+        #expect(!proof.matches(confirmation: UUID(), page: first.id, revision: revision, format: "pdf"))
+        #expect(!proof.matches(confirmation: confirmation, page: first.id, revision: revision, format: "png"))
+
+        // Preparation can observe a different page without a revision change.
+        layout.select(other.id)
+        let target = LayoutTarget(pageID: layout.selectedPageID)
+        #expect(target.stillTargets(other.id, selection: layout.selectedPageID))
+        #expect(document.engine.revision() == revision)
+        #expect(!proof.matches(confirmation: confirmation, page: other.id, revision: revision, format: "pdf"))
+
+        // A new preflight can also resolve the original page after an edit.
+        layout.select(first.id)
+        try #require(layout.apply(.rename("Revised hiking page"), to: first.id, actionName: "Rename Page"))
+        let edited = document.engine.revision()
+        #expect(edited > revision)
+        #expect(!proof.matches(confirmation: confirmation, page: first.id, revision: edited, format: "pdf"))
+    }
+
+    @Test(arguments: [false, true])
+    func hikingInputsNeedHumanChoicesAndTrackEditsIndependently(westShore: Bool) async throws {
+        let scope = try #require(ConversationFixtureScope.current)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Hike-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        scope.own(root)
+        let defaults = try #require(UserDefaults(suiteName: "Hike-\(UUID())"))
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let document = MapDocument()
+        defer { document.close() }
+        let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
+        scope.whenQuiescent { session.forget() }
+        let backend = NativeAgentChatBackend(document: document, session: session, settings: settings)
+        let chat = AgentChatModel(backend: backend)
+        try #require(document.installChatPresentationForTesting(chat))
+        chat.composer = "Make a hiking map for this valley with trails, landmarks, contour lines and a key. I want a printable page."
+        chat.submitComposer()
+        try await settle(chat)
+        let initial = try #require(chat.mapBrief)
+        #expect(initial.offersHikingGuide && !initial.hikingReady)
+        var explicit = initial
+        let request = "Make a hiking map of Jenny Lake for students with trails, landmarks, contours and a legend"
+        explicit.request = MapBriefRequest(humanRequest: request + " as a PDF")
+        #expect(explicit.hikingReady)
+        explicit.request = MapBriefRequest(humanRequest: request + " as an A4 landscape PDF")
+        #expect(explicit.hikingReady)
+        for output in ["A3 PDF", "A5 printable PDF", "A4 or A3 PDF", "printable PNG", "SVG"] {
+            explicit.request = MapBriefRequest(humanRequest: request + " as an " + output)
+            #expect(!explicit.offersHikingGuide)
+        }
+        chat.startHike(initial, document: document)
+        #expect(chat.hike == nil)
+        var edited = initial.request
+        edited.area = westShore ? "Jenny Lake west shore" : "Fictional Valley"
+        edited.audience = "Cartography students"
+        edited.chooseFormat(.pdf)
+        chat.updateBrief(edited)
+        chat.startHike(try #require(chat.mapBrief), document: document)
+        let guide = try #require(chat.hike)
+        #expect(!guide.complete && guide.inputs.isEmpty)
+        await chat.hikingStep(.pdf, guide: guide, document: document)
+        #expect(!chat.busy && guide.message != nil)
+        #expect(document.engine.jobList().isEmpty, "Requesting a PDF before checking inputs must start no job")
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+        let prefix = westShore ? "testdata/hiking/" : "evals/skills/data/hiking-"
+        if westShore {
+            try #require(document.performEngineEdit("Choose UTM 12N") { try $0.setCrs(crs: "EPSG:26912") })
+        }
+        var ids: [String] = []
+        for file in ["trails", "landmarks"] {
+            let imported = document.performEngineEdit("Import", changesSchema: true, onError: { Issue.record($0) }) { engine in
+                let layer = try engine.importVector(path: repo.appending(path: "\(prefix)\(file).geojson").path, name: "Untrusted")
+                ids.append(layer.id)
+                return true
+            }
+            try #require(imported)
+        }
+        // Engine.importVector records even synchronous fixture imports.
+        // The subsequent guide checks must neither import again nor export.
+        let imports = document.engine.jobList()
+        let importIDs = Set(imports.map(\.id))
+        #expect(imports.count == 2 && importIDs.count == 2)
+        #expect(imports.allSatisfy { $0.operationId == "data.vector.import" && $0.state == .completed })
+        let trailCount: Int64 = westShore ? 11 : 2
+        #expect(try document.engine.describeLayer(layerId: ids[0]).rowCount == trailCount)
+        #expect(try document.engine.describeLayer(layerId: ids[1]).rowCount == 3)
+        document.state.selectedLayerIDs = [ids[1]]
+        await guide.check(.trails, document: document, chat: chat)
+        #expect(guide.inputs.isEmpty && guide.message != nil)
+        await guide.check(.sites, document: document, chat: chat)
+        document.state.selectedLayerIDs = [ids[0]]
+        await guide.check(.trails, document: document, chat: chat)
+        #expect(guide.inputs[.trails]?.id == ids[0] && guide.inputs[.sites]?.id == ids[1])
+        await guide.check(.contours, document: document, chat: chat)
+        #expect(guide.inputs[.contours] == nil)
+        #expect(Set(document.engine.jobList().map(\.id)) == importIDs)
+        if westShore {
+            try await checkWestShoreElevation(repo, document: document, guide: guide, chat: chat)
+        }
+        let changed = document.performEngineEdit("Edit trail") { try $0.setLayerOpacity(id: ids[0], opacity: 0.65) }
+        try #require(changed)
+        await guide.check(document: document, chat: chat)
+        #expect(guide.inputs[.trails] == nil && guide.inputs[.sites]?.id == ids[1])
+        if westShore {
+            #expect(!guide.complete && guide.inputs[.elevation] != nil && guide.inputs[.contours] != nil)
+            try await checkReplacedElevation(repo, document: document, guide: guide, chat: chat)
+        }
+        chat.newConversation()
+        #expect(chat.hike == nil)
+        await chat.hikingStep(.catalog, guide: guide, document: document)
+        #expect(!chat.busy && chat.workflow == nil)
+    }
+
+    private func checkWestShoreElevation(_ repo: URL, document: MapDocument,
+                                         guide: AgentHikingGuide, chat: AgentChatModel) async throws {
+        let dem = GuidedTerrainReview(document: document, file: repo.appending(path: "testdata/hiking/elevation.tif"))
+        dem.unit = "metres" // The 3DEP source declares NAVD88 metres outside the TIFF.
+        await dem.inspect()?.value
+        let info = try #require(dem.inspection?.info)
+        #expect(info.width == 96 && info.height == 72 && info.verticalUnit == .metres)
+        #expect(info.horizontalCrs?.contains("4269") == true)
+        dem.processingCRS = "EPSG:26912"
+        dem.resolution = "30"
+        dem.confirmed = true
+        await dem.prepare()?.value
+        try #require(dem.prepared != nil, "\(dem.problem ?? "Missing west shore grid")")
+        await dem.add()?.value
+        await guide.check(.elevation, document: document, chat: chat)
+        let source = try #require(guide.inputs[.elevation]?.id)
+        let plan = try #require(ContourPlan("Add 20 m contours with each fifth line emphasized"))
+        let run = TerrainVectorRecipeRun()
+        await run.run(.contours(plan.options(source)), in: document)?.value
+        let count = try #require(run.featureCount)
+        try #require(run.add(to: document, name: "Contours", action: "Generate Contours"))
+        await guide.check(.contours, document: document, chat: chat)
+        let lines = try #require(guide.inputs[.contours]?.id)
+        _ = try AgentContourReview.verify(document.engine, layer: lines, source: source, plan: plan, count: count)
+        let index = try document.engine.queryTable(layerId: lines, query: .init(offset: 0, limit: 1,
+            sort: nil, filter: "is_index AND elevation_m = 2200"))
+        #expect(index.total > 0 && guide.complete)
+    }
+
+    private func checkReplacedElevation(_ repo: URL, document: MapDocument,
+                                        guide: AgentHikingGuide, chat: AgentChatModel) async throws {
+        let engine = document.engine
+        let source = try #require(guide.inputs[.elevation]?.id)
+        let lines = try #require(guide.inputs[.contours]?.id)
+        let sites = try #require(guide.inputs[.sites])
+        // Change the test interpretation of the untagged TIFF, keeping the
+        // grid and layer ID identical. The old lines still record metre heights.
+        let replacement = TerrainSourceSpec(location: .linkedFile(path: repo.appending(path: "testdata/hiking/elevation.tif").path),
+            band: 1, assumeHorizontalCrs: nil, assumeVerticalUnit: .internationalFeet, attribution: "")
+        let report = try CatalogJSON.decode(TerrainSourceConflicts.self,
+            from: engine.terrainSourceConflictsForSpecs(layerId: source, sources: [replacement]))
+        #expect(report.currentDerivedLayerIDs.contains(lines))
+        let options = TerrainReplacementOptions(sources: [replacement], fromLayerId: nil, copyIntoMap: false,
+            accept: report.conflicts.filter(\.blocking).map(\.code))
+        let operation = try engine.beginTerrainSourceReplacement(layerId: source, options: options, control: TerrainOperationControl())
+        let prepared = try await Task.detached { try operation.prepare() }.value
+        let replaced = document.performEngineEdit("Replace DEM", onError: { Issue.record($0) }) { engine in
+            let layer = try engine.commitPreparedTerrainSource(prepared: prepared)
+            #expect(layer.id == source)
+            return true
+        }
+        try #require(replaced)
+        document.state.selectedLayerIDs = [source]
+        await guide.check(.elevation, document: document, chat: chat)
+        try #require(guide.inputs[.elevation]?.id == source)
+        #expect(guide.inputs[.sites] == sites && guide.inputs[.contours] == nil)
+        document.state.selectedLayerIDs = [lines]
+        #expect(try engine.terrainVectorLineage(layerId: lines)?.sourceLayerId == source)
+        await guide.check(.contours, document: document, chat: chat)
+        #expect(guide.inputs[.contours] == nil && guide.message?.contains("earlier DEM") == true)
+        let plan = try #require(ContourPlan("Add 20 m contours with each fifth line emphasized"))
+        #expect(throws: (any Error).self) { _ = try AgentContourReview.evidence(source, plan: plan, engine: engine) }
+        let hidden = document.performEngineEdit("Keep old contours hidden", onError: { Issue.record($0) }) { engine in
+            try engine.setLayerVisibility(id: lines, visible: false)
+            return true
+        }
+        try #require(hidden)
+        _ = try AgentContourReview.evidence(source, plan: plan, engine: engine)
+    }
+
     @MainActor private final class VisitorPreparation {
         var interrupt: () -> Void = {}
         var entered = false

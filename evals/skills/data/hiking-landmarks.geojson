@@ -1,0 +1,9 @@
+{
+  "type":"FeatureCollection",
+  "name":"Landmarks",
+  "features":[
+    {"type":"Feature","properties":{"name":"Trailhead","site_id":"P1","source":"Fictional Valley CC0"},"geometry":{"type":"Point","coordinates":[-99.99932,40.49612]}},
+    {"type":"Feature","properties":{"name":"Fork","site_id":"P2","source":"Fictional Valley CC0"},"geometry":{"type":"Point","coordinates":[-99.99771,40.49756]}},
+    {"type":"Feature","properties":{"name":"Lookout","site_id":"P3","source":"Fictional Valley CC0"},"geometry":{"type":"Point","coordinates":[-99.99657,40.49949]}}
+  ]
+}

@@ -145,7 +145,7 @@ python3() {
         with tempfile.TemporaryDirectory(prefix="smoke launch ") as directory:
             root = Path(directory)
             (root / "evidence").mkdir()
-            for name, count, overrides in [("Stop", 1, stop), ("Smoke", 47, full)]:
+            for name, count, overrides in [("Stop", 1, stop), ("Smoke", 49, full)]:
                 data = dict(result="Passed", totalTestCount=count, expectedFailures=0,
                             passedTests=count, failedTests=0, skippedTests=0)
                 data.update(overrides or {})
@@ -184,7 +184,7 @@ python3() {
 
     def test_relaunch_requires_completed_resume_and_full_results(self):
         for fault in ["resume-build", "resume-tool", "no-bundle", "absent", "wrong", "report",
-                      {"passedTests": 46}, {"skippedTests": 1}]:
+                      {"passedTests": 48}, {"skippedTests": 1}]:
             with self.subTest(fault=fault):
                 args = {"full": fault} if isinstance(fault, dict) else {"fault": fault}
                 run, calls, log, _ = self.run_transfer(**args)
