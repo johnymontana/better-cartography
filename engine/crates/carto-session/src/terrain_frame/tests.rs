@@ -91,8 +91,14 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         return insert_args(page, &spec, s.revision());
     }
     let frame = s.add_terrain_frame(page, spec, s.revision()).unwrap();
+    if matches!(
+        row,
+        "art.terrain_frame.check_labels" | "art.terrain_frame.set_label"
+    ) {
+        return crate::scene_labels::tests::context_args(s, &frame, row);
+    }
     if row == "art.terrain_frame.check_routes" {
-        let feature = crate::scene_surface::scene_routes::tests::add_route(s, &frame.scene_id);
+        let feature = crate::scene_routes::tests::add_route(s, &frame.scene_id);
         return json!({"art_id":frame.art_id, "feature_ids":[feature], "expected_revision":s.revision()});
     }
     if row == "art.terrain_frame.preview_cameras" {

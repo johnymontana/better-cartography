@@ -3717,7 +3717,7 @@ pub use art::{
     AddArt, AddPage, ArtPatch, DEFAULT_STROKE_WIDTH_PT, FontPatch, PagePatch, RemoveArt,
     RemovePage, SetArt, SetArtLock, SetPage,
 };
-pub use terrain_frame::SetTerrainFrame;
+pub use terrain_frame::{SetTerrainFrame, SetTerrainLabel};
 
 mod page_lifecycle;
 pub use page_lifecycle::{MovePage, SetFrameScopes};

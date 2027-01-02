@@ -66,21 +66,27 @@ impl From<session::VisibilityCounts> for SceneVisibilityCounts {
     }
 }
 
+impl From<session::Visibility> for SceneVisibility {
+    fn from(v: session::Visibility) -> Self {
+        use session::Visibility;
+        match v {
+            Visibility::Clear => Self::Clear,
+            Visibility::Occluded => Self::Occluded,
+            Visibility::Outside => Self::Outside,
+            Visibility::Unknown => Self::Unknown,
+            Visibility::Borderline => Self::Borderline,
+        }
+    }
+}
+
 impl From<session::SceneAnchorReview> for SceneAnchorReview {
     fn from(v: session::SceneAnchorReview) -> Self {
-        use session::Visibility;
         Self {
             feature_id: v.feature_id,
             easting_m: v.easting_m,
             northing_m: v.northing_m,
             derived: v.derived,
-            status: match v.status {
-                Visibility::Clear => SceneVisibility::Clear,
-                Visibility::Occluded => SceneVisibility::Occluded,
-                Visibility::Outside => SceneVisibility::Outside,
-                Visibility::Unknown => SceneVisibility::Unknown,
-                Visibility::Borderline => SceneVisibility::Borderline,
-            },
+            status: v.status.into(),
             x: v.x,
             y: v.y,
             area: v.area.map(Into::into),

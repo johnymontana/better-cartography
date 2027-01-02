@@ -900,6 +900,7 @@ impl crate::Session {
     }
 }
 /// Retains the coherent managed root while the native prepared snapshot is in use.
+#[derive(Clone)]
 pub(crate) struct PreparedTerrainSources {
     pub sources: PreparedElevationSources,
     _store: TerrainAssetStore,

@@ -931,6 +931,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             || item.action == #selector(addNorthArrow(_:)) { return canAddLegend }
         if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
         if item.action == #selector(insertTerrainFrame(_:)) { return canInsertTerrainFrame }
+        if item.action == #selector(reviewTerrainLabels(_:)) {
+            return isLayoutVisible && layoutWorkspace?.model.canReviewLettering == true
+        }
         if item.action == #selector(requireTerrainFeatures(_:)) || item.action == #selector(reviewTerrainRoutes(_:)) {
             return isLayoutVisible && layoutWorkspace?.model.canRequireFeatures == true
         }

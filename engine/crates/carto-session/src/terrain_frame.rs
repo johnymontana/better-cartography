@@ -226,6 +226,7 @@ impl Session {
             scene_id: scene.id,
             view_id,
             camera_override,
+            labels: Vec::new(),
         };
         let mut node = ArtNode::new("Terrain Frame", kind);
         node.transform[4] = frame.x;
@@ -249,6 +250,7 @@ impl Session {
             w,
             h,
             camera_override,
+            ..
         } = record.node.kind
         else {
             return Err(problem("/art_id", "type", "Choose a terrain frame."));

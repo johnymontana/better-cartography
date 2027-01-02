@@ -45,6 +45,8 @@ mod terrain;
 pub use scene_camera::*;
 mod scene_compare;
 pub use scene_compare::*;
+mod scene_labels;
+pub use scene_labels::*;
 mod scene_routes;
 pub use scene_routes::*;
 mod scene_preview;

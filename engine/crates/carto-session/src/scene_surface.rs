@@ -195,6 +195,7 @@ mod preview;
 mod refinement;
 pub(crate) mod route;
 pub mod scene_compare;
+pub mod scene_labels;
 pub mod scene_routes;
 pub(crate) mod visibility;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
@@ -206,6 +207,8 @@ enum SurfaceTask {
     Preview,
     Compare,
     Routes,
+    Labels,
+    Page,
     Build {
         clip: Bbox,
         probe: bool,
@@ -406,7 +409,13 @@ impl Session {
             self.capture_scene_appearance(inputs, document)?
         };
         let features = if vectors {
-            self.capture_scene_features(inputs)?
+            let held = match &task {
+                SurfaceTask::Labels | SurfaceTask::Page => {
+                    scene_labels::held_features(&self.project, scene)
+                }
+                _ => Default::default(),
+            };
+            self.capture_scene_features(inputs, held)?
         } else {
             None
         };
@@ -458,6 +467,12 @@ impl Session {
                 "Inspect terrain routes",
                 true,
             ),
+            SurfaceTask::Labels => (
+                "art.terrain_frame.check_labels",
+                "Review terrain lettering",
+                true,
+            ),
+            SurfaceTask::Page => ("terrain.scene.get_surface", "Prepare terrain frame", false),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)

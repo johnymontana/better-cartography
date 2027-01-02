@@ -208,35 +208,7 @@ impl Session {
     ) -> Result<(), SessionError> {
         let id = self.existing_art(art_id)?;
         self.check_art_unlocked(id)?;
-        let issue = || {
-            problem(
-                "/art_id",
-                "clip",
-                "Use a visible terrain frame fully inside the page with no group clip or mask.",
-            )
-        };
-        let chain = self.project.art_chain(id).ok_or_else(issue)?;
-        if chain.iter().any(|n| {
-            !n.visible
-                || matches!(
-                    &n.kind,
-                    ArtKind::Group { clip: Some(_), .. } | ArtKind::Group { mask: Some(_), .. }
-                )
-        }) {
-            return Err(issue());
-        }
-        let page = self
-            .project
-            .art_location(id)
-            .and_then(|p| self.project.page(p.page))
-            .ok_or_else(issue)?;
-        let world = self.project.world_transform(id).ok_or_else(issue)?;
-        let [left, top, right, bottom] =
-            carto_core::art::transformed_box(&world, [0., 0., width, height]);
-        if left < 0. || top < 0. || right > page.size_pt[0] || bottom > page.size_pt[1] {
-            return Err(issue());
-        }
-        Ok(())
+        check_frame_clip(&self.project, id, width, height)
     }
 
     pub fn finish_scene_comparison(
@@ -254,6 +226,42 @@ impl Session {
         self.finish_scene_surface(surface)?;
         Ok(prepared.report)
     }
+}
+
+pub(super) fn check_frame_clip(
+    project: &carto_core::Project,
+    id: carto_core::ArtId,
+    width: f64,
+    height: f64,
+) -> Result<(), SessionError> {
+    let issue = || {
+        problem(
+            "/art_id",
+            "clip",
+            "Use a visible terrain frame fully inside the page with no group clip or mask.",
+        )
+    };
+    let chain = project.art_chain(id).ok_or_else(issue)?;
+    if chain.iter().any(|n| {
+        !n.visible
+            || matches!(
+                &n.kind,
+                ArtKind::Group { clip: Some(_), .. } | ArtKind::Group { mask: Some(_), .. }
+            )
+    }) {
+        return Err(issue());
+    }
+    let page = project
+        .art_location(id)
+        .and_then(|p| project.page(p.page))
+        .ok_or_else(issue)?;
+    let world = project.world_transform(id).ok_or_else(issue)?;
+    let [left, top, right, bottom] =
+        carto_core::art::transformed_box(&world, [0., 0., width, height]);
+    if left < 0. || top < 0. || right > page.size_pt[0] || bottom > page.size_pt[1] {
+        return Err(issue());
+    }
+    Ok(())
 }
 
 impl SceneComparisonSnapshot {

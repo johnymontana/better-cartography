@@ -5310,6 +5310,14 @@
                 }
               ]
             },
+            "labels": {
+              "description": "Page lettering and its own reviewed anchors never follow edits\nto another placement of the same view.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TerrainLabel"
+              },
+              "maxItems": 64
+            },
             "type": {
               "type": "string",
               "const": "terrain_frame"
@@ -6011,6 +6019,208 @@
         "width_m",
         "pivot_m",
         "exaggeration"
+      ]
+    },
+    "TerrainLabel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Scoped to a single placement. A copied frame has its own edit history.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "scene_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "feature_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "geometry_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_version": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "anchor_m": {
+          "description": "Easting and northing in the original scene's metre grid.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "priority": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "baseline_pt": {
+          "description": "Left baseline in local frame points, before the page transform.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "leader": {
+          "description": "Desired leader, independent of its approval or current visibility.",
+          "type": "boolean"
+        },
+        "bend_pt": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "approved_anchor_pt": {
+          "description": "Keep the old endpoint for comparison while approval is stale.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reviewed_pose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScenePose"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewed_size_pt": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "reviewed_generation": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scene_id",
+        "feature_id",
+        "layer_id",
+        "key_column",
+        "key",
+        "geometry_hash",
+        "source_version",
+        "anchor_m",
+        "text",
+        "priority",
+        "pinned",
+        "suppressed",
+        "leader",
+        "reviewed_size_pt",
+        "reviewed_generation"
+      ]
+    },
+    "ScenePose": {
+      "type": "object",
+      "properties": {
+        "camera": {
+          "$ref": "#/$defs/SceneCamera"
+        },
+        "crop": {
+          "description": "None follows the scene crop. Otherwise a strict subregion in grid metres.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_colors": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "camera",
+        "show_colors"
+      ]
+    },
+    "Bbox": {
+      "description": "Axis-aligned bounding box in the units of whatever CRS it belongs to.",
+      "type": "object",
+      "properties": {
+        "min_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_y": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_x": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "min_x",
+        "min_y",
+        "max_x",
+        "max_y"
       ]
     },
     "GroupMask": {

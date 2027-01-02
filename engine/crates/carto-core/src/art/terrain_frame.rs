@@ -1,12 +1,14 @@
 //! A terrain frame is a one-way link. Opening a file keeps an unresolved
 //! link for repair. New links require the exact view in its owning scene.
 use super::{ArtError, ArtField, ArtKind, ArtNode, MAX_ART_EXTENT_PT, group};
+mod label;
 use crate::{
     Project, SceneId,
     command::CommandError,
     scene_mesh::SceneCamera,
     scene_view::{ScenePose, SceneView, SceneViewId},
 };
+pub use label::{LABEL_HALO, LABEL_HALO_PT, LABEL_INK, LABEL_SIZE_PT, LABEL_WEIGHT, TerrainLabel};
 
 pub(super) fn validate(
     w: f64,
@@ -14,6 +16,7 @@ pub(super) fn validate(
     scene: SceneId,
     view: SceneViewId,
     camera: Option<SceneCamera>,
+    labels: &[TerrainLabel],
 ) -> Result<(), ArtError> {
     if ![w, h]
         .into_iter()
@@ -35,7 +38,7 @@ pub(super) fn validate(
             .validate()
             .map_err(|e| ArtError::new(ArtField::CameraOverride, e))?;
     }
-    Ok(())
+    label::validate(labels).map_err(|e| ArtError::new(ArtField::TerrainLabels, e))
 }
 
 fn saved<'a>(project: &'a Project, kind: &ArtKind) -> Result<&'a SceneView, String> {

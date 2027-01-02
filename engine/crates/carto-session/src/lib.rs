@@ -73,6 +73,7 @@ pub mod scene_probe;
 pub mod scene_profile;
 pub mod scene_repair;
 pub mod scene_surface;
+pub(crate) use scene_surface::{scene_compare, scene_labels, scene_routes};
 pub mod scene_transfer;
 pub mod scene_view;
 pub mod terrain;

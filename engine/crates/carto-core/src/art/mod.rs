@@ -491,6 +491,11 @@ pub enum ArtKind {
         view_id: crate::scene_view::SceneViewId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         camera_override: Option<crate::scene_mesh::SceneCamera>,
+        /// Page lettering and its own reviewed anchors never follow edits
+        /// to another placement of the same view.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 64))]
+        labels: Vec<terrain_frame::TerrainLabel>,
     },
     /// A group ([`group`], #855): child nodes, bottom first, each placed in
     /// the group's own space by its transform. It has no fill or stroke of
@@ -724,6 +729,7 @@ pub enum ArtField {
     SceneId,
     ViewId,
     CameraOverride,
+    TerrainLabels,
     /// A scale bar's units (#853).
     Units,
     /// A scale bar's segments (#853).
@@ -875,6 +881,7 @@ impl ArtField {
             ArtField::SceneId => "scene_id",
             ArtField::ViewId => "view_id",
             ArtField::CameraOverride => "camera_override",
+            ArtField::TerrainLabels => "labels",
             ArtField::Units => "units",
             ArtField::Segments => "segments",
             ArtField::LengthHintPt => "length_hint_pt",
@@ -1104,8 +1111,12 @@ impl ArtNode {
     }
 
     pub(crate) fn required_reader(&self) -> u32 {
-        if matches!(self.kind, ArtKind::TerrainFrame { .. }) {
-            return crate::project::TERRAIN_FRAME_SCHEMA_VERSION;
+        if let ArtKind::TerrainFrame { labels, .. } = &self.kind {
+            return if labels.is_empty() {
+                crate::project::TERRAIN_FRAME_SCHEMA_VERSION
+            } else {
+                crate::project::TERRAIN_LABEL_SCHEMA_VERSION
+            };
         }
         if self.route_profile.is_some() {
             return crate::project::PROFILE_SCHEMA_VERSION;
@@ -1447,7 +1458,8 @@ impl ArtKind {
                 scene_id,
                 view_id,
                 camera_override,
-            } => terrain_frame::validate(*w, *h, *scene_id, *view_id, *camera_override),
+                labels,
+            } => terrain_frame::validate(*w, *h, *scene_id, *view_id, *camera_override, labels),
             ArtKind::Attribution {
                 text_style,
                 anchor,
