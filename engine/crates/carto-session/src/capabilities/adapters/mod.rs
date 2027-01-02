@@ -41,6 +41,7 @@ mod art_frame_tests;
 mod art_mask;
 #[cfg(test)]
 mod art_mask_tests;
+mod art_terrain_frame;
 // Groups of page artwork (#855).
 mod art_group;
 #[cfg(test)]
@@ -211,6 +212,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     art::HANDLERS,
     art_path::HANDLERS,
     art_frame::HANDLERS,
+    art_terrain_frame::HANDLERS,
     page_export::HANDLERS,
     print_delivery::HANDLERS,
     art_select::HANDLERS,

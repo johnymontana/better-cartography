@@ -1,0 +1,378 @@
+use super::*;
+use crate::{
+    FramePatch, PageSpec, TransformOp, TransformRequest,
+    capabilities::conformance::assert_inspect_matches,
+    invoke::{InvokeRequest, Outcome},
+    scene_links::SceneLinkEdit,
+    terrain::test_support::{gradient_geotiff, import_spec, read_control, terrain_session},
+};
+use carto_core::scene_view::ViewEdit;
+use serde_json::{Value, json};
+
+fn pose(heading_deg: f64) -> ScenePose {
+    ScenePose {
+        camera: SceneCamera {
+            target_e_m: 2_600_080.,
+            target_n_m: 1_199_920.,
+            target_h_m: 75.,
+            heading_deg,
+            depression_deg: 35.,
+            width_m: 225.,
+            pivot_m: 0.,
+            exaggeration: 1.,
+        },
+        crop: None,
+        show_colors: true,
+    }
+}
+
+fn scene_frame(s: &mut Session, layer: &str) -> TerrainFrameSpec {
+    let scene_id = s
+        .create_terrain_scene(layer, "Guide", None, None, s.revision())
+        .unwrap()
+        .scene_id;
+    let view_id = s
+        .edit_scene_view(
+            &scene_id,
+            ViewEdit::Save {
+                name: "West".into(),
+                pose: pose(0.),
+            },
+            s.revision(),
+        )
+        .unwrap()
+        .unwrap();
+    TerrainFrameSpec {
+        x: 80.,
+        y: 100.,
+        width: 200.,
+        height: 120.,
+        scene_id,
+        view_id,
+        copy_map_id: None,
+    }
+}
+
+fn page(s: &mut Session) -> String {
+    s.add_page(PageSpec {
+        name: None,
+        size_pt: [600., 800.],
+        margins_pt: None,
+        bleed_pt: None,
+        index: None,
+    })
+    .unwrap()
+    .id
+    .to_string()
+}
+
+fn insert_args(page: &str, frame: &TerrainFrameSpec, revision: u64) -> Value {
+    json!({"page_id":page,"at_pt":[frame.x,frame.y],"size_pt":[frame.width,frame.height],
+        "scene_id":frame.scene_id,"view_id":frame.view_id,"expected_revision":revision})
+}
+
+fn edit_args(frame: &TerrainFrameInfo, revision: u64) -> Value {
+    json!({"art_id":frame.art_id,"scene_id":frame.scene_id,"view_id":frame.view_id,
+        "camera_override":pose(135.).camera,"expected_revision":revision})
+}
+
+/// Add real, resolvable scene/view IDs to the shared page context fixture.
+pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, row: &str) -> Value {
+    let path = dir.join("frame.tif");
+    gradient_geotiff(&path);
+    let prepared = s
+        .snapshot_terrain_import(import_spec(&path), read_control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let layer = s.commit_terrain_import(prepared, "Surface").unwrap();
+    let spec = scene_frame(s, &layer.id);
+    if row == "art.terrain_frame.add" {
+        return insert_args(page, &spec, s.revision());
+    }
+    let frame = s.add_terrain_frame(page, spec, s.revision()).unwrap();
+    if row == "art.terrain_frame.get" {
+        json!({"art_id":frame.art_id})
+    } else {
+        edit_args(&frame, s.revision())
+    }
+}
+
+#[test]
+fn terrain_frame_rows_share_views_and_undo_one_gesture() {
+    let (_dir, mut s, layer) = terrain_session();
+    let page = page(&mut s);
+    let mut spec = scene_frame(&mut s, &layer);
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let request = InvokeRequest::new(
+        "art.terrain_frame.add",
+        insert_args(&page, &spec, s.revision()),
+    );
+    let outcome = s.invoke_agent_controlled(&run, request.clone());
+    let Outcome::Success { result, .. } = outcome else {
+        panic!("{outcome:?}")
+    };
+    let art = result["art_id"].as_str().unwrap();
+    let first = s.terrain_frame(art).unwrap();
+    assert_eq!(json!(first), result);
+    assert!(matches!(s.invoke(request), Outcome::StaleRevision { .. }));
+    s.take_change_events();
+    assert_inspect_matches(
+        &mut s,
+        "art.terrain_frame.get",
+        json!({"art_id":art}),
+        json!(first),
+    );
+    spec.x += 250.;
+    let second = s
+        .add_terrain_frame(&page, spec.clone(), s.revision())
+        .unwrap();
+    let update = InvokeRequest::new("art.terrain_frame.set", edit_args(&first, s.revision()));
+    let mut before = s.project().clone();
+    let changed = s.invoke_agent_controlled(&run, update);
+    assert!(matches!(changed, Outcome::Success { .. }), "{changed:?}");
+    assert_eq!(s.terrain_frame(art).unwrap().pose, Some(pose(135.)));
+    s.undo().unwrap();
+    // Both applying and undoing the camera change invalidate older drafts.
+    before.revision += 2;
+    assert_eq!(s.project(), &before);
+    s.redo().unwrap();
+    let mut next = pose(45.);
+    next.show_colors = false;
+    let id = SceneViewSummary::parse_id(&spec.view_id).unwrap();
+    s.edit_scene_view(
+        &spec.scene_id,
+        ViewEdit::Update { id, pose: next },
+        s.revision(),
+    )
+    .unwrap();
+    assert_eq!(s.terrain_frame(&second.art_id).unwrap().pose, Some(next));
+    let fork = s.terrain_frame(art).unwrap();
+    assert_eq!(
+        fork.pose,
+        Some(ScenePose {
+            camera: pose(135.).camera,
+            ..next
+        })
+    );
+    assert!(fork.local_camera);
+    let linked = s.scene_views(&spec.scene_id).unwrap();
+    assert!(linked.views[0].consumers.iter().any(|c| c.id == art));
+    assert!(
+        linked.views[0]
+            .consumers
+            .iter()
+            .any(|c| c.id == second.art_id)
+    );
+    assert_eq!(s.scene_references(&spec.scene_id).unwrap().frames.len(), 2);
+    let reset = s
+        .set_terrain_frame(art, &spec.scene_id, &spec.view_id, None, s.revision())
+        .unwrap();
+    assert_eq!(reset.pose, Some(next));
+    assert!(!reset.local_camera);
+    let again = s
+        .set_terrain_frame(art, &spec.scene_id, &spec.view_id, None, s.revision())
+        .unwrap();
+    assert_eq!(reset, again);
+    s.undo().unwrap();
+    assert!(s.terrain_frame(art).unwrap().local_camera);
+}
+
+#[test]
+fn terrain_frame_rejects_stale_locked_and_missing_links() {
+    let (_dir, mut s, layer) = terrain_session();
+    let page = page(&mut s);
+    let spec = scene_frame(&mut s, &layer);
+    let frame = s
+        .add_terrain_frame(&page, spec.clone(), s.revision())
+        .unwrap();
+    let id = &frame.art_id;
+    let set = |s: &mut Session, revision| {
+        s.set_terrain_frame(
+            id,
+            &spec.scene_id,
+            &spec.view_id,
+            Some(pose(45.).camera),
+            revision,
+        )
+    };
+    assert!(set(&mut s, frame.revision - 1).is_err());
+    s.set_terrain_edit_permission(false);
+    assert!(set(&mut s, frame.revision).is_err());
+    s.set_terrain_edit_permission(true);
+    s.set_art_locked(id, true).unwrap();
+    let locked = s.revision();
+    assert!(set(&mut s, locked).is_err());
+    s.set_art_locked(id, false).unwrap();
+    let saved = SceneViewSummary::parse_id(&spec.view_id).unwrap();
+    let other = s
+        .edit_scene_view(
+            &spec.scene_id,
+            ViewEdit::Duplicate {
+                id: saved,
+                name: "East".into(),
+            },
+            s.revision(),
+        )
+        .unwrap()
+        .unwrap();
+    for edit in [
+        SceneLinkEdit::Delete,
+        SceneLinkEdit::RemoveView {
+            view_id: spec.view_id.clone(),
+            replacement: Some(other.clone()),
+        },
+    ] {
+        assert!(
+            s.change_scene_links(&spec.scene_id, edit, s.revision())
+                .is_err()
+        );
+    }
+    s.edit_scene_view(
+        &spec.scene_id,
+        ViewEdit::Lock {
+            id: saved,
+            locked: true,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let locked = s.revision();
+    assert!(s.terrain_frame(id).unwrap().view_locked);
+    assert!(set(&mut s, locked).is_err());
+    assert!(s.add_terrain_frame(&page, spec.clone(), locked).is_err());
+    assert!(s.duplicate_page(&page, None).is_err());
+    assert_eq!(s.revision(), locked);
+    s.set_terrain_frame(id, &spec.scene_id, &other, None, s.revision())
+        .unwrap();
+    // Simulate an unresolved link in a document opened for repair.
+    let raw = s.project.art_mut(id.parse().unwrap()).unwrap();
+    let ArtKind::TerrainFrame { view_id, .. } = &mut raw.kind else {
+        unreachable!()
+    };
+    *view_id = SceneViewId(uuid::Uuid::new_v4());
+    let broken = s.terrain_frame(id).unwrap();
+    assert!(broken.pose.is_none() && broken.problem.is_some());
+    let repaired = s
+        .set_terrain_frame(id, &spec.scene_id, &other, None, s.revision())
+        .unwrap();
+    assert!(repaired.problem.is_none());
+    s.undo().unwrap();
+    assert_eq!(s.terrain_frame(id).unwrap().view_id, broken.view_id);
+}
+
+#[test]
+fn terrain_frame_copies_plan_extent_once_and_keeps_camera_across_reopen() {
+    let (dir, mut s, layer) = terrain_session();
+    s.project.crs = carto_core::Crs::Epsg { code: 2056 };
+    let sheet = page(&mut s);
+    let other_page = page(&mut s);
+    let mut spec = scene_frame(&mut s, &layer);
+    let plan = serde_json::from_value(json!({
+        "at_pt":[250.,400.],"size_pt":[120.,80.],
+        "center":[2_600_050.,1_199_910.],"scale_denominator":2000.
+    }))
+    .unwrap();
+    let map = s.add_frame(&sheet, plan).unwrap().node.id.to_string();
+    spec.copy_map_id = Some(map.clone());
+    let before = s.revision();
+    assert!(
+        s.add_terrain_frame(&other_page, spec.clone(), before)
+            .is_err()
+    );
+    assert_eq!(s.revision(), before);
+    let frame = s.add_terrain_frame(&sheet, spec.clone(), before).unwrap();
+    let camera = frame.pose.unwrap().camera;
+    assert!(frame.local_camera);
+    assert_eq!(
+        [camera.target_e_m, camera.target_n_m],
+        [2_600_050., 1_199_910.]
+    );
+    let plan = s.frame_get(&map).unwrap();
+    assert_eq!(camera.width_m, plan.extent[2] - plan.extent[0]);
+    s.set_frame(
+        &map,
+        FramePatch {
+            center: Some([2_600_100., 1_199_930.]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(s.terrain_frame(&frame.art_id).unwrap().pose, frame.pose);
+    let request = |op| TransformRequest {
+        art_ids: vec![frame.art_id.clone()],
+        origin_pt: Some([spec.x, spec.y]),
+        op,
+    };
+    s.art_transform(request(TransformOp::Scale {
+        sx: 1.5,
+        sy: 2.,
+        keep_stroke_width: false,
+    }))
+    .unwrap();
+    s.art_transform(request(TransformOp::Rotate { angle_deg: 90. }))
+        .unwrap();
+    let changed = s.terrain_frame(&frame.art_id).unwrap();
+    assert_eq!((changed.width, changed.height), (300., 240.));
+    assert_eq!(changed.pose, frame.pose);
+    assert!(
+        s.art_hit(&sheet, [50., 150.], 0.)
+            .unwrap()
+            .hits
+            .iter()
+            .any(|hit| hit.art_id.to_string() == frame.art_id)
+    );
+    let matrix = s.art_get(&frame.art_id).unwrap().node.transform;
+    let package = dir.path().join("Layout.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    let mut s = Session::open_package(&package).unwrap();
+    let opened = s.terrain_frame(&frame.art_id).unwrap();
+    assert_eq!(opened.pose, frame.pose);
+    assert!(opened.local_camera);
+    let restored = s.art_get(&frame.art_id).unwrap().node.transform;
+    assert!(
+        restored
+            .into_iter()
+            .zip(matrix)
+            .all(|(a, b)| (a - b).abs() < 1e-10)
+    );
+    let reset = s
+        .set_terrain_frame(
+            &frame.art_id,
+            &spec.scene_id,
+            &spec.view_id,
+            None,
+            s.revision(),
+        )
+        .unwrap();
+    assert_eq!(reset.pose, Some(pose(0.)));
+    s.undo().unwrap();
+    assert_eq!(s.terrain_frame(&frame.art_id).unwrap().pose, frame.pose);
+}
+
+#[test]
+fn terrain_frame_copies_retain_scene_links_in_the_source_document_only() {
+    let (_dir, mut s, layer) = terrain_session();
+    let sheet = page(&mut s);
+    let spec = scene_frame(&mut s, &layer);
+    let source = s
+        .add_terrain_frame(&sheet, spec.clone(), s.revision())
+        .unwrap();
+    let payload = serde_json::to_string(
+        &s.art_clipboard_copy(std::slice::from_ref(&source.art_id))
+            .unwrap(),
+    )
+    .unwrap();
+    let copied = s.art_clipboard_paste(&sheet, &payload, true).unwrap();
+    let target = s.terrain_frame(&copied[0].to_string()).unwrap();
+    assert_ne!(target.art_id, source.art_id);
+    assert_eq!(target.view_id, source.view_id);
+    s.duplicate_page(&sheet, None).unwrap();
+    assert_eq!(s.scene_references(&spec.scene_id).unwrap().frames.len(), 4);
+    let mut other = Session::new("Other");
+    let dest = page(&mut other);
+    let before = other.revision();
+    assert!(other.art_clipboard_paste(&dest, &payload, true).is_err());
+    assert_eq!(other.revision(), before);
+}

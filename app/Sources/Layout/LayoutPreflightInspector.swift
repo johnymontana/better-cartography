@@ -203,7 +203,7 @@ extension LayoutWorkspaceModel {
     /// them until their owner commits or cancels, including when focus changes.
     var hasPreflightGesture: Bool {
         drag != nil || nodeDrag != nil || shapeDrag != nil || penDraft != nil || textPress != nil
-            || crop?.gesture != nil || frameContents?.gesture != nil
+            || crop?.gesture != nil || frameContents?.gesture != nil || terrainPlacement != nil || terrainPicker != nil
     }
 
     var preflightCanChangeSelection: Bool {

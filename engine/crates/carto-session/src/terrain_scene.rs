@@ -222,7 +222,7 @@ impl Session {
 
     // Private builds are enabled by a development configuration. A host
     // may withdraw creation privileges, but cannot enable a release binary.
-    fn scene_edit_blocker(&self) -> Option<&'static str> {
+    pub(crate) fn scene_edit_blocker(&self) -> Option<&'static str> {
         let development =
             cfg!(any(debug_assertions, test)) || option_env!("CARTO_SCENE_AUTHORING") == Some("1");
         let read_only = std::env::var_os("CARTO_SCENE_READ_ONLY").is_some();

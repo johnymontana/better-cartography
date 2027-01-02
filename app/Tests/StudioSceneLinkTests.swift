@@ -11,7 +11,7 @@ struct StudioSceneLinkTests {
         defer { document.close() }
         let owner = document.engine.documentLifecycleControl()
         let catalog = SceneReferenceCatalog(sceneId: "guide", sceneName: "Guide", revision: 1,
-            layerId: "terrain", layerName: "Terrain", users: [], replacements: [])
+            layerId: "terrain", layerName: "Terrain", users: [], frames: [], replacements: [])
         let camera = SceneCamera(targetEM: 0, targetNM: 0, targetHM: 0, headingDeg: 0,
             depressionDeg: 35, widthM: 9000, pivotM: 0, exaggeration: 1)
         let pose = SavedViewPose(camera: camera, crop: nil, showColors: true)

@@ -197,6 +197,9 @@ private struct SceneLinkSheet: View {
         ForEach(links.users.filter { $0.id != links.sceneId }, id: \.id) { user in
             Text("\(user.name) · \(user.id.prefix(8)) → Keeps current terrain").font(.callout)
         }
+        ForEach(links.frames, id: \.id) { frame in
+            Label(frame.name, systemImage: "mountain.2").font(.callout)
+        }
     }
 
     private func viewList(destination: String) -> some View {

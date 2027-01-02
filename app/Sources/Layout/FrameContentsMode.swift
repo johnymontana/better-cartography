@@ -36,7 +36,12 @@ extension LayoutWorkspaceModel {
     func enterFrameContents(atView viewPoint: CGPoint) -> Bool {
         guard let geometry = pageGeometry,
               let hit = hitItem(at: geometry.pagePoint(viewPoint), tolerancePt: Self.hitToleranceView / geometry.scale),
-              pageItems.first(where: { $0.id == hit })?.kind == .frame else { return false }
+              let item = pageItems.first(where: { $0.id == hit }),
+              item.kind == .frame || item.kind == .terrainFrame else { return false }
+        if item.kind == .terrainFrame {
+            if canSwitchSheet { selectItems([hit]); _ = enterTerrainFrame(hit) }
+            return true
+        }
         selectItems([hit])
         return enterFrameContents(hit)
     }
@@ -46,6 +51,9 @@ extension LayoutWorkspaceModel {
     /// whose view cannot be read.
     @discardableResult
     func enterFrameContents(_ artID: String) -> Bool {
+        if pageItems.first(where: { $0.id == artID })?.kind == .terrainFrame {
+            return enterTerrainFrame(artID)
+        }
         drag = nil
         crop = nil
         guard let frame = frameRecord(artID) else { return false }
@@ -69,7 +77,7 @@ extension LayoutWorkspaceModel {
     /// Feature anchors and map navigation are separate tools inside the same frame.
     /// The editor receives trim-page coordinates, including the frame's position.
     func beginFrameAnchorEditing() {
-        guard let frame = activeFrameContents, frame.gesture == nil,
+        guard let frame = activeFrameContents, frame.terrain == nil, frame.gesture == nil,
               let page = selectedPage, frameAnchorEditor == nil else { return }
         let editor = RepresentationAnchorEditor(document: document)
         frameAnchorEditor = editor
@@ -114,6 +122,9 @@ extension LayoutWorkspaceModel {
         if let current = activeFrameContents {
             return current.gesture == nil && activeFrameAnchorEditor?.hasDrag != true && !document.hasRegisteredDrafts
         }
+        if let item = selectedTerrainItem {
+            return !item.locked && !document.isLocked && canSwitchSheet && tool != .pen
+        }
         guard tool != .pen, let item = selectedFrameItem else { return false }
         return !item.locked
     }
@@ -128,7 +139,7 @@ extension LayoutWorkspaceModel {
             exitFrameContents()
             return true
         }
-        guard tool != .pen, let item = selectedFrameItem else {
+        guard tool != .pen, let item = selectedFrameItem ?? selectedTerrainItem else {
             refuse("Select one map frame to edit its map contents.")
             return false
         }
@@ -140,6 +151,16 @@ extension LayoutWorkspaceModel {
     /// the frame is gone, locked or no longer selected. A running gesture
     /// is left to finish.
     func refreshFrameContents() {
+        if let old = frameContents, let prior = old.terrain {
+            guard let item = selectedTerrainItem, item.id == prior.artId, !document.isLocked,
+                  old.terrainEpoch == session(), let epoch = old.terrainEpoch, let info = terrainInfo(item.id),
+                  let next = LayoutFrameContents(terrain: info, item: item, items: pageItems, epoch: epoch)
+            else { exitFrameContents(); return }
+            if old.gesture != nil, info.revision == prior.revision { return }
+            if old.gesture != nil { pageTerrain.clear() }
+            if old != next { frameContents = next }
+            return
+        }
         guard let frameContents, frameContents.gesture == nil else { return }
         guard activeFrameContents != nil, let frame = frameRecord(frameContents.frameID), !frame.locked,
               let next = LayoutFrameContents(frame, items: pageItems)
@@ -157,6 +178,10 @@ extension LayoutWorkspaceModel {
         guard var session = activeFrameContents, let geometry = pageGeometry else { frameContents = nil; return false }
         let point = geometry.pagePoint(viewPoint)
         guard session.contains(point) else { frameContents = nil; return false }
+        if session.terrain != nil {
+            guard !document.hasRegisteredDrafts, !document.isLocked else { return true }
+            session.terrainPanning = terrainSpace
+        }
         session.beginPan(at: point, thresholdPt: Self.dragThresholdView / geometry.scale)
         frameContents = session
         return true
@@ -166,6 +191,7 @@ extension LayoutWorkspaceModel {
     func updateContentsPan(to viewPoint: CGPoint) {
         guard var session = frameContents, case .pan = session.gesture, let geometry = pageGeometry else { return }
         session.pan(to: geometry.pagePoint(viewPoint))
+        previewTerrain(&session)
         frameContents = session
     }
 
@@ -175,6 +201,7 @@ extension LayoutWorkspaceModel {
     @discardableResult
     func commitContentsPan() -> Bool {
         guard var session = frameContents, case .pan = session.gesture else { return true }
+        if session.terrain != nil { return commitTerrain(session) }
         let patch = session.pendingPatch
         session.end()
         frameContents = session
@@ -191,6 +218,15 @@ extension LayoutWorkspaceModel {
         guard let session = activeFrameContents else { return false }
         if frameAnchorEditor != nil { return true }
         guard session.gesture == nil, dx != 0 || dy != 0 else { return true }
+        if let info = session.terrain, let camera = info.pose?.camera {
+            guard session.terrainEpoch == self.session(), !document.hasRegisteredDrafts else { return true }
+            do {
+                let next = try document.engine.artTerrainFrameNavigate(camera: camera,
+                    panRight: dx / session.box.width, panDown: dy / session.box.width, orbitDeg: 0, pitchDeg: 0, zoom: 1)
+                setTerrainFrame(info, camera: next, action: "Pan Terrain")
+            } catch { fail(error) }
+            return true
+        }
         _ = commitContents(session.frameID, session.panPatch(dxPt: dx, dyPt: dy), actionName: "Pan Map")
         return true
     }
@@ -230,9 +266,11 @@ extension LayoutWorkspaceModel {
             session.beginZoom(at: point)
         }
         if magnification.isFinite, magnification != 0 { session.zoom(by: magnification) }
+        if !phase.contains(.cancelled) { previewTerrain(&session) }
         frameContents = session
         if ends || phase.isEmpty {
             if phase.contains(.cancelled) {
+                if session.terrain != nil { pageTerrain.clear() }
                 session.end()
                 frameContents = session
             } else {
@@ -248,6 +286,7 @@ extension LayoutWorkspaceModel {
     @discardableResult
     func commitContentsZoom() -> Bool {
         guard var session = frameContents, case .zoom = session.gesture else { return true }
+        if session.terrain != nil { return commitTerrain(session) }
         let patch = session.pendingPatch
         session.end()
         frameContents = session
@@ -267,6 +306,7 @@ extension LayoutWorkspaceModel {
             return true
         }
         if let gesture = session.gesture {
+            if session.terrain != nil { pageTerrain.clear() }
             if case .zoom = gesture { session.ignoringPinch = true }
             session.end()
             frameContents = session
@@ -282,16 +322,18 @@ extension LayoutWorkspaceModel {
     /// contents mode on the one selected frame. `false` when it did
     /// neither, so the key goes on.
     func canvasReturn() -> Bool {
+        if terrainPlacement != nil { return true }
         if finishPen() { return true }
         guard penDraft == nil, tool != .pen, activeFrameContents == nil,
-              let item = selectedFrameItem, !item.locked else { return false }
+              let item = selectedFrameItem ?? selectedTerrainItem, !item.locked else { return false }
         return enterFrameContents(item.id)
     }
 
     /// An arrow key: pans the map in contents mode, else nudges the
     /// selection (#849).
     func canvasNudge(dx: Double, dy: Double) -> Bool {
-        activeFrameContents != nil ? panContents(dx: dx, dy: dy) : nudge(dx: dx, dy: dy)
+        if terrainPlacement != nil { return true }
+        return activeFrameContents != nil ? panContents(dx: dx, dy: dy) : nudge(dx: dx, dy: dy)
     }
 
     /// A pinch: contents mode's over its frame, else the pasteboard's zoom.
@@ -311,7 +353,7 @@ extension LayoutWorkspaceModel {
         drawing.contentsEdge = rect
         drawing.contentsTurn = CGAffineTransform(translationX: rect.midX, y: rect.midY)
             .rotated(by: session.boxAngle).translatedBy(x: -rect.midX, y: -rect.midY)
-        drawing.preview = session.previewRect.map { g.viewRect($0) }
+        if session.terrain == nil { drawing.preview = session.previewRect.map { g.viewRect($0) } }
         return drawing
     }
 
@@ -371,6 +413,10 @@ struct LayoutFrameContents: Equatable, Sendable {
     private(set) var gesture: Gesture?
     /// Escape dropped a pinch: its remaining events are swallowed.
     var ignoringPinch = false
+    private(set) var terrain: TerrainFrameInfo?
+    private(set) var terrainEpoch: String?
+    var draftCamera: SceneCamera?
+    var terrainPanning = false
 
     /// A frame remains rigid through its ancestor groups (ADR 0015).
     /// The world transform turns the paper box. The view turns its map again.
@@ -380,7 +426,7 @@ struct LayoutFrameContents: Equatable, Sendable {
               frame.width > 0, frame.height > 0 else { return nil }
         frameID = frame.id
         name = frame.name
-        guard let pose = Self.placement(frame, items: items) else { return nil }
+        guard let pose = Self.placement(frame.id, transform: frame.transform, items: items) else { return nil }
         boxAngle = atan2(pose.b, pose.a)
         let middle = CGPoint(x: frame.width / 2, y: frame.height / 2).applying(pose)
         box = CGRect(x: middle.x - frame.width / 2, y: middle.y - frame.height / 2,
@@ -394,14 +440,55 @@ struct LayoutFrameContents: Equatable, Sendable {
         crs = frame.crs
     }
 
-    private static func placement(_ frame: LayoutFrameRecord, items: [LayoutArtItem]) -> CGAffineTransform? {
+    init?(terrain info: TerrainFrameInfo, item: LayoutArtItem, items: [LayoutArtItem], epoch: String) {
+        guard item.id == info.artId, item.isSelectable, !info.viewLocked, info.problem == nil,
+              let camera = info.pose?.camera, info.width > 0, info.height > 0,
+              let pose = Self.placement(item.id, transform: item.transform, items: items) else { return nil }
+        terrain = info
+        terrainEpoch = epoch
+        frameID = item.id
+        name = item.name
+        boxAngle = atan2(pose.b, pose.a)
+        let middle = CGPoint(x: info.width / 2, y: info.height / 2).applying(pose)
+        box = CGRect(x: middle.x - info.width / 2, y: middle.y - info.height / 2,
+                     width: info.width, height: info.height)
+        inverseViewTurn = CGAffineTransform(rotationAngle: -boxAngle)
+        center = [camera.targetEM, camera.targetNM]
+        unitsPerPoint = camera.widthM / info.width
+        scaleDenominator = 1
+        fitted = false
+        crs = ""
+    }
+
+    func movedCamera(_ engine: Engine) throws -> SceneCamera? {
+        guard let camera = terrain?.pose?.camera else { return nil }
+        var right = 0.0, down = 0.0, orbit = 0.0, pitch = 0.0, zoom = 1.0
+        switch gesture {
+        case let .pan(start, current, _, true):
+            let d = CGPoint(x: current.x - start.x, y: current.y - start.y).applying(inverseViewTurn)
+            if terrainPanning {
+                right = d.x / box.width
+                down = d.y / box.width
+            } else {
+                orbit = d.x / box.width * 180
+                pitch = -d.y / box.height * 90
+            }
+        case .zoom(_, _, let factor): zoom = factor
+        default: return nil
+        }
+        let next = try engine.artTerrainFrameNavigate(camera: camera, panRight: right, panDown: down,
+                                                       orbitDeg: orbit, pitchDeg: pitch, zoom: zoom)
+        return next == camera ? nil : next
+    }
+
+    private static func placement(_ frame: String, transform values: [Double], items: [LayoutArtItem]) -> CGAffineTransform? {
         func affine(_ t: [Double]) -> CGAffineTransform? {
             guard t.count == 6, t.allSatisfy(\.isFinite) else { return nil }
             return CGAffineTransform(a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5])
         }
-        guard var transform = affine(frame.transform) else { return nil }
-        var parent = items.first { $0.id == frame.id }?.parentID
-        var seen: Set<String> = [frame.id]
+        guard var transform = affine(values) else { return nil }
+        var parent = items.first { $0.id == frame }?.parentID
+        var seen: Set<String> = [frame]
         while let id = parent {
             guard seen.insert(id).inserted, let group = items.first(where: { $0.id == id }),
                   let pose = affine(group.transform) else { return nil }
@@ -536,5 +623,5 @@ struct LayoutFrameContents: Equatable, Sendable {
         gesture = .zoom(anchor: anchor, anchorMap: anchorMap, factor: next)
     }
 
-    mutating func end() { gesture = nil }
+    mutating func end() { gesture = nil; draftCamera = nil }
 }

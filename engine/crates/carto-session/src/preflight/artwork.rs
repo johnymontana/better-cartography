@@ -169,6 +169,16 @@ pub(super) fn inspect_page(
         credit_scopes: vec![],
         frames: vec![],
     };
+    // Print admission walks the visible tree before geometric ink culling.
+    // Include the same frames even when a parent clip hides all their ink.
+    crate::page_terrain::visible(&page.items, &mut |node| {
+        check.report.push(
+            FindingCode::Image, FindingSeverity::Error,
+            FindingTarget::Artwork {page_id: page.id, art_id:node.id},
+            json!({"reason":"terrain_frame_preview_only","message":"This Terrain Frame has no print render. Hide it or use a different page."}),
+            None,
+        );
+    });
     check.walk(&page.items, &IDENTITY, None, false)?;
     let page_target = FindingTarget::Page { page_id: page.id };
     if let Some((art_id, bounds)) = check.first_trim {

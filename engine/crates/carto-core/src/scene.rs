@@ -374,6 +374,8 @@ impl Command for CreateScene {
         if project.scenes.last() != Some(&self.0) {
             return Err(CommandError::Other("The created scene changed.".into()));
         }
+        crate::art::terrain_frame::check_unused(project, self.0.id, None)
+            .map_err(CommandError::Other)?;
         project.scenes.pop();
         project.refresh_schema_version();
         Ok(())

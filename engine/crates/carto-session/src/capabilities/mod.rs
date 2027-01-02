@@ -52,6 +52,7 @@ mod art_effect;
 // Opacity and luminance masks of page artwork (#882).
 mod art_frame;
 mod art_mask;
+mod art_terrain_frame;
 // Groups of page artwork (#855).
 mod art_frame_override;
 mod art_group;
@@ -644,6 +645,7 @@ pub fn manifest() -> &'static [Capability] {
             art::ROWS,
             art_path::ROWS,
             art_frame::ROWS,
+            art_terrain_frame::ROWS,
             page_export::ROWS,
             print_delivery::ROWS,
             art_select::ROWS,

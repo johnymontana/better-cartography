@@ -954,6 +954,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "art.text.set_family",
     "art.frame.add",
     "art.frame.set",
+    "art.terrain_frame.add",
+    "art.terrain_frame.set",
     "page.frame_grid.set",
     "page.scale_bar.add",
     "page.north_arrow.add",

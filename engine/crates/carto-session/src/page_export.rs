@@ -307,6 +307,7 @@ impl Session {
         page: &carto_core::art::Page,
         include_bleed: bool,
     ) -> Result<(DisplayList, HazardWindow), SessionError> {
+        crate::page_terrain::require_printable(page)?;
         let hazards = self.require_print_rights(project, page)?;
         let compile = PageCompileOptions { include_bleed };
         // Map frames (#844) build their scenes as a map export does: every

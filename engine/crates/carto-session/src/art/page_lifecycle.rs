@@ -152,6 +152,7 @@ impl Session {
         let source = self.existing_page(page_id)?;
         let index = self.project.page_index(source).expect("existing page");
         let old = &self.project.pages[index];
+        self.check_frame_copies(&old.items, false)?;
         let name = name.map(|n| n.trim().to_owned()).unwrap_or_else(|| {
             let suffix = " copy";
             let max = carto_core::art::MAX_NAME_BYTES - suffix.len();

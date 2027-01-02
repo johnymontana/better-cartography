@@ -1,6 +1,7 @@
 //! References point from a scene to one prepared terrain layer and from its
 //! camera reset to an owned view. The types forbid scene-to-scene edges.
 use super::{Scene, SceneId, SurfaceBinding, validate_scene_name};
+use crate::art::terrain_frame::check_unused;
 use crate::command::{ChangeFacet, ChangeSet, Command, CommandError, WriteTarget};
 use crate::scene_view::SceneViewId;
 use crate::{LayerId, Project};
@@ -239,6 +240,7 @@ impl ChangeSceneLinks {
                 Some(independent_copy(source, name.clone()))
             }
             SceneChange::Delete => {
+                check_unused(project, scene, None)?;
                 if source
                     .views
                     .as_ref()
@@ -268,6 +270,7 @@ impl ChangeSceneLinks {
                         }
                     }
                     SceneChange::RemoveView { id, replacement } => {
+                        check_unused(project, scene, Some(*id))?;
                         remove_view(&mut next, *id, *replacement)?
                     }
                     _ => unreachable!(),
@@ -344,12 +347,20 @@ impl ChangeSceneLinks {
                 distinct_name(project, None, &scene.name).map_err(CommandError::Other)?;
             }
         }
+        // A frame can be placed between preparation and application, or
+        // retained when compensating an earlier duplication.
         match (expected, new) {
             (None, Some(scene)) => project.scenes.insert(index, scene.clone()),
-            (Some(_), None) => {
+            (Some(scene), None) => {
+                check_unused(project, scene.id, None).map_err(CommandError::Other)?;
                 project.scenes.remove(index);
             }
-            (Some(_), Some(scene)) => project.scenes[index].clone_from(scene),
+            (Some(_), Some(scene)) => {
+                if !undo && let SceneChange::RemoveView { id, .. } = self.action {
+                    check_unused(project, scene.id, Some(id)).map_err(CommandError::Other)?;
+                }
+                project.scenes[index].clone_from(scene);
+            }
             (None, None) => unreachable!(),
         }
         project.refresh_schema_version();

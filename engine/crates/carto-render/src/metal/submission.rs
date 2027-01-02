@@ -1,7 +1,7 @@
 //! Terrain frame admission. These are app-owned reservations, not a measurement
 //! of Skia/driver RSS. Cached resources have a separate soft Skia allowance.
 use crate::RenderError;
-use carto_core::display_list::{BlendMode, DisplayList, Group, Item};
+use carto_core::display_list::{DisplayList, Group, Item};
 use skia_safe::{gpu::FlushInfo, wrapper::NativeTransmutableWrapper};
 use std::{
     ffi::c_void,
@@ -105,11 +105,7 @@ fn estimate(
     owned_only: bool,
 ) -> Result<(u64, bool), RenderError> {
     fn walk(group: &Group, images: &mut u64, isolated: &mut u64) -> Result<(), RenderError> {
-        if group.opacity < 1.
-            || group.blend != BlendMode::Normal
-            || group.clip.is_some()
-            || group.mask.is_some()
-        {
+        if crate::raster::needs_layer(group) {
             *isolated = plus(*isolated, 1)?;
         }
         // A mask (#882) is a second layer, and its items draw too.
@@ -236,6 +232,22 @@ mod tests {
         dl.root.opacity = 0.5;
         assert_eq!(bytes(&dl, 2, 2).unwrap().unwrap() - first - 1024, 320);
     }
+    #[test]
+    fn retina_frame_clips_keep_uploads_without_extra_canvas_layers() {
+        let mut dl = fixture();
+        let single = bytes(&dl, 2640, 1708).unwrap().unwrap();
+        dl.root.clip = Some(Default::default());
+        assert_eq!(bytes(&dl, 2640, 1708).unwrap(), Some(single));
+        let mut page = DisplayList::default();
+        page.root.items = vec![Item::Group(dl.root.clone()); 2];
+        assert_eq!(bytes(&page, 2640, 1708).unwrap(), Some(single + 1024));
+        dl.root.knockout = true;
+        assert!(bytes(&dl, 2640, 1708).unwrap().unwrap() > single);
+        dl.root.knockout = false;
+        dl.root.items.push(dl.root.items[0].clone());
+        assert!(bytes(&dl, 2640, 1708).unwrap().unwrap() > single + 1024);
+    }
+
     #[test]
     fn admission_and_preflush_failures_release_and_callback_owns_success_lifetime() {
         let budget = Budget::new(4096);

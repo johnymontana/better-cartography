@@ -5281,6 +5281,50 @@
           ]
         },
         {
+          "description": "A saved 3D view clipped to its own point box. The camera alone\ncan be forked here. The crop and appearance remain shared.",
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "number",
+              "format": "double"
+            },
+            "h": {
+              "type": "number",
+              "format": "double"
+            },
+            "scene_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "view_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "camera_override": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SceneCamera"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "terrain_frame"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "w",
+            "h",
+            "scene_id",
+            "view_id"
+          ]
+        },
+        {
           "description": "A group ([`group`], #855): child nodes, bottom first, each placed in\nthe group's own space by its transform. It has no fill or stroke of\nits own (#866 adds that); hiding or locking it hides or locks them.\nA clipping group (#879, [`mask`]) names in `clip` the child, a\nrectangle or path directly in it, whose outline clips the others;\nthat child is not drawn while it clips. A masked group (#882,\n[`mask`]) names in `mask` the child directly in it whose luminance or\nalpha modulates the others; that child is not drawn while it masks.",
           "type": "object",
           "properties": {
@@ -5911,6 +5955,62 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "SceneCamera": {
+      "type": "object",
+      "properties": {
+        "target_e_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "target_n_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "target_h_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "heading_deg": {
+          "description": "Direction of sight clockwise from grid north, including in plan.",
+          "type": "number",
+          "format": "double",
+          "minimum": 0,
+          "exclusiveMaximum": 360
+        },
+        "depression_deg": {
+          "type": "number",
+          "format": "double",
+          "minimum": 10,
+          "maximum": 90
+        },
+        "width_m": {
+          "type": "number",
+          "format": "double",
+          "exclusiveMinimum": 0
+        },
+        "pivot_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "exaggeration": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.5,
+          "maximum": 4.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target_e_m",
+        "target_n_m",
+        "target_h_m",
+        "heading_deg",
+        "depression_deg",
+        "width_m",
+        "pivot_m",
+        "exaggeration"
       ]
     },
     "GroupMask": {

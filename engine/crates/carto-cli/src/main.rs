@@ -18,6 +18,7 @@ mod art;
 mod art_appearance;
 mod art_frame;
 mod art_frame_override;
+mod art_terrain_frame;
 mod visibility;
 // `carto art grid` (#872).
 mod art_frame_grid;

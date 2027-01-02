@@ -1,0 +1,599 @@
+//! Draft page previews. Capture one bounded terrain per distinct scene.
+//! A gesture owns a temporary image only. It never mutates the document.
+use crate::{
+    Session, SessionError,
+    scene_surface::{PreviewPose, SceneSurface, SceneSurfaceSnapshot},
+};
+use carto_core::{
+    ArtId, ArtKind, ArtNode, PageId, SceneId,
+    art::terrain_frame::resolve,
+    display_list::{ImageItem, ImagePixels},
+    scene_mesh::SceneCamera,
+    scene_view::ScenePose,
+    terrain::TerrainQuality,
+};
+use carto_render::page::TerrainImages;
+use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+pub(crate) fn visible(items: &[ArtNode], visit: &mut impl FnMut(&ArtNode)) {
+    for item in items.iter().filter(|n| n.visible) {
+        match &item.kind {
+            ArtKind::TerrainFrame { .. } => visit(item),
+            ArtKind::Group {
+                children,
+                clip,
+                mask,
+            } => {
+                for child in children
+                    .iter()
+                    .filter(|n| carto_core::art::mask::draws_in_group(n, *clip, mask.as_ref()))
+                {
+                    visible(std::slice::from_ref(child), visit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn require_printable(page: &carto_core::Page) -> Result<(), SessionError> {
+    let mut blocked = None;
+    visible(&page.items, &mut |node| {
+        blocked.get_or_insert(node.id);
+    });
+    if let Some(id) = blocked {
+        return Err(SessionError::Other(format!(
+            "Terrain Frame {id} has only a screen preview. Hide it or choose a different page before printing or exporting."
+        )));
+    }
+    Ok(())
+}
+
+fn stale() -> SessionError {
+    SessionError::Other("The page or camera changed. Prepare the visible frames again.".into())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Scope {
+    page: PageId,
+    revision: u64,
+    data: Option<crate::DataVersion>,
+}
+
+impl Scope {
+    fn current(self, s: &Session, page: PageId) -> bool {
+        self.page == page && self.revision == s.revision() && self.data == s.mask_version()
+    }
+}
+
+#[derive(Clone)]
+struct Frame {
+    scene: SceneId,
+    pose: ScenePose,
+    size: [u32; 2],
+}
+
+// Keep the destination aspect, including portrait compositions. A long
+// side of 1024 keeps at most a megapixel per solved image. The entire
+// page has its own limit in addition to the process-wide renderer budget.
+fn raster_size(w: f64, h: f64) -> [u32; 2] {
+    let scale = (1024. / w.max(h)).min(2.);
+    [w, h].map(|d| (d * scale).round().clamp(1., 1024.) as u32)
+}
+
+struct Surface {
+    grid: SceneSurface,
+    _reservation: TerrainMemoryReservation,
+}
+
+impl Surface {
+    fn draw(&self, frame: &Frame, control: &TerrainReadControl) -> Result<ImageItem, SessionError> {
+        let [width, height] = frame.size;
+        let solved = self
+            .grid
+            .preview_at(PreviewPose::View(frame.pose), width, height, control)?;
+        let size = solved.image.rgba().len() as u64;
+        let lease = carto_terrain::process_terrain_budget()?
+            .control()
+            .reserve_bytes(size)?;
+        let rgba = ImagePixels::with_terrain_owner(
+            solved.image.rgba().to_vec(),
+            Arc::new(lease),
+            TerrainQuality::Preview,
+        );
+        Ok(ImageItem {
+            width,
+            height,
+            rgba,
+            dest: [0.; 4],
+        })
+    }
+}
+
+struct Ready {
+    scope: Scope,
+    frames: BTreeMap<ArtId, Frame>,
+    scenes: BTreeMap<SceneId, Arc<Surface>>,
+    committed: TerrainImages,
+    drag: Option<(ArtId, ImageItem)>,
+}
+
+#[derive(Default)]
+pub(crate) struct PageTerrain {
+    owner: Option<TerrainReadControl>,
+    request: Arc<()>,
+    gesture: Arc<()>,
+    ready: Option<Ready>,
+}
+
+impl PageTerrain {
+    pub(crate) fn images(&self, s: &Session, page: PageId) -> TerrainImages {
+        let Some(r) = self.ready.as_ref().filter(|r| r.scope.current(s, page)) else {
+            return TerrainImages::new();
+        };
+        let mut images = r.committed.clone();
+        if let Some((id, image)) = &r.drag {
+            images.insert(*id, image.clone());
+        }
+        images
+    }
+}
+
+pub struct PageTerrainBuild {
+    request: Arc<()>,
+    ready: Ready,
+    warnings: Vec<String>,
+    control: TerrainReadControl,
+}
+
+impl PageTerrainBuild {
+    pub fn scenes(&self) -> BTreeSet<SceneId> {
+        self.ready.frames.values().map(|f| f.scene).collect()
+    }
+    pub fn snapshot(&self, s: &Session, id: SceneId) -> Result<SceneSurfaceSnapshot, SessionError> {
+        self.check(s)?;
+        if !self.ready.frames.values().any(|f| f.scene == id) {
+            return Err(stale());
+        }
+        s.snapshot_scene_surface(
+            &id.to_string(),
+            None,
+            self.ready.scope.revision,
+            self.control.clone(),
+        )
+    }
+    pub fn unavailable(&mut self, id: SceneId, reason: String) {
+        self.warnings.push(format!(
+            "Terrain scene {id} could not be previewed. {reason}"
+        ));
+    }
+    pub fn render(
+        &mut self,
+        grid: SceneSurface,
+        reservation: TerrainMemoryReservation,
+    ) -> Result<(), SessionError> {
+        self.control.check_cancelled()?;
+        let scene = grid.scene_id.parse::<SceneId>().map_err(|_| stale())?;
+        let surface = Arc::new(Surface {
+            grid,
+            _reservation: reservation,
+        });
+        for (&id, frame) in self.ready.frames.iter().filter(|(_, f)| f.scene == scene) {
+            match surface.draw(frame, &self.control) {
+                Ok(image) => {
+                    self.ready.committed.insert(id, image);
+                }
+                Err(err) => {
+                    self.control.check_cancelled()?;
+                    self.warnings
+                        .push(format!("Terrain Frame {id} could not be drawn. {err}"));
+                }
+            }
+        }
+        self.ready.scenes.insert(scene, surface);
+        Ok(())
+    }
+    fn check(&self, s: &Session) -> Result<(), SessionError> {
+        self.control.check_cancelled()?;
+        if !self.ready.scope.current(s, self.ready.scope.page)
+            || !Arc::ptr_eq(&self.request, &s.page_terrain.borrow().request)
+        {
+            return Err(stale());
+        }
+        Ok(())
+    }
+}
+
+pub struct PageTerrainDrag {
+    gesture: Arc<()>,
+    surface: Arc<Surface>,
+    frame: Frame,
+    art: ArtId,
+    scope: Scope,
+    control: TerrainReadControl,
+}
+
+pub struct PageTerrainImage {
+    drag: PageTerrainDrag,
+    image: ImageItem,
+}
+
+impl PageTerrainDrag {
+    pub fn render(self) -> Result<PageTerrainImage, SessionError> {
+        let image = self.surface.draw(&self.frame, &self.control)?;
+        Ok(PageTerrainImage { drag: self, image })
+    }
+}
+
+impl Session {
+    pub fn begin_page_terrain(
+        &self,
+        page_id: &str,
+        expected_revision: u64,
+        control: TerrainReadControl,
+    ) -> Result<PageTerrainBuild, SessionError> {
+        self.check_revision(Some(expected_revision))?;
+        control.check_cancelled()?;
+        let page = self.existing_page(page_id)?;
+        let scope = Scope {
+            page,
+            revision: self.revision(),
+            data: self.mask_version(),
+        };
+        let mut warnings = Vec::new();
+        let mut frames = BTreeMap::new();
+        let mut pixels = 0u64;
+        let mut limited = false;
+        let source = self.project.page(page).ok_or_else(stale)?;
+        visible(&source.items, &mut |node| {
+            let ArtKind::TerrainFrame { scene_id, w, h, .. } = &node.kind else {
+                return;
+            };
+            let size = raster_size(*w, *h);
+            let count = u64::from(size[0]) * u64::from(size[1]);
+            if pixels + count > 8 * 1024 * 1024 || frames.len() >= 32 {
+                limited = true;
+                return;
+            }
+            match resolve(&self.project, &node.kind) {
+                Ok(pose) => {
+                    frames.insert(
+                        node.id,
+                        Frame {
+                            scene: *scene_id,
+                            pose,
+                            size,
+                        },
+                    );
+                    pixels += count;
+                }
+                Err(why) => warnings.push(format!("Terrain Frame “{}”. {why}", node.name)),
+            }
+        });
+        if limited {
+            warnings.push("Some frames exceed the page preview budget. Hide other frames or reduce their size.".into());
+        }
+        let request = Arc::new(());
+        self.page_terrain.replace(PageTerrain {
+            owner: Some(control.clone()),
+            request: request.clone(),
+            ..Default::default()
+        });
+        self.page_canvas.take();
+        Ok(PageTerrainBuild {
+            request,
+            control,
+            warnings,
+            ready: Ready {
+                scope,
+                frames,
+                scenes: BTreeMap::new(),
+                committed: TerrainImages::new(),
+                drag: None,
+            },
+        })
+    }
+
+    pub fn finish_page_terrain(
+        &self,
+        build: PageTerrainBuild,
+    ) -> Result<Vec<String>, SessionError> {
+        build.check(self)?;
+        self.page_terrain.borrow_mut().ready = Some(build.ready);
+        self.page_canvas.take();
+        Ok(build.warnings)
+    }
+
+    pub fn begin_page_terrain_drag(
+        &self,
+        page: &str,
+        art: &str,
+        revision: u64,
+        camera: SceneCamera,
+        control: TerrainReadControl,
+    ) -> Result<PageTerrainDrag, SessionError> {
+        self.check_revision(Some(revision))?;
+        control.check_cancelled()?;
+        camera.validate().map_err(SessionError::Other)?;
+        let page = self.existing_page(page)?;
+        let art = self.existing_art(art)?;
+        let mut cache = self.page_terrain.borrow_mut();
+        let ready = cache
+            .ready
+            .as_ref()
+            .filter(|r| r.scope.current(self, page))
+            .ok_or_else(stale)?;
+        let mut frame = ready.frames.get(&art).ok_or_else(stale)?.clone();
+        frame.pose.camera = camera;
+        let surface = ready.scenes.get(&frame.scene).ok_or_else(stale)?.clone();
+        let scope = ready.scope;
+        let gesture = Arc::new(());
+        cache.gesture = gesture.clone();
+        Ok(PageTerrainDrag {
+            gesture,
+            surface,
+            frame,
+            art,
+            scope,
+            control,
+        })
+    }
+
+    pub fn finish_page_terrain_drag(&self, prepared: PageTerrainImage) -> Result<(), SessionError> {
+        let PageTerrainImage { drag, image } = prepared;
+        drag.control.check_cancelled()?;
+        let mut cache = self.page_terrain.borrow_mut();
+        if !Arc::ptr_eq(&cache.gesture, &drag.gesture) {
+            return Err(stale());
+        }
+        let ready = cache
+            .ready
+            .as_mut()
+            .filter(|r| r.scope == drag.scope && r.scope.current(self, drag.scope.page))
+            .ok_or_else(stale)?;
+        ready.drag = Some((drag.art, image));
+        self.page_canvas.take();
+        Ok(())
+    }
+
+    /// Releasing a view can race a newer preparation, including one of the
+    /// same page and revision. Only the owner may retire the cached surfaces.
+    pub fn retire_page_terrain(&self, control: &TerrainReadControl) {
+        let mut current = self.page_terrain.borrow_mut();
+        if current
+            .owner
+            .as_ref()
+            .is_some_and(|owner| owner.same_job(control))
+        {
+            *current = PageTerrain::default();
+            self.page_canvas.take();
+        }
+    }
+
+    pub fn clear_page_terrain_preview(&self, page: &str) -> Result<(), SessionError> {
+        let page = self.existing_page(page)?;
+        let mut cache = self.page_terrain.borrow_mut();
+        if let Some(ready) = cache.ready.as_mut().filter(|r| r.scope.page == page) {
+            if ready.drag.take().is_some() {
+                self.page_canvas.take();
+            }
+            cache.gesture = Arc::new(());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        PageSpec, terrain::test_support::terrain_session, terrain_frame::TerrainFrameSpec,
+    };
+    use carto_core::scene_view::ViewEdit;
+
+    fn control() -> TerrainReadControl {
+        TerrainReadControl::new(256 << 20).unwrap()
+    }
+
+    #[test]
+    fn terrain_frame_page_keeps_distinct_aspects_and_discards_stale_gestures() {
+        let (_dir, mut s, layer) = terrain_session();
+        let page = s
+            .add_page(PageSpec {
+                name: None,
+                size_pt: [600., 800.],
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let scene_id = s
+            .create_terrain_scene(&layer, "Guide", None, None, s.revision())
+            .unwrap()
+            .scene_id;
+        let mut camera = SceneCamera {
+            target_e_m: 2_600_080.,
+            target_n_m: 1_199_920.,
+            target_h_m: 75.,
+            heading_deg: 0.,
+            depression_deg: 35.,
+            width_m: 225.,
+            pivot_m: 0.,
+            exaggeration: 1.,
+        };
+        let pose = ScenePose {
+            camera,
+            crop: None,
+            show_colors: true,
+        };
+        let view_id = s
+            .edit_scene_view(
+                &scene_id,
+                ViewEdit::Save {
+                    name: "West".into(),
+                    pose,
+                },
+                s.revision(),
+            )
+            .unwrap()
+            .unwrap();
+        let mut spec = TerrainFrameSpec {
+            x: 20.,
+            y: 30.,
+            width: 200.,
+            height: 120.,
+            scene_id,
+            view_id,
+            copy_map_id: None,
+        };
+        let a = s
+            .add_terrain_frame(&page, spec.clone(), s.revision())
+            .unwrap();
+        spec.x = 260.;
+        spec.width = 95.;
+        spec.height = 190.;
+        let b = s.add_terrain_frame(&page, spec, s.revision()).unwrap();
+        let key = s.existing_page(&page).unwrap();
+        let rev = s.revision();
+        let earlier = s.begin_page_terrain(&page, rev, control()).unwrap();
+        let older_owner = earlier.control.clone();
+        let owner = control();
+        let mut batch = s.begin_page_terrain(&page, rev, owner.clone()).unwrap();
+        s.retire_page_terrain(&older_owner);
+        assert!(s.finish_page_terrain(earlier).is_err());
+        let ids = batch.scenes();
+        assert_eq!(ids.len(), 1, "two frames share one surface");
+        for id in ids {
+            let snapshot = batch.snapshot(&s, id).unwrap();
+            let (prepared, lease) = snapshot.prepare().unwrap().reserve_cache().unwrap();
+            batch
+                .render(s.finish_scene_surface(prepared).unwrap(), lease)
+                .unwrap();
+        }
+        assert!(s.finish_page_terrain(batch).unwrap().is_empty());
+        let images = |s: &Session| s.page_terrain.borrow().images(s, key);
+        let original = images(&s);
+        let first = s.existing_art(&a.art_id).unwrap();
+        let second = s.existing_art(&b.art_id).unwrap();
+        assert_eq!(
+            [original[&first].width, original[&first].height],
+            [400, 240]
+        );
+        assert_eq!(
+            [original[&second].width, original[&second].height],
+            [190, 380]
+        );
+        let (_, dl) = s.compile_canvas_page(&page).unwrap();
+        let mut drawn = 0;
+        for item in &dl.root.items {
+            let carto_core::display_list::Item::Group(group) = item else {
+                continue;
+            };
+            for inner in &group.items {
+                let carto_core::display_list::Item::Group(clip) = inner else {
+                    continue;
+                };
+                if let [carto_core::display_list::Item::Image(image)] = clip.items.as_slice() {
+                    assert!(clip.clip.is_some() && image.rgba.has_owner());
+                    assert!(image.rgba.chunks_exact(4).any(|p| p[3] > 0));
+                    drawn += 1;
+                }
+            }
+        }
+        assert_eq!(drawn, 2);
+        assert!(s.capture_print_job(&page).is_err());
+        camera.heading_deg = 40.;
+        let begin = |s: &Session| {
+            s.begin_page_terrain_drag(&page, &a.art_id, rev, camera, control())
+                .unwrap()
+        };
+        let first_drag = begin(&s);
+        let second_drag = begin(&s);
+        assert!(
+            s.finish_page_terrain_drag(first_drag.render().unwrap())
+                .is_err()
+        );
+        s.finish_page_terrain_drag(second_drag.render().unwrap())
+            .unwrap();
+        assert_ne!(
+            images(&s)[&first].rgba.cache_identity(),
+            original[&first].rgba.cache_identity()
+        );
+        assert_eq!(images(&s)[&second], original[&second]);
+        let pending = begin(&s);
+        s.clear_page_terrain_preview(&page).unwrap();
+        assert!(
+            s.finish_page_terrain_drag(pending.render().unwrap())
+                .is_err()
+        );
+        assert_eq!(images(&s), original);
+        assert_eq!(s.revision(), rev);
+        let pending = begin(&s);
+        s.undo().unwrap();
+        assert!(
+            s.finish_page_terrain_drag(pending.render().unwrap())
+                .is_err()
+        );
+        assert!(images(&s).is_empty());
+        assert!(s.page_terrain.borrow().ready.is_some());
+        s.retire_page_terrain(&owner);
+        assert!(s.page_terrain.borrow().ready.is_none());
+        assert!(s.page_canvas.borrow().is_none());
+        let in_flight = s
+            .begin_page_terrain(&page, s.revision(), control())
+            .unwrap();
+        s.retire_page_terrain(&in_flight.control);
+        assert!(s.finish_page_terrain(in_flight).is_err());
+
+        // Even outside a group clip the node still participates in the
+        // publication gate. A hidden group disables both checks.
+        let items = &mut s.project.page_mut(key).unwrap().items;
+        let child = items.pop().unwrap();
+        let clip = ArtNode::new(
+            "Clip",
+            ArtKind::Rect {
+                w: 1.,
+                h: 1.,
+                corner: 0.,
+            },
+        );
+        let group = ArtNode::new(
+            "Clipped",
+            ArtKind::Group {
+                clip: Some(clip.id),
+                mask: None,
+                children: vec![clip, child],
+            },
+        );
+        items.push(group);
+        for visible in [true, false] {
+            s.project.page_mut(key).unwrap().items[0].visible = visible;
+            let report = s
+                .preflight_run(&crate::PreflightRequest {
+                    profile: crate::PreflightProfile::Proof,
+                    scope: crate::PreflightScope::Page { page_id: key },
+                    output_intent: None,
+                    effect_dpi: None,
+                    include_bleed: false,
+                })
+                .unwrap();
+            assert_eq!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.evidence["reason"] == "terrain_frame_preview_only"),
+                visible
+            );
+            assert_eq!(
+                require_printable(s.project.page(key).unwrap()).is_err(),
+                visible
+            );
+        }
+    }
+}

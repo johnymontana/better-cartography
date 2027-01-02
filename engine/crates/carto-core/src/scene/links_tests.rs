@@ -5,6 +5,8 @@ use crate::command::{History, RemoveLayer};
 use crate::scene_view::{EditSceneView, ScenePose, SceneViewId, ViewEdit};
 use crate::{Layer, scene_mesh::SceneCamera};
 
+mod terrain_frames;
+
 fn setup() -> (Project, SceneId, LayerId, SceneViewId) {
     let (mut p, layer) = prepared();
     let mut h = History::new();

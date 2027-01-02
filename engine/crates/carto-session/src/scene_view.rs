@@ -74,9 +74,16 @@ pub(crate) fn target<'a>(
         .ok_or_else(|| problem("/scene_id", "missing_target", "3D scene not found."))
 }
 
-fn catalog(scene: &Scene, revision: u64) -> SceneViewCatalog {
+fn catalog(project: &carto_core::Project, scene: &Scene, revision: u64) -> SceneViewCatalog {
     let mut views = Vec::new();
     if let Some(registry) = &scene.views {
+        let mut frames = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for (id, frame) in crate::terrain_frame::links(project, scene.id) {
+            frames.entry(id).or_default().push(ViewConsumer {
+                id: frame.id,
+                label: frame.name,
+            });
+        }
         for view in &registry.entries {
             let is_default = registry.default_view_id == view.id;
             let mut consumers = Vec::new();
@@ -95,6 +102,9 @@ fn catalog(scene: &Scene, revision: u64) -> SceneViewCatalog {
                     id: profile.id.to_string(),
                     label: format!("Publish · {}", profile.name),
                 });
+            }
+            if let Some(users) = frames.remove(&view.id) {
+                consumers.extend(users);
             }
             views.push(SceneViewSummary {
                 view_id: view.id.0.to_string(),
@@ -119,7 +129,7 @@ fn catalog(scene: &Scene, revision: u64) -> SceneViewCatalog {
 impl Session {
     pub fn scene_views(&self, scene_id: &str) -> Result<SceneViewCatalog, SessionError> {
         let scene = target(&self.project, scene_id)?;
-        Ok(catalog(scene, self.revision()))
+        Ok(catalog(&self.project, scene, self.revision()))
     }
 
     /// Return the affected view ID, or None for an exact no-op. The revision
