@@ -731,6 +731,7 @@ final class AgentChatModel {
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
         visitor = nil
         hike = nil
+        rateReview = nil
         pendingProposalRequest = goal; pendingProposalTargets = requestSubject?.targets
         originalDraft = goal
         append(.init(kind: .user, text: "Revise goal: \(goal)"))
