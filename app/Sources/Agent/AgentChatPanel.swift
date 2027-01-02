@@ -65,6 +65,9 @@ struct AgentChatPanel: View {
                         if returnToAsk != nil || model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
             }
+            if let chain = model.visitor, !model.busy {
+                VisitorPageProgress(chain: chain, model: model, document: document)
+            }
             if returnToAsk == nil, let review = model.displayedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }

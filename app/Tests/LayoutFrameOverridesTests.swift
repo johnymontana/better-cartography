@@ -64,6 +64,73 @@ struct LayoutFrameOverridesTests {
         try #require(model.frameOverrides(frame)?.layers.first { $0.name == name })
     }
 
+    @Test func deliveryChecksRespectFrameGroupsAndSiblings() throws {
+        func row(_ id: String, _ kind: String, _ depth: Int, shown: Bool = true) -> String {
+            #"{"layer_id":"\#(id)","name":"Layer","kind":"\#(kind)","depth":\#(depth),"labels_available":false,"shared_visible":true,"frame_visible":\#(shown),"frame_labels":false,"overridden":false}"#
+        }
+        func visible(_ rows: [String], excluding: Set<String> = []) throws -> Set<String>? {
+            let json = #"{"name":"Map","layers":[\#(rows.joined(separator: ","))]}"#
+            let frame = try #require(LayoutFrameOverrides.decode(json))
+            return frame.visibleLayerIDs(inRange: Set(frame.layers.map(\.id)).subtracting(excluding))
+        }
+        let group = row("land", "group", 0)
+        let nested = row("relief", "group", 1)
+        let dem = row("dem", "terrain", 2)
+        let trails = row("trails", "vector", 0)
+        let hidden = row("land", "group", 0, shown: false)
+        let hiddenRelief = row("relief", "group", 1, shown: false)
+        let sites = row("sites", "vector", 1)
+        let ids = try visible([group, nested, dem, sites, trails])
+        #expect(ids == Set(["land", "relief", "dem", "sites", "trails"]))
+        let withoutLand = try visible([hidden, nested, dem, sites, trails])
+        #expect(withoutLand == Set(["trails"]))
+        let withoutRelief = try visible([group, hiddenRelief, dem, sites, trails])
+        #expect(withoutRelief == Set(["land", "sites", "trails"]))
+        let outOfRange = try visible([group, nested, dem, sites, trails], excluding: ["relief"])
+        #expect(outOfRange == Set(["land", "sites", "trails"]))
+        #expect(try visible([group, dem]) == nil)
+        #expect(try visible([trails, sites]) == nil)
+        #expect(try visible([trails, trails]) == nil)
+    }
+
+    @Test func deliveryChecksSavedPinsOnRequiredLayersEvenWithoutBriefReminders() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (document, model, frame) = try document(directory, name: "delivery-pins")
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        let pageID = try #require(model.selectedPageID)
+        let peak = try row(model, frame, "Peak")
+        let lake = try row(model, frame, "Lake")
+        let feature = try #require(document.engine.queryTable(layerId: peak.id,
+            query: TableQuery(offset: 0, limit: 1, sort: nil, filter: nil)).rows.first).featureId
+        func ready(_ layers: Set<String>, reminders: Set<String> = []) throws -> Bool {
+            try LayoutFrameOverrides.deliveryFrame(frame, pageID: pageID, engine: document.engine,
+                                                   requiring: layers, labels: reminders) != nil
+        }
+        func step(_ body: () -> Void) { manager.beginUndoGrouping(); body(); manager.endUndoGrouping() }
+        func pin(hidden: Bool) {
+            step {
+                #expect(document.performEngineEdit("Pin Peak") { engine in
+                    try engine.setLabelOverride(layerId: peak.id, featureId: feature,
+                        labelOverride: .init(position: .init(x: 0.5, y: 0.5), rotationDeg: nil, hidden: hidden, text: nil))
+                })
+            }
+        }
+        step { #expect(model.setFrameOverride(frame, layer: peak, labels: false)) }
+        #expect(try ready([peak.id]))
+        #expect(try !ready([peak.id], reminders: [peak.id]))
+        pin(hidden: true)
+        #expect(try ready([peak.id]))
+        pin(hidden: false)
+        #expect(try !ready([peak.id]))
+        step { #expect(model.setFrameOverride(frame, layer: peak, visible: false)) }
+        #expect(try ready([lake.id]))
+        step { #expect(model.setFrameOverride(frame, layer: peak, visible: true, labels: true)) }
+        #expect(try ready([peak.id, lake.id]))
+    }
+
     @Test func patchesAndActionNamesAreTheEngines() {
         #expect(LayoutFrameOverridePatch(visible: false).jsonText == #"{"visible":false}"#)
         #expect(LayoutFrameOverridePatch(labels: true).jsonText == #"{"labels":true}"#)
@@ -113,6 +180,13 @@ struct LayoutFrameOverridesTests {
         #expect(model.selectedFrameItem?.id == locator)
         let peak = try row(model, locator, "Peak")
         #expect(peak.overridden && !peak.frameVisible && !peak.frameLabels)
+        let pageID = try #require(model.selectedPageID)
+        let ready = try LayoutFrameOverrides.deliveryFrame(main, pageID: pageID, engine: document.engine,
+                                                          requiring: [peak.id], labels: [peak.id])
+        let hidden = try LayoutFrameOverrides.deliveryFrame(locator, pageID: pageID, engine: document.engine,
+                                                           requiring: [peak.id], labels: [peak.id])
+        #expect(ready != nil)
+        #expect(hidden == nil)
         #expect(try !row(model, locator, "Lake").overridden)
         #expect(model.frameRecord(locator)?.scaleDenominator == 10 * (model.frameRecord(main)?.scaleDenominator ?? 0))
         // One undo removes it; redo brings it back.

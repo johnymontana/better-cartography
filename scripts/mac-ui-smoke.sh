@@ -248,9 +248,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 46
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 47
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 46 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 47 passed Mac smoke tests, with no failures or skips")
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
@@ -295,6 +295,7 @@ for name in ("welcome", "press-color-review", "quiet-basemap", "quiet-basemap-be
              "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
              "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",
+             "visitor-first-proof", "visitor-delivery", "visitor-delivery-proof",
              "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
              "catalog-intake", "catalog-intake-cancel", "catalog-saved-service", "catalog-saved-feature-plan",
              "catalog-refresh", "catalog-directory", "catalog-directory-online",
