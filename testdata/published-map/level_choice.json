@@ -1,0 +1,79 @@
+[
+  {
+    "file": "view.bcmap",
+    "sheet": 1,
+    "density": 1.0,
+    "scale": 1.0,
+    "expected": 1
+  },
+  {
+    "file": "view.bcmap",
+    "sheet": 1,
+    "density": 6.0,
+    "scale": 6.0,
+    "expected": 1
+  },
+  {
+    "file": "view.bcmap",
+    "sheet": 1,
+    "density": 6.01,
+    "scale": 6.01,
+    "expected": 0
+  },
+  {
+    "file": "view.bcmap",
+    "sheet": 1,
+    "density": 12.0,
+    "scale": 12.0,
+    "expected": 0
+  },
+  {
+    "file": "view.bcmap",
+    "sheet": 1,
+    "density": 24.0,
+    "scale": 24.0,
+    "expected": 0
+  },
+  {
+    "file": "ladder.bcmap",
+    "sheet": 1,
+    "density": 5000.0,
+    "scale": 5000.0,
+    "expected": 0
+  },
+  {
+    "file": "ladder.bcmap",
+    "sheet": 1,
+    "density": 10000.0,
+    "scale": 10000.0,
+    "expected": 0
+  },
+  {
+    "file": "ladder.bcmap",
+    "sheet": 1,
+    "density": 10001.0,
+    "scale": 10001.0,
+    "expected": 1
+  },
+  {
+    "file": "ladder.bcmap",
+    "sheet": 1,
+    "density": 14142.0,
+    "scale": 14142.0,
+    "expected": 1
+  },
+  {
+    "file": "ladder.bcmap",
+    "sheet": 1,
+    "density": 15000.0,
+    "scale": 15000.0,
+    "expected": 2
+  },
+  {
+    "file": "ladder.bcmap",
+    "sheet": 1,
+    "density": 25000.0,
+    "scale": 25000.0,
+    "expected": 2
+  }
+]
