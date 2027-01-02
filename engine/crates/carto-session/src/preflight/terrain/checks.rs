@@ -104,7 +104,12 @@ impl Frame<'_> {
             requested_pixels[0].saturating_mul(requested_pixels[1]) > MAX_FRAME_TERRAIN_PIXELS;
         let low = effective_ppi.iter().any(|p| *p < required_ppi) || source_ppi < required_ppi;
         if over || low {
-            let message = if over {
+            let tiled = review.report.request.profile == crate::PreflightProfile::Proof;
+            let message = if over && tiled {
+                format!(
+                    "This frame needs tiled PNG at {required_ppi:.0} ppi. The source supplies {source_ppi:.0} samples/in horizontally. Review detail at actual size."
+                )
+            } else if over {
                 format!(
                     "At {required_ppi:.0} ppi this frame exceeds the single-image budget for Final. Use the tiled proof to check detail at print size. The proof remains a draft."
                 )
@@ -115,7 +120,7 @@ impl Frame<'_> {
                 )
             };
             review.emit(
-                if over { Error } else { Warning },
+                if over && !tiled { Error } else { Warning },
                 Issue::Resolution {
                     effective_ppi,
                     source_ppi,
@@ -163,7 +168,7 @@ impl Frame<'_> {
                 }
                 other => {
                     let reason = other.err().unwrap_or_else(|| {
-                        "Verify local vector credits, distribution rights and site disclosure."
+                        "A local vector has no verified distribution rights. Use a cleared catalog edition with public attribution or remove this layer."
                             .into()
                     });
                     review.emit(
@@ -172,7 +177,10 @@ impl Frame<'_> {
                             layer_id,
                             credits: Vec::new(),
                         },
-                        reason,
+                        match s.project.layer(layer_id) {
+                            Some(layer) => format!("“{}” · {reason}", layer.name),
+                            None => reason,
+                        },
                     )?;
                 }
             }

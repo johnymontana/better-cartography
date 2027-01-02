@@ -108,6 +108,13 @@ struct StudioTerrainProofView: View {
                     .popover(isPresented: $showUsage) { ScrollView { inspector(usage) }.frame(width: 260, height: 400) }
             }
             Button("Stop") { proof.stop() }.help("Stop reading this draft and release temporary storage.")
+            Button {
+                StudioTerrainPNG.present(in: model, session: session, page: page)
+            } label: { Text(wide ? "Export PNG…" : "PNG…") }
+            .fixedSize()
+            .accessibilityLabel("Export PNG")
+            .disabled(proof.displayed == nil)
+            .help("Save the entire trim area as a 300 ppi PNG. Choose a white or transparent background.")
         }
         .padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
     }
@@ -222,9 +229,9 @@ struct StudioTerrainProofView: View {
             LabeledContent("Private storage", value: bytes(usage.diskBytes))
             Text("Back to Draft releases the temporary page.").foregroundStyle(.secondary)
             Divider()
-            Label("Screen review only", systemImage: "display").font(.headline)
+            Label("Screen colors", systemImage: "display").font(.headline)
             Text("Trim area in sRGB. No bleed, press simulation or separations. Text and linework remain editable in the project.")
-            Text("Review Final and PDF/X blockers in Preflight.").foregroundStyle(.secondary)
+            Text("PNG export renders the full page again. Check Final and PDF/X blockers in Preflight.").foregroundStyle(.secondary)
         }
         .monospacedDigit().fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading).padding(16)

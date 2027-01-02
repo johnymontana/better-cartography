@@ -36,6 +36,83 @@ const TESTS: &[&str] = &[
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "page.terrain_proof.export_png",
+        domain: Domain::Page,
+        kind: Kind::Job,
+        version: 1,
+        summary: "Export one terrain page at 300 ppi with embedded sRGB color. Requires author approval. Draft marks the page visibly. Final checks the reviewed page and all warning receipts against the current sources.",
+        arguments: &[
+            arg(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "Reviewed sheet UUID.",
+            ),
+            REV,
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "Absolute destination for the PNG.",
+            ),
+            arg(
+                "draft",
+                ValueType::Boolean,
+                Unit::None,
+                "Stamp DRAFT on the page. Final requires a matching approved review.",
+            ),
+            opt(
+                "transparent",
+                ValueType::Boolean,
+                Unit::None,
+                "Leave unpainted pixels transparent. The default background is white.",
+            ),
+            opt(
+                "replace",
+                ValueType::Boolean,
+                Unit::None,
+                "Replace a previously reviewed file only after publication succeeds. Defaults to false.",
+            ),
+            opt(
+                "review",
+                ValueType::Object {
+                    doc: "A current one-page Proof report with accepted warnings.",
+                },
+                Unit::None,
+                "Required for Final. Use the report from page terrain-png --preflight.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Job, dimensions, peak usage, revision, warnings, profile, byte count and SHA-256 of the published file. Replays return the job record.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::FileOverwrite,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileRead,
+            Prerequisite::FileWrite,
+        ],
+        cancellable: true,
+        undoable: false,
+        owner: "#1317",
+        tests: &[
+            "export_png_row_needs_approval_and_reports_the_published_file",
+            "signed_off_native_plate_is_not_a_preview_or_a_reusable_draft",
+            "short_writes_during_final_idat_iend_or_flush_refuse_and_release",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.snapshot_terrain_png",
+                "Session.finish_terrain_png",
+                "terrain_png_preflight",
+                "parse_terrain_png_review",
+            ],
+            ffi: &["Engine.export_terrain_png"],
+            cli: &["page terrain-png"],
+            native: &["StudioTerrainPNG.export"],
+        },
+    },
+    Capability {
         id: "page.terrain_proof.preview",
         domain: Domain::Page,
         kind: Kind::Job,
@@ -67,6 +144,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#1316",
         tests: &[
+            "proof_preview_row_reports_the_session_usage_without_publishing",
             "proof_reads_stay_in_bounds_and_stale_pages_cannot_publish",
             "terrain_plate_full_size_boundary_crops",
         ],
@@ -250,7 +328,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: true,
         undoable: false,
         owner: "#1314",
-        tests: &["terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"],
+        tests: &[
+            "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
+            "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders",
+        ],
         bindings: Bindings {
             session: &[
                 "Session.review_terrain_labels",
@@ -298,6 +379,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#1315",
         tests: &[
+            "requirements_row_matches_the_session_and_undoes_as_one_step",
             "required_features_block_behind_a_ridge_and_recover_on_a_local_camera_edit",
             "requirements_are_revision_checked_and_clear_without_a_live_target",
         ],
@@ -340,7 +422,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#1314",
-        tests: &["terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"],
+        tests: &[
+            "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
+            "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders",
+        ],
         bindings: Bindings {
             session: &[
                 "Session.set_terrain_label",

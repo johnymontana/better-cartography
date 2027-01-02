@@ -86,6 +86,17 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         .prepare()
         .unwrap();
     let layer = s.commit_terrain_import(prepared, "Surface").unwrap();
+    if row == "page.terrain_proof.export_png" {
+        // The fixture is an authored synthetic gradient with no outside data.
+        let id = s.existing_layer(&layer.id).unwrap();
+        let carto_core::LayerKind::Terrain { document } =
+            &mut s.project.layer_mut(id).unwrap().kind
+        else {
+            unreachable!()
+        };
+        document.sources[0].provenance.license = "CC0".into();
+        document.sources[0].provenance.attribution = "Survey team".into();
+    }
     let spec = scene_frame(s, &layer.id);
     if row == "art.terrain_frame.add" {
         return insert_args(page, &spec, s.revision());
@@ -104,6 +115,9 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         context.selected_art_ids = vec![frame.art_id.clone()];
         context.selected_text_range = None;
         s.set_host_context(context).unwrap();
+    }
+    if row == "page.terrain_proof.export_png" {
+        return json!({"page_id":page,"expected_revision":s.revision(),"path":dir.join("proof.png"),"draft":true});
     }
     if row == "page.terrain_proof.preview" {
         return json!({"page_id":page,"expected_revision":s.revision(),"dpi":72,"tile_side":256});
@@ -490,4 +504,71 @@ fn proof_reads_stay_in_bounds_and_stale_pages_cannot_publish() {
     assert!(proof.read_png([0, 0, 5, 5], [5, 5]).is_err());
     drop(proof);
     assert_eq!(control.used_bytes(), 0);
+}
+
+/// `page.terrain_proof.preview` through dispatch reports the usage of the
+/// session's own proof, as one inspection job that publishes nothing.
+#[test]
+fn proof_preview_row_reports_the_session_usage_without_publishing() {
+    use crate::terrain_proof::PROOF_MEMORY_BYTES;
+    let (dir, mut s, layer) = terrain_session();
+    let sheet = page(&mut s);
+    let spec = scene_frame(&mut s, &layer);
+    s.add_terrain_frame(&sheet, spec, s.revision()).unwrap();
+    let revision = s.revision();
+    let before = s.project().clone();
+    let control = carto_terrain::TerrainReadControl::new(PROOF_MEMORY_BYTES).unwrap();
+    let snapshot = s
+        .snapshot_terrain_proof(&sheet, revision, 72, 256, control)
+        .unwrap();
+    let direct = s
+        .finish_terrain_proof(snapshot.prepare().unwrap())
+        .unwrap()
+        .usage();
+    assert_eq!((direct.width, direct.height), (600, 800));
+    assert_eq!((direct.dpi, direct.tile_side, direct.frames), (72, 256, 1));
+    let files = || std::fs::read_dir(dir.path()).unwrap().count();
+    let listed = files();
+    s.take_change_events();
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let call = |dpi: u32, tile_side: u32, expected: u64| {
+        InvokeRequest::new(
+            "page.terrain_proof.preview",
+            json!({"page_id":sheet,"expected_revision":expected,"dpi":dpi,"tile_side":tile_side}),
+        )
+    };
+    let answer = s.invoke_agent_controlled(&run, call(72, 256, revision));
+    let Outcome::Success {
+        result,
+        revision: after,
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(after, revision);
+    let job = result["job_id"].as_str().unwrap();
+    assert_eq!(s.job_record(job).unwrap().state, crate::JobState::Completed);
+    // Peak memory is measured per run. Everything else is the same proof.
+    let mut usage = result["usage"].clone();
+    let mut expected = json!(direct);
+    for side in [&mut usage, &mut expected] {
+        let peak = side["peak_memory_bytes"].take();
+        assert!((1..=PROOF_MEMORY_BYTES).contains(&peak.as_u64().unwrap()));
+    }
+    assert_eq!(usage, expected);
+    // Out-of-range resolution, an unsupported tile side and a spent
+    // revision are refused before any plate is built.
+    for (dpi, tile_side) in [(71, 256), (451, 256), (72, 300)] {
+        let refused = s.invoke_agent_controlled(&run, call(dpi, tile_side, revision));
+        assert!(
+            matches!(&refused, Outcome::Failed { message } if message.contains("72–450 ppi")),
+            "{refused:?}"
+        );
+    }
+    let stale = s.invoke_agent_controlled(&run, call(72, 256, revision - 1));
+    assert!(matches!(stale, Outcome::StaleRevision { .. }), "{stale:?}");
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.project(), &before);
+    assert_eq!(files(), listed);
 }

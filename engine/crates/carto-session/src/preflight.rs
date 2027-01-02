@@ -208,7 +208,8 @@ impl PreflightReport {
         }
     }
 
-    pub(crate) fn warning_receipt(
+    /// Identify the exact warning row when multiple findings share one target.
+    pub fn warning_receipt(
         &self,
         finding: &PreflightFinding,
     ) -> Result<WarningAcceptance, SessionError> {
@@ -658,6 +659,18 @@ fn inspect_map_labels(
 }
 
 impl PreflightSnapshot {
+    /// A publication worker owns one Stop token and one aggregate memory
+    /// ledger across input verification, native plates, IR and encoding.
+    pub(crate) fn with_terrain_control(
+        mut self,
+        control: carto_terrain::TerrainReadControl,
+    ) -> Self {
+        if let Some(d) = &mut self.terrain {
+            d.control = Some(control);
+        }
+        self
+    }
+
     pub fn basis(&self) -> PreflightBasis {
         PreflightBasis {
             terrain: self.terrain.clone(),

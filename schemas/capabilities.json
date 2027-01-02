@@ -6738,6 +6738,7 @@
       "undoable": false,
       "owner": "#1314",
       "tests": [
+        "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
         "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"
       ],
       "bindings": {
@@ -7085,6 +7086,7 @@
       "undoable": true,
       "owner": "#1314",
       "tests": [
+        "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
         "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"
       ],
       "bindings": {
@@ -7152,6 +7154,7 @@
       "undoable": true,
       "owner": "#1315",
       "tests": [
+        "requirements_row_matches_the_session_and_undoes_as_one_step",
         "required_features_block_behind_a_ridge_and_recover_on_a_local_camera_edit",
         "requirements_are_revision_checked_and_clear_without_a_live_target"
       ],
@@ -25064,6 +25067,103 @@
       }
     },
     {
+      "id": "page.terrain_proof.export_png",
+      "version": 1,
+      "domain": "page",
+      "kind": "job",
+      "summary": "Export one terrain page at 300 ppi with embedded sRGB color. Requires author approval. Draft marks the page visibly. Final checks the reviewed page and all warning receipts against the current sources.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed sheet UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "Absolute destination for the PNG."
+        },
+        {
+          "name": "draft",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Stamp DRAFT on the page. Final requires a matching approved review."
+        },
+        {
+          "name": "transparent",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Leave unpainted pixels transparent. The default background is white."
+        },
+        {
+          "name": "replace",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Replace a previously reviewed file only after publication succeeds. Defaults to false."
+        },
+        {
+          "name": "review",
+          "type": "object",
+          "shape": "A current one-page Proof report with accepted warnings.",
+          "unit": "none",
+          "required": false,
+          "doc": "Required for Final. Use the report from page terrain-png --preflight."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job, dimensions, peak usage, revision, warnings, profile, byte count and SHA-256 of the published file. Replays return the job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1317",
+      "tests": [
+        "export_png_row_needs_approval_and_reports_the_published_file",
+        "signed_off_native_plate_is_not_a_preview_or_a_reusable_draft",
+        "short_writes_during_final_idat_iend_or_flush_refuse_and_release"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_terrain_png",
+          "Session.finish_terrain_png",
+          "terrain_png_preflight",
+          "parse_terrain_png_review"
+        ],
+        "ffi": [
+          "Engine.export_terrain_png"
+        ],
+        "cli": [
+          "page terrain-png"
+        ],
+        "native": [
+          "StudioTerrainPNG.export"
+        ]
+      }
+    },
+    {
       "id": "page.terrain_proof.preview",
       "version": 1,
       "domain": "page",
@@ -25115,6 +25215,7 @@
       "undoable": false,
       "owner": "#1316",
       "tests": [
+        "proof_preview_row_reports_the_session_usage_without_publishing",
         "proof_reads_stay_in_bounds_and_stale_pages_cannot_publish",
         "terrain_plate_full_size_boundary_crops"
       ],
