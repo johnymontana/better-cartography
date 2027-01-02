@@ -926,6 +926,8 @@ checksum per function (ADR 0019).
 
 ```sh
 carto publish profiles DOC
+carto publish profiles set DOC --json '{"name":"Field"}'
+carto publish profiles remove DOC --profile NAME
 carto publish check DOC --profile NAME [--json]
 carto publish map DOC --profile NAME -o FILE.bcmap
 carto publish status DOC [--profile NAME]
@@ -938,6 +940,13 @@ carto field describe FILE.bcfield
 carto field import DOC FILE.bcfield
 carto field make-fixture NEW.bcfield
 ```
+
+Omit `id` on creation. A new view sheet without an explicit extent and CRS captures both
+from the current document. For edits pass the full profile returned by `set` with its original
+`id`. A change of map projection requires choosing the extent again before publishing.
+Both `check` and `remove` accept a name or UUID. Check is read-only. A successful
+check can report `blocked: true`. Its size estimates cover image planes and pick grids,
+excluding feature text and registration data. An estimate with `fits: false` is unavailable.
 
 ### Capability rows
 
@@ -959,7 +968,7 @@ added to the agent preview subset.
 | `publish.profile.list` | inspect | `inspect` | |
 | `publish.profile.set` | action | `reversible_edit` | Undoable |
 | `publish.profile.remove` | action | `reversible_edit` | Undoable |
-| `publish.check` | inspect | `inspect` | |
+| `publish.profile.check` | inspect | `inspect` | CLI `carto publish check` |
 | `publish.map.run` | job | `file_overwrite` | Cancellable |
 | `publish.status` | inspect | `inspect` | |
 | `publish.map.inspect` | inspect | `inspect` | Reads a file (`file_read`) |
@@ -971,18 +980,16 @@ added to the agent preview subset.
 `make schemas` runs two generators. `cargo run -p carto-core --example schemas` writes
 the files in `carto_core::schema::FILES`. `cargo run -p carto-session --example capabilities`
 writes the 26 entries in `capabilities::files()`, including `schemas/published-map.schema.json`
-from `Manifest` and `schemas/field-data.schema.json` from `FieldManifest`. The later profile
-slice adds `publish_profiles` to `schemas/project.schema.json`. Run `make schemas` in the
+from `Manifest` and `schemas/field-data.schema.json` from `FieldManifest`. The project schema
+includes `publish_profiles` in `schemas/project.schema.json`. Run `make schemas` in the
 same pull request as a type change so the committed files pass the freshness test.
 
 ### Coordinate with unmerged work
 
-- **Project schema number.** The design wrote "schema 32". Main is at 31 on 2026-12-31
-  (`SCHEMA_VERSION` in `engine/crates/carto-core/src/project.rs`), and the unmerged 3D stack on
-  branch `integration/3d` (milestone 21, [3d-status.md](../3d-status.md)) claims 32 to 39 at
-  `965f057aa`. The
-  slice takes the next number free on main when it lands. The field stays required only when the
-  list is non-empty, following print presets at schema 16.
+- **Project schema number.** Saved scenes use version 32. Reader publishing profiles use
+  version 40 only while the list is nonempty. Versions 33 to 39 are reserved for
+  `integration/3d` (milestone 21, [3d-status.md](../3d-status.md)). Admit each reserved
+  version only when its corresponding reader lands.
 - **Profile type name.** `integration/3d` already defines
   `carto_core::scene_profile::PublishProfile`, per-scene profiles edited by the Command
   `ChangeSceneProfiles`. The published-map profile is a separate type in
@@ -1217,7 +1224,7 @@ choice before anything is written.
 
 **PM-21 · Profiles.** Publish profiles are stored in `project.json` behind a new project schema
 version, required only when profiles are present, and changed only through undoable Commands.
-(The design wrote "schema 32"; see *Coordinate with unmerged work*.)
+The profile version is 40 (see *Coordinate with unmerged work*).
 
 **PM-22 · Build record and Outdated.** Each build writes `publish/{profile_id}/{build_id}.json`
 in the document package. Outdated is computed from a content fingerprint, never from the project

@@ -202,6 +202,7 @@ const PROJECT_FIELDS: &[&str] = &[
     "name",
     "pages",
     "parent_document_id",
+    "publish_profiles",
     "revision",
     "scenes",
     "schema_version",

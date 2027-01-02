@@ -14,6 +14,7 @@ use crate::color_profile::DocumentColor;
 use crate::display_list::BlendMode;
 use crate::feature_override::FeatureOverrides;
 use crate::geo::{Bbox, Crs};
+use crate::published::profile::{PublishProfile, validate_profiles};
 use crate::style::{RasterStyle, VectorStyle};
 use crate::terrain::{LegacyTerrainPipeline, TerrainDiagnostic, TerrainDocument, TerrainPreset};
 use crate::visibility::VisibilitySettings;
@@ -53,8 +54,9 @@ const SCENE_PROFILE_SCHEMA_VERSION: u32 = 36;
 pub(crate) const TERRAIN_FRAME_SCHEMA_VERSION: u32 = 37;
 pub(crate) const TERRAIN_LABEL_SCHEMA_VERSION: u32 = 38;
 pub(crate) const TERRAIN_REQUIREMENTS_SCHEMA_VERSION: u32 = 39;
-pub const SCHEMA_VERSION: u32 = TERRAIN_REQUIREMENTS_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–39";
+const PUBLISH_PROFILE_SCHEMA_VERSION: u32 = 40;
+pub const SCHEMA_VERSION: u32 = PUBLISH_PROFILE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–40";
 
 pub fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -83,6 +85,7 @@ pub fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(TERRAIN_FRAME_SCHEMA_VERSION)
         || version == u64::from(TERRAIN_LABEL_SCHEMA_VERSION)
         || version == u64::from(TERRAIN_REQUIREMENTS_SCHEMA_VERSION)
+        || version == u64::from(PUBLISH_PROFILE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -595,6 +598,17 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":TERRAIN_REQUIREMENTS_SCHEMA_VERSION}},"required":["pages"]}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), json!({"required":["publish_profiles"]}));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":PUBLISH_PROFILE_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":PUBLISH_PROFILE_SCHEMA_VERSION}},"required":["publish_profiles"]}));
     schema.insert("oneOf".into(), readers);
 }
 
@@ -615,7 +629,7 @@ impl PartialEq for UnknownProjectFields {
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 39))]
+    #[schemars(range(min = 6, max = 40))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -674,6 +688,10 @@ pub struct Project {
     /// Named, reusable delivery contracts saved by the document author.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
+    /// Named destinations for published maps, in authoring order (PM-21).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(min = 1, max = 128))]
+    pub publish_profiles: Vec<PublishProfile>,
     #[schemars(skip)]
     pub unknown_fields: UnknownProjectFields,
 }
@@ -718,6 +736,8 @@ struct ProjectWire {
     measurement_policy: Option<crate::measurement::MeasurementPolicy>,
     #[serde(default)]
     export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
+    #[serde(default)]
+    publish_profiles: Vec<PublishProfile>,
     #[serde(flatten)]
     unknown_fields: BTreeMap<String, serde_json::Value>,
 }
@@ -858,6 +878,20 @@ impl<'de> Deserialize<'de> for Project {
                 "stored 3D scenes require project schema 32",
             ));
         }
+        if value
+            .get("scenes")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            return Err(serde::de::Error::custom("omit an empty list of scenes"));
+        }
+        if version < u64::from(PUBLISH_PROFILE_SCHEMA_VERSION)
+            && value.get("publish_profiles").is_some()
+        {
+            return Err(serde::de::Error::custom(
+                "stored publish profiles require project schema 40",
+            ));
+        }
         if value.get("export_presets").is_some() && version < u64::from(PRINT_PRESET_SCHEMA_VERSION)
         {
             return Err(serde::de::Error::custom(
@@ -936,6 +970,7 @@ impl<'de> Deserialize<'de> for Project {
             visibility: wire.visibility,
             measurement_policy: wire.measurement_policy,
             export_presets: wire.export_presets,
+            publish_profiles: wire.publish_profiles,
             unknown_fields: UnknownProjectFields(
                 wire.unknown_fields
                     .into_iter()
@@ -989,6 +1024,8 @@ impl Serialize for Project {
             measurement_policy: Option<&'a crate::measurement::MeasurementPolicy>,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             export_presets: &'a BTreeMap<String, crate::print_preset::ExportPreset>,
+            #[serde(skip_serializing_if = "<[PublishProfile]>::is_empty")]
+            publish_profiles: &'a [PublishProfile],
             #[serde(flatten)]
             unknown_fields: &'a BTreeMap<String, Box<RawValue>>,
         }
@@ -1013,6 +1050,7 @@ impl Serialize for Project {
             visibility: self.visibility.as_ref(),
             measurement_policy: self.measurement_policy.as_ref(),
             export_presets: &self.export_presets,
+            publish_profiles: &self.publish_profiles,
             unknown_fields: &self.unknown_fields.0,
         }
         .serialize(serializer)
@@ -1021,6 +1059,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if !self.publish_profiles.is_empty() {
+            return PUBLISH_PROFILE_SCHEMA_VERSION;
+        }
         if let Some(version) = self
             .resource_nodes()
             .filter(|node| matches!(node.kind, crate::art::ArtKind::TerrainFrame { .. }))
@@ -1155,10 +1196,11 @@ impl Project {
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
         crate::catalog_library::validate_sources(&self.catalog_sources)?;
         crate::scene::validate_scenes(&self.scenes)?;
+        validate_profiles(&self.publish_profiles)?;
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "project schema version {} does not match its saved declarations, layers, artwork and export presets (expected {required})",
+                "project schema version {} does not match its saved declarations, layers, artwork, export presets and publish profiles (expected {required})",
                 self.schema_version
             ));
         }
@@ -1246,6 +1288,7 @@ impl Project {
             visibility: None,
             measurement_policy: None,
             export_presets: BTreeMap::new(),
+            publish_profiles: Vec::new(),
             unknown_fields: UnknownProjectFields::default(),
         }
     }

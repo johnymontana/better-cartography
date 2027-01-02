@@ -111,6 +111,7 @@ mod measurement;
 mod page_frame_grid;
 mod page_legend;
 mod proposal;
+mod publish;
 mod recipe;
 mod refresh;
 pub mod registry;
@@ -207,6 +208,8 @@ pub enum Domain {
     Color,
     /// Per-feature overrides of vector layers (#876).
     Feature,
+    /// Published maps and Reader profiles (#1548).
+    Publish,
 }
 
 impl Domain {
@@ -236,6 +239,7 @@ impl Domain {
             Domain::Art => "art",
             Domain::Color => "color",
             Domain::Feature => "feature",
+            Domain::Publish => "publish",
         }
     }
 }
@@ -648,6 +652,7 @@ pub fn manifest() -> &'static [Capability] {
             art_terrain_frame::ROWS,
             page_export::ROWS,
             print_delivery::ROWS,
+            publish::ROWS,
             art_select::ROWS,
             art_text::ROWS,
             art_text_style::ROWS,

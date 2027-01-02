@@ -19,7 +19,7 @@ public enum ToolPhase: String, CaseIterable, Codable, Sendable {
         case .documentData: ["document", "layer", "view", "projection", "data", "table", "asset", "tile", "catalog"]
         case .styleLabels: ["style", "label"]
         case .terrain: ["terrain"]
-        case .output: ["render", "export", "job", "page", "art", "color"]
+        case .output: ["render", "export", "job", "page", "art", "color", "publish"]
         // Per-feature overrides (#876) are listed by discover_capabilities, as an
         // unphased domain would be: in the style phase their summaries outrank the
         // simple style tools.

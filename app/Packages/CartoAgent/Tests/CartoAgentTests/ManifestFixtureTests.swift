@@ -93,6 +93,9 @@ struct ManifestFixtureTests {
     /// - Sheet reviews carry inferred field names and policies as tuples.
     ///   Only the inferred array needs JSON text.
     ///
+    /// - Reader profile density enumerates four integers. Only density needs JSON
+    ///   text because the SDK only supports string enumerations.
+    ///
     /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
     /// style and `project.Bbox` included, is accepted by `GenerationSchema(root:dependencies:)`.
@@ -117,6 +120,7 @@ struct ManifestFixtureTests {
         "host.context.set context",
         "layer.style.set_patch patch",
         "page.tree.remove disposition",
+        "publish.profile.set profile",
         "style.raster.set style",
         "terrain.layer.import sources",
         "terrain.source.set sources",
@@ -153,6 +157,7 @@ struct ManifestFixtureTests {
         try checkEditableDictionaries(catalog)
         try checkRasterLegendClasses(catalog)
         try checkInferredSheetColumns(catalog)
+        try checkPublishDensity(catalog)
         // The SDK can still type the disposition and its action. Only the dictionary
         // with keys from this particular page's dependency report needs decoding.
         let removal = try #require(catalog.tool(named: "page_tree_remove"))
@@ -203,6 +208,30 @@ struct ManifestFixtureTests {
             #expect(problems.first?.path == prefix + "/service_options/imagery/selection/preview_keys")
             #expect(problems.first?.code == "invalid_json")
         }
+    }
+
+    private func checkPublishDensity(_ catalog: ToolCatalog) throws {
+        let tool = try #require(catalog.tool(named: "publish_profile_set"))
+        #expect(!tool.bridged.jsonTextProperties.contains("profile"))
+        #expect(tool.bridged.nestedJSONTextSchemas["profile"]?.count == 1)
+        func input(_ density: JSONValue) -> String {
+            let settings = JSONValue.object(["density": density, "quality": .string("high")])
+            let destination = JSONValue.object(["reader_map": settings])
+            return JSONValue.object(["profile": .object(["destination": destination])]).jsonText
+        }
+        for density: Int64 in [6, 9, 12, 18] {
+            let expected = input(.integer(density))
+            for text in [expected, input(.string(String(density)))] {
+                #expect(ArgumentNormalizer.normalize(text, bridged: tool.bridged) == .arguments(expected))
+            }
+        }
+        let invalid = ArgumentNormalizer.normalize(input(.string("[")), bridged: tool.bridged)
+        guard case .invalid(let problems) = invalid else {
+            Issue.record("Malformed publish density JSON accepted")
+            return
+        }
+        #expect(problems.first?.path == "/profile/destination/reader_map/density")
+        #expect(problems.first?.code == "invalid_json")
     }
 
     private func checkRasterLegendClasses(_ catalog: ToolCatalog) throws {
