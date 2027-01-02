@@ -75,6 +75,7 @@ mod scene_feature;
 mod scene_links;
 mod scene_profile;
 mod scene_repair;
+mod scene_transfer;
 mod scene_view;
 mod terrain;
 

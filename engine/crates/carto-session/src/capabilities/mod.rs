@@ -120,6 +120,7 @@ mod scene_feature;
 mod scene_links;
 mod scene_profile;
 mod scene_repair;
+mod scene_transfer;
 mod scene_view;
 mod service;
 mod stac;
@@ -618,6 +619,7 @@ pub fn manifest() -> &'static [Capability] {
             scene_repair::ROWS,
             scene_profile::ROWS,
             scene_view::ROWS,
+            scene_transfer::ROWS,
             tile::ROWS,
             view::ROWS,
             visibility::ROWS,

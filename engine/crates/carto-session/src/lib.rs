@@ -70,6 +70,7 @@ pub mod scene_links;
 pub mod scene_profile;
 pub mod scene_repair;
 pub mod scene_surface;
+pub mod scene_transfer;
 pub mod scene_view;
 pub mod terrain;
 mod terrain_assets;

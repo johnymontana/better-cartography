@@ -31338,6 +31338,137 @@
       }
     },
     {
+      "id": "terrain.scene_transfer.check",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Check one author-reviewed transfer against current content. No approval is saved and no file is written.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Fingerprint and ordered layers with public credits, rights, loss and site confirmations.",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed template from the local host."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Only approved public attribution."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1299",
+      "tests": [
+        "transfer_review_is_local_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.authorize_scene_transfer"
+        ],
+        "ffi": [
+          "Engine.check_scene_transfer"
+        ],
+        "cli": [
+          "scene transfer check"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.list",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Review private layer choices, rights blockers, omissions, proposed credits and required author confirmations. Creates no grants.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Content fingerprint, layers, exclusions and empty approval template."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1299",
+      "tests": [
+        "transfer_review_is_local_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_transfer_plan"
+        ],
+        "ffi": [
+          "Engine.scene_transfer_plan"
+        ],
+        "cli": [
+          "scene transfer plan"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene_view.add_copy",
       "version": 1,
       "domain": "terrain",

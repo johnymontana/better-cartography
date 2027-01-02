@@ -48,6 +48,11 @@ pub(crate) enum SceneAction {
         #[command(subcommand)]
         action: crate::scene_view::ViewAction,
     },
+    /// Review publication rights, losses and exclusions without creating a file.
+    Transfer {
+        #[command(subcommand)]
+        action: crate::scene_transfer::TransferAction,
+    },
     /// Inspect tint, shading, local water layer options and warnings.
     GetAppearance {
         package: PathBuf,
@@ -259,6 +264,7 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
         SceneAction::Repair { action } => return crate::scene_repair::run(action, events),
         SceneAction::Profile { action } => return crate::scene_profile::run(action, events),
         SceneAction::Links { action } => return crate::scene_links::run(action, events),
+        SceneAction::Transfer { action } => return crate::scene_transfer::run(action),
         SceneAction::View { action } => return crate::scene_view::run(action, events),
         SceneAction::GetAppearance { package, scene_id } => {
             let session = open_cli_session(&package)?;
