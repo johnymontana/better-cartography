@@ -1,4 +1,9 @@
-"""Cross-compile the native iOS prefix. See docs/design/ios.md PL-04 to PL-12."""
+"""Build the pinned native prefix for iOS or macOS.
+
+iOS: static libraries and a GEOS framework (docs/design/ios.md PL-04 to PL-12).
+macOS: shared libraries for the distributed app (docs/releasing.md). Both use
+the sources and checksums in manifest.json and nothing from Homebrew.
+"""
 
 import argparse
 import hashlib
@@ -15,6 +20,7 @@ OUT = HERE / "out"
 MANIFEST = json.loads((HERE / "manifest.json").read_text())
 PARTS = MANIFEST["components"]
 SDKS = ("iphonesimulator", "iphoneos")
+MACOS = "macosx"
 TOOLS = OUT / "tools"
 
 
@@ -55,6 +61,8 @@ def stage_tools():
 def check_cache(build):
     for cache in build.rglob("CMakeCache.txt"):
         for line in cache.read_text().splitlines():
+            if line.startswith("CMAKE_IGNORE_PREFIX_PATH:"):
+                continue  # names the host prefixes in order to exclude them
             if "/opt/homebrew" in line or "/usr/local" in line:
                 raise SystemExit(f"host path in {cache}: {line}")
 
@@ -112,7 +120,17 @@ def check_database(generated, canonical, pin):
         raise SystemExit("generated proj.db differs from the bottle outside bytes 96-99")
 
 
-def pkg_config(prefix, key):
+def install_proj_data(prefix):
+    """The Mac app carries the bottle's data directory: proj.db and its grids."""
+    pin = MANIFEST["proj_db"]
+    bottle = fetch(pin["bottle_url"], pin["bottle_sha256"], bottle=True)
+    member = f"proj/{PARTS['proj']['version']}/share/proj"
+    with tempfile.TemporaryDirectory(dir=OUT) as temporary:
+        run("tar", "-xf", bottle, "-C", temporary, member)
+        shutil.copytree(Path(temporary) / member, prefix / "share/proj", dirs_exist_ok=True)
+
+
+def pkg_config(prefix, key, sdk):
     # Upstream .pc files contain the neutral (nonexistent) configure path.
     # Static consumers need the SDK libraries and the whole codec closure.
     packages = {
@@ -122,7 +140,7 @@ def pkg_config(prefix, key):
         "gdal": ("gdal", "-lgdal", "-lpng16 -lsqlite3 -lexpat -lxml2 -liconv -lz -lc++",
                  "proj geos libtiff-4"),
     }
-    if key not in packages:
+    if sdk == MACOS or key not in packages:
         for pc in (prefix / "lib/pkgconfig").glob("*.pc"):
             content = pc.read_text()
             if MANIFEST["neutral_prefix"] in content:
@@ -149,7 +167,7 @@ Cflags: -I${{includedir}}
 def check_binary(path, sdk):
     if not path.is_file() or output("lipo", "-archs", path) != "arm64":
         raise SystemExit(f"missing or incorrect architecture: {path}")
-    platform = "7" if sdk == "iphonesimulator" else "2"
+    platform = {"iphonesimulator": "7", "iphoneos": "2", MACOS: "1"}[sdk]
     versions = set(re.findall(
         r"cmd LC_BUILD_VERSION\s+cmdsize \d+\s+platform (\S+)\s+minos (\S+)",
         output("otool", "-l", path),
@@ -162,17 +180,33 @@ def check_binary(path, sdk):
 
 def verify(sdk):
     prefix = OUT / sdk / "prefix"
-    for platform in SDKS:
+    for platform in (MACOS,) if sdk == MACOS else SDKS:
         check_cache(OUT / platform / "build")
     if not (prefix / "share/gdal/gdalvrt.xsd").is_file():
         raise SystemExit("GDAL data missing")
     if digest(prefix / "share/proj/proj.db") != MANIFEST["proj_db"]["sha256"]:
         raise SystemExit("wrong installed proj.db")
+    if sdk == MACOS:
+        return verify_shared(prefix)
     for library in sorted((prefix / "lib").glob("*.a")):
         if "geos" in library.name:
             raise SystemExit(f"static GEOS not allowed: {library}")
         check_binary(library, sdk)
         print(f"{library.name}: arm64 {sdk} {MANIFEST['deployment_target']}")
+
+
+def verify_shared(prefix):
+    """Every shared library is relocatable and reaches only its siblings or macOS."""
+    if list((prefix / "lib").glob("*.a")):
+        raise SystemExit("unexpected static library in the macOS prefix")
+    libraries = [p for p in sorted((prefix / "lib").glob("*.dylib")) if not p.is_symlink()]
+    for library in libraries:
+        check_binary(library, MACOS)
+        for dependency in re.findall(r"^\t(\S+) \(", output("otool", "-L", library), re.M):
+            sibling = dependency.startswith("@rpath/") and (prefix / "lib" / dependency[7:]).is_file()
+            if not sibling and not dependency.startswith(("/usr/lib/", "/System/Library/")):
+                raise SystemExit(f"{library.name} loads {dependency}")
+        print(f"{library.name}: arm64 macOS {MANIFEST['deployment_target']}")
 
 
 def framework(sdk):
@@ -209,8 +243,14 @@ def configure(sdk, key):
     params = dict(root=HERE, sdk=sdk, source=source, prefix=prefix, sysroot=sysroot,
                   deployment_target=MANIFEST["deployment_target"], version=part["version"],
                   neutral_prefix=MANIFEST["neutral_prefix"])
-    cmake = ["-D" + option.format(**params) for option in MANIFEST["cmake"] + part["cmake"]]
-    cmake_dir = {"geos": HERE / "geos", "zstd": source / "build/cmake"}.get(key, source)
+    if sdk == MACOS:
+        options = MANIFEST["macos"]["cmake"] + MANIFEST["macos"]["components"][key]
+    else:
+        options = MANIFEST["cmake"] + part["cmake"]
+    cmake = ["-D" + option.format(**params) for option in options]
+    cmake_dir = source / "build/cmake" if key == "zstd" else source
+    if key == "geos" and sdk != MACOS:
+        cmake_dir = HERE / "geos"  # one framework holding both GEOS APIs
     print(f"== {sdk} {key} {part['version']}", flush=True)
     run("cmake", "-G", "Ninja", "-S", cmake_dir, "-B", build, *cmake)
     check_cache(build)
@@ -223,15 +263,17 @@ def configure(sdk, key):
             run("env", f"DESTDIR={stage}", "cmake", "--install", build)
             installed = Path(stage) / MANIFEST["neutral_prefix"].lstrip("/")
             (installed / "share/proj/proj.db").write_bytes(canonical)
-            shutil.copytree(installed, prefix, dirs_exist_ok=True)
+            shutil.copytree(installed, prefix, symlinks=True, dirs_exist_ok=True)
+        if sdk == MACOS:
+            install_proj_data(prefix)
     else:
         run("cmake", "--install", build, "--prefix", prefix)
-    if key == "libtiff":
+    if key == "libtiff" and sdk != MACOS:
         config = prefix / "lib/cmake/tiff/TiffConfig.cmake"
         deps = (HERE / "tiff-deps.cmake").read_text()
         if not config.read_text().startswith(deps):
             config.write_text(deps + config.read_text())
-    pkg_config(prefix, key)
+    pkg_config(prefix, key, sdk)
     licenses = prefix / "share/licenses" / key
     licenses.mkdir(parents=True, exist_ok=True)
     for notice in part["notices"]:
@@ -240,7 +282,7 @@ def configure(sdk, key):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("sdk", choices=SDKS)
+    parser.add_argument("sdk", choices=(*SDKS, MACOS))
     args = parser.parse_args()
     if any(char.isspace() for char in str(OUT)):
         raise SystemExit(f"pkg-config needs a path without whitespace: {OUT}")
@@ -256,7 +298,10 @@ def main():
                      "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH"):
         os.environ.pop(variable, None)
     stage_tools()
-    create_framework()
+    if args.sdk == MACOS:
+        configure(MACOS, "geos")
+    else:
+        create_framework()
     for key in ("zstd", "xz", "webp", "jpeg-turbo", "libpng", "libtiff", "proj", "gdal"):
         configure(args.sdk, key)
     verify(args.sdk)

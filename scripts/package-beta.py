@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Create verified internal Beta assets, or run the guarded owner signing workflow.
+"""Package a Release build as a ZIP and DMG: ad-hoc signed, or signed and notarized.
 
-This never publishes a release, obtains credentials, or changes the official
-DuckDB payload. Production remains blocked by that payload's Apple trust state.
+This never publishes a release or obtains credentials. .github/workflows/release.yml
+runs the production mode (docs/releasing.md).
 """
 import argparse
 import ctypes
@@ -20,12 +20,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.5.0-beta.1"
 APP_NAME = "Better Cartography.app"
 ENTITLEMENTS = ROOT / "app/Release.entitlements"
-GUIDE = ROOT / "docs/releases/beta-0.5.md"
+PROJECT = ROOT / "app/project.yml"
 PENDING = ["Owner Developer ID certificate and notarization credentials",
-           "DuckDB spatial and httpfs Apple-trust distribution path (#71/#72)",
            "Clean-Mac installation, production inference/import and human acceptance"]
 
 
@@ -111,34 +109,28 @@ def signature(path, team, runtime=False):
     return {"team_id": team, "authority": authority[1], "cdhash": cdhash[1]}
 
 
-def official_payloads(extensions):
-    """One official extension path or several (spatial, httpfs #340), as a list."""
-    return [extensions] if isinstance(extensions, (str, Path)) else list(extensions)
+def configured_version():
+    """The app version and build app/project.yml declares."""
+    text = PROJECT.read_text()
+    version = re.search(r'^\s*CFBundleShortVersionString: "([^"]+)"$', text, re.M)
+    build = re.search(r'^\s*CFBundleVersion: "([^"]+)"$', text, re.M)
+    require(version is not None and build is not None, "app/project.yml declares no version and build")
+    return version[1], build[1]
 
 
-def production_preflight(extensions, args):
-    """The exact pins must already be Apple-trusted; signing them is forbidden.
+def guide(version):
+    """The release notes shipped in the app and the DMG."""
+    path = ROOT / f"docs/releases/{version}.md"
+    require(path.is_file(), f"Release notes are missing: {path.relative_to(ROOT)}")
+    return path
 
-    DuckDB 1.5.6 hashes all bytes except its final 256-byte RSA signature,
-    including LC_CODE_SIGNATURE data. Owner credentials alone cannot fix it.
-    Both official payloads (spatial and, since #340, httpfs) are checked.
-    """
-    extensions = official_payloads(extensions)
-    for extension in extensions:
-        try:
-            run("codesign", "--verify", "--strict", "--verbose=2", extension)
-        except ValueError as error:
-            raise ValueError(f"Production blocked: the exact official DuckDB payload {Path(extension).name} fails "
-                             "Apple code validation. Preserve it unchanged; resolve the retained #71/#72 trust "
-                             "path. Developer ID credentials are also an owner step, not a fix for this "
-                             f"failure. Underlying result: {error}") from error
+
+def production_preflight(args):
+    """Explicit credentials, and no exception to the hardened runtime."""
     require(args.identity and args.identity.startswith("Developer ID Application:")
             and args.team_id and re.fullmatch(r"[A-Z0-9]{10}", args.team_id) and args.keychain_profile,
             "Production requires explicit --identity, --team-id and --keychain-profile from the owner")
     require(plistlib.loads(ENTITLEMENTS.read_bytes()) == {}, "Release entitlements must remain the reviewed empty set")
-    # Hardened-runtime library validation also requires the host's own team.
-    for extension in extensions:
-        signature(extension, args.team_id)
 
 
 def dependency_order(graph):
@@ -180,17 +172,13 @@ def code_object(binary, app):
     return binary
 
 
-def sign_app(app, args, extensions):
+def sign_app(app, args):
     app = app.resolve()
-    extensions = [Path(e).resolve() for e in official_payloads(extensions)]
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     main = (app / "Contents/MacOS" / info["CFBundleExecutable"]).resolve()
     audit = NATIVE.audit_macho(app, main)
-    validate_code_locations(audit["mach_o_files"], [str(e.relative_to(app)) for e in extensions])
+    validate_code_locations(audit["mach_o_files"])
     objects = {name: code_object((app / name).resolve(), app) for name in audit["mach_o_files"]}
-    for extension in extensions:
-        require(extension in [(app / name).resolve() for name in objects],
-                f"Official {extension.name} payload is absent")
     graph = {target: set() for target in objects.values()}
     for name, edges in audit["mach_o_dependencies"].items():
         graph[objects[name]].update(objects[edge] for edge in edges if objects[edge] != objects[name])
@@ -200,34 +188,37 @@ def sign_app(app, args, extensions):
     executable_objects = {objects[name] for name in audit["mach_o_executables"]}
     identities = []
     for target in dependency_order(graph):
-        if target.resolve() not in extensions:
-            command = ["codesign", "--force", "--sign", args.identity, "--timestamp"]
-            if target in executable_objects:
-                command += ["--options", "runtime", "--entitlements", ENTITLEMENTS]
-            run(*command, target)
+        command = ["codesign", "--force", "--sign", args.identity, "--timestamp"]
+        if target in executable_objects:
+            command += ["--options", "runtime", "--entitlements", ENTITLEMENTS]
+        run(*command, target)
         identities.append({"path": str(target.relative_to(app)) or ".",
                            **signature(target, args.team_id, target in executable_objects)})
     run("codesign", "--verify", "--deep", "--strict", app)
     return identities
 
 
-def validate_code_locations(files, official):
-    """Mach-O files only where Apple expects code, except the official DuckDB
-    extensions (one path or several) under Contents/Resources/duckdb."""
-    official = {str(name) for name in official_payloads(official)}
+def validate_code_locations(files):
+    """Mach-O files only where Apple expects code."""
     locations = ("Contents/MacOS/", "Contents/Frameworks/", "Contents/PlugIns/", "Contents/XPCServices/",
                  "Contents/Helpers/", "Contents/Library/Automator/", "Contents/Library/Spotlight/",
                  "Contents/Library/LoginItems/", "Contents/Library/LaunchServices/")
     for name in files:
-        require(name in official or name.startswith(locations), f"Unexpected Mach-O code location: {name}")
+        require(name.startswith(locations), f"Unexpected Mach-O code location: {name}")
+
+
+def notary_credentials(args):
+    """A notarytool profile, in the login keychain unless another is named."""
+    keychain = getattr(args, "keychain", None)
+    return ["--keychain-profile", args.keychain_profile, *(["--keychain", keychain] if keychain else [])]
 
 
 def notarize(path, label, args, logs):
     response_path = logs / f"{label}-submission.json"
     failure = None
     try:
-        response = logged_run(response_path, "xcrun", "notarytool", "submit", path, "--keychain-profile", args.keychain_profile,
-                              "--wait", "--timeout", "20m", "--output-format", "json", timeout=1260)
+        response = logged_run(response_path, "xcrun", "notarytool", "submit", path, *notary_credentials(args),
+                              "--wait", "--timeout", "60m", "--output-format", "json", timeout=4500)
     except CommandFailure as error:
         # Some tool versions return failure with a completed submission JSON.
         # Retrieve that job's diagnostic log too, while still failing closed.
@@ -239,7 +230,7 @@ def notarize(path, label, args, logs):
     require(isinstance(submission, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", submission),
             "Notary response did not contain a submission ID")
     log = logged_run(logs / f"{label}-notary-log.json", "xcrun", "notarytool", "log", submission,
-                     "--keychain-profile", args.keychain_profile)
+                     *notary_credentials(args))
     if failure is not None:
         raise failure
     require(receipt.get("status") == "Accepted", f"Notarization {receipt.get('status', 'unknown')}; see retained logs")
@@ -262,14 +253,22 @@ def tree_contents(root):
     return result
 
 
+def require_readable(app):
+    """Every account on the Mac must be able to read the signature and resources."""
+    for path in (app, *app.rglob("*")):
+        if path.is_symlink():
+            continue
+        needed = 0o055 if path.is_dir() else 0o044
+        require(path.stat().st_mode & needed == needed,
+                f"Other accounts cannot read {path.relative_to(app.parent)}")
+
+
 def verify_app(app):
+    require_readable(app)
     run("codesign", "--verify", "--deep", "--strict", app)
     audit = NATIVE.verify_app(app)
-    duckdb = app / "Contents/Resources/duckdb" / f"v{PREVIEW.DUCKDB_VERSION}" / "osx_arm64"
-    require(sha256(duckdb / "spatial.duckdb_extension") == PREVIEW.SPATIAL_SHA256,
-            "Packaging changed the official DuckDB spatial bytes")
-    require(sha256(duckdb / "httpfs.duckdb_extension") == PREVIEW.HTTPFS_SHA256,
-            "Packaging changed the official DuckDB httpfs bytes")
+    require(not (app / "Contents/Resources/duckdb").exists(),
+            "The app must carry no DuckDB extension files; they are linked into the engine")
     return audit
 
 
@@ -319,10 +318,8 @@ def stage_preview(args, staging, logs):
     logged_run(logs / "input-app-verification.log", "codesign", "--verify", "--deep", "--strict", args.app)
     private = staging / "preview"
     command = [sys.executable, ROOT / "scripts/package-preview.py", "--version", args.version,
-               "--readme", GUIDE, "--app", args.app, "--output", private,
-               "--native-prefix", args.native_prefix, "--native-archives", args.native_archives,
-               "--notice-cache", args.notice_cache, "--spatial-extension", args.spatial_extension,
-               "--httpfs-extension", args.httpfs_extension]
+               "--readme", guide(args.version), "--app", args.app, "--output", private,
+               "--native-prefix", args.native_prefix, "--notice-cache", args.notice_cache]
     logged_run(logs / "preview-package.log", *command, timeout=900)
     metadata = json.loads((private / "release-manifest.json").read_text())
     archive = private / metadata["asset"]["name"]
@@ -336,14 +333,15 @@ def stage_preview(args, staging, logs):
 
 
 def package(args):
-    require(args.version == VERSION, f"This reviewed release configuration requires --version {VERSION}")
+    version, build = configured_version()
+    require(args.version.split("-", 1)[0] == version,
+            f"app/project.yml builds version {version}, not {args.version}")
+    notes = guide(args.version)
     output = args.output.absolute()
     require(not output.exists() and not output.is_symlink(), f"Refusing to overwrite {output}")
     require(args.mode == "internal" or args.mode == "production", "An explicit distribution mode is required")
-    args.spatial_extension = PREVIEW.spatial_extension(args.spatial_extension)
-    args.httpfs_extension = PREVIEW.httpfs_extension(getattr(args, "httpfs_extension", None))
     if args.mode == "production":
-        production_preflight([args.spatial_extension, args.httpfs_extension], args)
+        production_preflight(args)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".beta-package-", dir=output.parent) as directory:
         staging = Path(directory)
@@ -354,10 +352,10 @@ def package(args):
         try:
             app, image_root, metadata = stage_preview(args, staging, logs)
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-            require(info["CFBundleShortVersionString"] == "0.5.0" and info["CFBundleVersion"] == "5",
-                    "App version/build differs from the declarative Beta configuration")
+            require(info["CFBundleShortVersionString"] == version and info["CFBundleVersion"] == build,
+                    "App version/build differs from app/project.yml")
             require((app / "Contents/Resources/Samples/Tetons.bcarto/project.json").is_file(),
-                    "The integrated Beta bundled sample is absent; refresh main and rebuild")
+                    "The bundled sample is absent; rebuild with scripts/build-preview.sh")
             metadata.pop("asset", None)
             metadata.update(distribution=args.mode, signing="ad-hoc" if args.mode == "internal" else "Developer ID",
                             notarized=False, pending=PENDING if args.mode == "internal" else [])
@@ -371,9 +369,7 @@ def package(args):
             if args.mode == "internal":
                 run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
             else:
-                duckdb = app / "Contents/Resources/duckdb" / f"v{PREVIEW.DUCKDB_VERSION}" / "osx_arm64"
-                metadata["signatures"] = sign_app(app, args, [duckdb / "spatial.duckdb_extension",
-                                                              duckdb / "httpfs.duckdb_extension"])
+                metadata["signatures"] = sign_app(app, args)
                 submission = staging / "notary-app.zip"
                 run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, submission)
                 metadata["app_notarization"] = notarize(submission, "app", args, logs)
@@ -388,7 +384,7 @@ def package(args):
             run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive)
             verify_zip(archive, staging, expected, args.mode == "production")
             (image_root / "Applications").symlink_to("/Applications")
-            shutil.copy2(GUIDE, image_root / "Install Guide.md")
+            shutil.copy2(notes, image_root / "Install Guide.md")
             run("hdiutil", "create", "-format", "UDZO", "-fs", "APFS", "-volname", label,
                 "-srcfolder", image_root, image, timeout=600)
             if args.mode == "production":
@@ -399,12 +395,10 @@ def package(args):
                 run("xcrun", "stapler", "validate", image)
                 run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "--verbose=2", image)
                 metadata["notarized"] = True
-            verify_dmg(image, output.parent, expected, GUIDE, args.mode == "production")
+            verify_dmg(image, output.parent, expected, notes, args.mode == "production")
             metadata.update(label=label, packaged_at=datetime.now(timezone.utc).isoformat(),
                             assets=[{"name": p.name, "bytes": p.stat().st_size, "sha256": sha256(p)} for p in (archive, image)],
                             verification={"zip_round_trip": True, "readonly_dmg_round_trip": True,
-                                          "official_spatial_unchanged": True,
-                                          "official_httpfs_unchanged": True,
                                           "clean_mac_gatekeeper_install": "pending", "production_runtime_journey": "pending"})
             manifest = artifacts / "release-manifest.json"
             json_write(manifest, metadata)
@@ -427,25 +421,19 @@ def package(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["internal", "production"], required=True)
-    parser.add_argument("--version", default=VERSION)
+    parser.add_argument("--version", required=True, help="Release version, such as 0.6.0-beta.1")
     parser.add_argument("--app", type=Path, default=ROOT / "app/build/Build/Products/Release" / APP_NAME)
     parser.add_argument("--output", type=Path, required=True, help="New directory; promoted only after every check succeeds")
-    parser.add_argument("--native-prefix", type=Path, default=ROOT / "deps/downloads/preview/install")
-    parser.add_argument("--native-archives", type=Path, default=ROOT / "deps/downloads/preview")
+    parser.add_argument("--native-prefix", type=Path, default=ROOT / "deps/native/out/macosx/prefix")
     parser.add_argument("--notice-cache", type=Path, default=ROOT / "deps/downloads/preview/license-sources")
-    parser.add_argument("--spatial-extension", type=Path,
-                        default=ROOT / "deps/downloads" / f"duckdb-{PREVIEW.DUCKDB_VERSION}/extensions/spatial.duckdb_extension",
-                        help="Existing exact pinned official payload; this wrapper never downloads it")
-    parser.add_argument("--httpfs-extension", type=Path,
-                        default=ROOT / "deps/downloads" / f"duckdb-{PREVIEW.DUCKDB_VERSION}/extensions/httpfs.duckdb_extension",
-                        help="Existing exact pinned official httpfs payload (#340); never downloaded here")
     parser.add_argument("--identity", help="Owner's explicit Developer ID Application signing identity")
     parser.add_argument("--team-id", help="Owner's explicit ten-character Team ID")
     parser.add_argument("--keychain-profile", help="Owner-prepared notarytool profile; never a password or private key")
+    parser.add_argument("--keychain", help="Keychain holding that profile; the login keychain by default")
     try:
         package(parser.parse_args())
     except (ValueError, OSError, subprocess.SubprocessError, KeyError, plistlib.InvalidFileException) as error:
-        parser.exit(1, f"Beta packaging failed: {error}\n")
+        parser.exit(1, f"Packaging failed: {error}\n")
 
 
 if __name__ == "__main__":

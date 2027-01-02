@@ -50,6 +50,21 @@ This amendment covers their distribution only:
   device builds start; until then iOS work is accepted in the simulator. This documentation
   authorizes no upload, account change or release.
 
+## Amendment, 2027-01-02 (the distributed Mac app)
+
+The distributed Mac app links a static DuckDB with `core_functions`, `json`, `parquet` and
+`spatial` compiled in, and carries no DuckDB extension file. DuckDB's official extension files
+end in DuckDB's own signature. Apple's code validation rejects that, and signing the file again
+breaks DuckDB's check, so a notarized app cannot load them under the hardened runtime.
+
+- `deps/native/build.sh macosx` builds GDAL, PROJ, GEOS and their codecs as shared libraries from
+  the pins the iOS build uses. GEOS stays a separate library that a user can replace.
+- `deps/duckdb/build-macos.sh` builds DuckDB and spatial against them, with the patches in
+  `deps/duckdb/patches/`. One GDAL, one PROJ and one GEOS are in the process.
+- `--cfg carto_duckdb_static` selects it. Development builds and the CLI still use DuckDB's
+  official files.
+- The app no longer carries `httpfs`. Overture downloads already use the engine's own HTTP client.
+
 ## Context
 
 The app needs unrestricted file access, bundled DuckDB extension files, large

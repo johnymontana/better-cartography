@@ -10,20 +10,22 @@
 //! 1. **Installed** (development and the CLI; no bundled runtime): `INSTALL
 //!    spatial` into DuckDB's per-user cache when a database is opened, then
 //!    `LOAD spatial` by name on every connection.
-//! 2. **Bundled files** (the packaged Mac app, after
+//! 2. **Bundled files** (a packaged Mac app with an ad-hoc signature, after
 //!    [`initialize_bundled_runtime`]): the official signed extension files
 //!    under `duckdb/<version>/<platform>/`, loaded by absolute path. Nothing
 //!    is installed or downloaded.
-//! 3. **Linked** ([`extensions_linked`]: every iOS build, or the
+//! 3. **Linked** ([`extensions_linked`]: every iOS build, the distributed Mac
+//!    app built with `--cfg carto_duckdb_static`, or the
 //!    `linked-duckdb-extensions` feature): the extensions are compiled into
 //!    the DuckDB library the engine links. An iOS process cannot load an
-//!    extension file. In this mode the engine issues no `INSTALL`, no `LOAD`
+//!    extension file, and a notarized Mac app refuses DuckDB's (#71, #72).
+//!    In this mode the engine issues no `INSTALL`, no `LOAD`
 //!    and looks for no extension file; automatic installation and loading are
 //!    switched off on every connection. [`initialize_bundled_runtime`] still
 //!    requires the GDAL data and `proj/proj.db`, but no `duckdb/` directory.
 //!
 //! Linked mode requires DuckDB to load spatial itself at database creation.
-//! Every connection checks `duckdb_extensions()`. The Mac's bundled DuckDB
+//! Every connection checks for spatial's functions. The Mac's bundled DuckDB
 //! links json and parquet but lacks spatial, so it can exercise this refusal
 //! on the host. The spatial probe compares the linked library with the Mac.
 
@@ -88,17 +90,32 @@ pub(crate) fn unbundled_config() -> Result<Config, DataError> {
 /// extensions are linked into DuckDB. Nothing is installed or loaded here:
 /// the linked DuckDB library must have loaded it when the database instance
 /// was created (see the module docs).
+///
+/// The evidence is a function only that extension registers. `duckdb_extensions()`
+/// would also list the files in `~/.duckdb`, which a connection without file
+/// access must not read: it failed on every Mac where DuckDB had been used.
 pub(crate) fn require_linked_extension(
     conn: &Connection,
     extension: &str,
 ) -> Result<(), DataError> {
+    let sql = match extension {
+        // httpfs registers settings and no function.
+        "httpfs" => "SELECT count(*) > 0 FROM duckdb_settings() WHERE name = 's3_region'",
+        _ => "SELECT count(*) > 0 FROM duckdb_functions() WHERE lower(function_name) = ?",
+    };
+    let witness: &[&str] = match extension {
+        "httpfs" => &[],
+        "spatial" => &["st_isempty"],
+        "json" => &["json_valid"],
+        "parquet" => &["read_parquet"],
+        other => {
+            return Err(DataError::Other(format!(
+                "no check is known for the linked DuckDB extension {other}"
+            )));
+        }
+    };
     let loaded = conn
-        .query_row(
-            "SELECT coalesce(bool_or(loaded), false) FROM duckdb_extensions() \
-             WHERE extension_name = ?",
-            [extension],
-            |r| r.get::<_, bool>(0),
-        )
+        .query_row(sql, duckdb::params_from_iter(witness), |r| r.get::<_, bool>(0))
         .map_err(|e| {
             DataError::Other(format!(
                 "could not check whether DuckDB's {extension} extension is linked into this build: {e}"
@@ -586,7 +603,8 @@ mod tests {
         require_linked_extension(&conn, "json").unwrap();
         // A development DuckDB does not link spatial or httpfs. The linked
         // mode says so; it does not install or load a copy from a cache.
-        if cfg!(target_os = "ios") {
+        let spatial_linked = cfg!(any(target_os = "ios", carto_duckdb_static));
+        if spatial_linked {
             resources.load_spatial(&conn).unwrap();
             resources.load_httpfs(&conn).unwrap_err();
         } else {
@@ -605,7 +623,7 @@ mod tests {
                     .is_err()
             );
         }
-        if extensions_linked() && !cfg!(target_os = "ios") {
+        if extensions_linked() && !spatial_linked {
             // The host feature must also gate the real unbundled open path.
             let Err(error) = crate::Database::open_in_memory() else {
                 panic!("development DuckDB unexpectedly opened without linked spatial");
@@ -613,6 +631,31 @@ mod tests {
             assert!(error.to_string().contains("spatial extension to be linked"));
         }
         assert_eq!(std::fs::read_dir(extensions.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_linked_extension_check_reads_no_extension_directory() {
+        // As on a Mac where DuckDB itself has installed an extension.
+        let extensions = tempfile::tempdir().unwrap();
+        let conn = Connection::open_in_memory_with_flags(
+            offline_config()
+                .unwrap()
+                .with("extension_directory", extensions.path().to_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let (version, platform): (String, String) = conn
+            .query_row(
+                "SELECT version(), (SELECT platform FROM pragma_platform())",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        std::fs::create_dir_all(extensions.path().join(version).join(platform)).unwrap();
+        conn.execute_batch("SET disabled_filesystems = 'LocalFileSystem'")
+            .unwrap();
+        require_linked_extension(&conn, "json").unwrap();
+        require_linked_extension(&conn, "parquet").unwrap();
     }
 
     #[test]

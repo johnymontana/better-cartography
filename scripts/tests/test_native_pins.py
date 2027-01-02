@@ -1,4 +1,4 @@
-"""The portable guard uses the Mac preview's upstream versions and CI's PROJ."""
+"""The portable guard covers both platforms' build options and CI's PROJ."""
 
 import hashlib
 import json
@@ -46,29 +46,24 @@ class NativePinsTest(unittest.TestCase):
     def setUp(self):
         self.manifest = json.loads((ROOT / "deps/native/manifest.json").read_text())
         self.parts = self.manifest["components"]
-        self.preview = json.loads((ROOT / "deps/preview/native-dependencies.json").read_text())
         self.action = (ROOT / ".github/actions/native-dependencies/action.yml").read_text()
 
-    def test_only_the_homebrew_revision_is_ignored(self):
-        zstd = self.parts["zstd"]["version"]
-        self.preview["homebrew"]["zstd"]["version"] = zstd + "_12"
-        check(self.manifest, self.preview, self.action)
-        self.preview["homebrew"]["zstd"]["version"] = zstd + ".1_12"
-        with self.assertRaisesRegex(ValueError, "zstd"):
-            check(self.manifest, self.preview, self.action)
-
-    def test_gdal_must_match_the_separate_preview_source_pin(self):
-        self.parts["gdal"]["version"] = "0.0.1"
-        with self.assertRaisesRegex(ValueError, "gdal"):
-            check(self.manifest, self.preview, self.action)
+    def test_every_component_has_macos_options_and_the_shared_floor(self):
+        options = self.manifest["macos"]["components"]
+        options["geos"].append("CMAKE_OSX_DEPLOYMENT_TARGET=26.0")
+        with self.assertRaisesRegex(ValueError, "geos"):
+            check(self.manifest, self.action)
+        del options["geos"]
+        with self.assertRaisesRegex(ValueError, "geos"):
+            check(self.manifest, self.action)
 
     def test_no_silent_omission_or_component_override(self):
         self.parts["geos"]["cmake"].append("CMAKE_OSX_DEPLOYMENT_TARGET=26.0")
         with self.assertRaisesRegex(ValueError, "geos"):
-            check(self.manifest, self.preview, self.action)
+            check(self.manifest, self.action)
         del self.parts["geos"]
         with self.assertRaisesRegex(ValueError, "geos"):
-            check(self.manifest, self.preview, self.action)
+            check(self.manifest, self.action)
 
     def test_ci_install_checks_and_bottle_hash_must_match(self):
         proj = self.parts["proj"]["version"]
@@ -81,4 +76,4 @@ class NativePinsTest(unittest.TestCase):
         ):
             with self.subTest(old=old):
                 with self.assertRaisesRegex(ValueError, "PROJ"):
-                    check(self.manifest, self.preview, self.action.replace(old, "different"))
+                    check(self.manifest, self.action.replace(old, "different"))

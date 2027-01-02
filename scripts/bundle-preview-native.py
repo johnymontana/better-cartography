@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Stage and audit the pinned internal-preview native runtime (no signing)."""
+"""Stage and audit the app's pinned native libraries (no signing).
+
+They come from the prefix deps/native/build.sh macosx builds out of the sources
+in deps/native/manifest.json, never from Homebrew.
+"""
 
 import argparse
 import hashlib
@@ -10,11 +14,15 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = ROOT / "deps/preview/native-dependencies.json"
-PINS = json.loads(MANIFEST.read_text())
+MANIFEST = ROOT / "deps/native/manifest.json"
+PINS = json.loads(MANIFEST.read_text())["components"]
+PREFIX = ROOT / "deps/native/out/macosx/prefix"
+# Library name before the first version number or dot -> manifest component.
+COMPONENTS = {"libgdal": "gdal", "libproj": "proj", "libgeos": "geos", "libgeos_c": "geos",
+              "libtiff": "libtiff", "libjpeg": "jpeg-turbo", "libpng16": "libpng",
+              "libwebp": "webp", "libsharpyuv": "webp", "libzstd": "zstd", "liblzma": "xz"}
 SYSTEM = ("/usr/lib/", "/System/Library/")
 MACHO_MAGIC = {bytes.fromhex(value) for value in (
     "feedface", "feedfacf", "cefaedfe", "cffaedfe",  # Mach-O 32/64
@@ -42,30 +50,11 @@ def rpaths(path):
             for i, line in enumerate(lines) if line.strip() == "cmd LC_RPATH"]
 
 
-def formula_prefix(name):
-    prefix = (Path("/opt/homebrew/opt") / name).resolve(strict=True)
-    if prefix.parent.name != name or prefix.name != PINS["homebrew"][name]["version"]:
-        raise ValueError(f"Pinned {name} version differs: {prefix}")
-    return prefix
-
-
-def check_dependencies():
-    for name, pin in PINS["homebrew"].items():
-        prefix = formula_prefix(name)
-        for notice in pin["notices"]:
-            if not (prefix / notice).is_file():
-                raise ValueError(f"Missing {name} notice: {notice}")
-
-
-def formula_for(path, native_prefix):
-    if path.is_relative_to(native_prefix):
-        if not path.name.startswith("libgdal."):
-            raise ValueError(f"Unexpected custom native library: {path}")
-        return "gdal"
-    for name in PINS["homebrew"]:
-        if path.is_relative_to(formula_prefix(name)):
-            return name
-    raise ValueError(f"Unapproved dependency (do not bundle wholesale Homebrew): {path}")
+def component_for(path, prefix):
+    name = COMPONENTS.get(path.name.split(".", 1)[0])
+    if name is None or not path.is_relative_to(prefix):
+        raise ValueError(f"Unapproved dependency outside the pinned native prefix: {path}")
+    return name
 
 
 def resolve_dependency(dep, owner):
@@ -74,8 +63,8 @@ def resolve_dependency(dep, owner):
     if dep.startswith("@loader_path/"):
         candidate = owner.parent / dep.removeprefix("@loader_path/")
     elif dep.startswith("@rpath/"):
-        # GEOS/webp use colocated @rpath siblings. Refuse unresolved paths rather
-        # than accidentally finding a different formula through global DYLD state.
+        # The prefix's libraries are colocated @rpath siblings. Refuse unresolved
+        # paths rather than accidentally finding another copy through DYLD state.
         candidate = owner.parent / dep.removeprefix("@rpath/")
     elif dep.startswith("/"):
         candidate = Path(dep)
@@ -92,11 +81,11 @@ def closure(prefix):
         path = pending.pop()
         if path in found:
             continue
-        formula = formula_for(path, prefix)
+        component = component_for(path, prefix)
         if run("lipo", "-archs", str(path)) != "arm64":
             raise ValueError(f"Preview requires arm64-only dependency: {path}")
         edges = {dep: resolve_dependency(dep, path) for dep in dependencies(path)}
-        found[path] = {"formula": formula, "edges": edges}
+        found[path] = {"component": component, "edges": edges}
         pending.extend(p for p in edges.values() if p is not None and p != path)
     names = [p.name for p in found]
     if len(set(names)) != len(names):
@@ -106,76 +95,56 @@ def closure(prefix):
 
 def report_closure(found):
     return [{"file": p.name, "source": str(p), "sha256": sha256(p),
-             "formula": row["formula"], "bytes": p.stat().st_size,
+             "component": row["component"], "bytes": p.stat().st_size,
              "dependencies": list(row["edges"])} for p, row in sorted(found.items())]
 
 
-def executable_native_changes(deps, found):
-    """Relocate direct native links, including terrain's direct PROJ calls."""
+def executable_native_changes(deps, found, libraries):
+    """Point the executable's direct native links at the bundled files.
+
+    The linker records a library's @rpath install name, which is a symbolic link
+    in the prefix; the bundle carries only the file it resolves to.
+    """
     changes = []
     for dep in deps:
-        if Path(dep).name.startswith("libgdal."):
-            # Replace development GDAL with the curated private driver build.
-            target = next(p for p in found if found[p]["formula"] == "gdal")
+        if dep.startswith("@rpath/") and (libraries / dep.removeprefix("@rpath/")).is_file():
+            target = (libraries / dep.removeprefix("@rpath/")).resolve()
         elif dep.startswith("/") and not dep.startswith(SYSTEM):
-            # Homebrew's opt path can be a symlink to the pinned Cellar input.
-            target = Path(dep).resolve(strict=True)
-            if target not in found:
-                raise ValueError(f"Executable native dependency is outside the pinned closure: {dep}")
+            target = Path(dep).resolve()
         else:
             continue
+        if target not in found:
+            raise ValueError(f"Executable native dependency is outside the pinned closure: {dep}")
         changes += ["-change", dep, f"@executable_path/../Frameworks/{target.name}"]
     return changes
 
 
-def source_archives(archives=None):
-    """Download separately in the build script; never fetch while packaging."""
-    archives = archives or ROOT / "deps/downloads/preview"
-    for name, pin in PINS["homebrew"].items():
-        if "source_url" not in pin:
-            continue
-        path = archives / pin["source_url"].rsplit("/", 1)[1]
-        if not path.is_file() or sha256(path) != pin["source_sha256"]:
-            raise ValueError(f"Missing or changed {name} source archive: {path}")
-        yield name, path
+def source_archive(prefix):
+    """The pinned GEOS source the prefix was built from (LGPL: it ships with the app)."""
+    checksum = PINS["geos"]["sha256"]
+    path = prefix.parents[1] / "downloads" / checksum
+    if not path.is_file() or sha256(path) != checksum:
+        raise ValueError(f"Missing or changed GEOS source archive: {path}")
+    return path
 
 
-def copy_notices(resources, prefix, found, archives=None):
+def copy_notices(resources, prefix, found):
     folder = resources / "licenses/native"
     folder.mkdir(parents=True, exist_ok=True)
-    used = {row["formula"] for row in found.values()}
-    for name in sorted(used):
-        target = folder / name
-        target.mkdir(exist_ok=True)
-        if name == "gdal":
-            shutil.copy2(prefix / "LICENSE.TXT", target / "LICENSE.TXT")
-            continue
-        source = formula_prefix(name)
-        for notice in PINS["homebrew"][name]["notices"]:
-            shutil.copy2(source / notice, target / notice)
-        # Exact bottle/build provenance and formula are useful for replacement.
-        for file in (source / ".brew" / f"{name}.rb", source / "INSTALL_RECEIPT.json"):
-            shutil.copy2(file, target / file.name)
-    for name, archive in source_archives(archives):
-        target = folder / name
-        target.mkdir(exist_ok=True)
-        shutil.copy2(archive, target / archive.name)
-        if name == "jpeg-turbo":
-            # Homebrew omits the referenced IJG notice from its package root.
-            with tarfile.open(archive) as tar:
-                candidates = [m for m in tar.getmembers() if m.name.endswith("/README.ijg")]
-                if len(candidates) != 1:
-                    raise ValueError("Pinned JPEG source must contain one README.ijg")
-                with tar.extractfile(candidates[0]) as stream:
-                    (target / "README.ijg").write_bytes(stream.read())
+    for name in sorted({row["component"] for row in found.values()}):
+        for notice in PINS[name]["notices"]:
+            (folder / name).mkdir(exist_ok=True)
+            shutil.copy2(prefix / "share/licenses" / name / Path(notice).name, folder / name)
+    shutil.copy2(source_archive(prefix), folder / "geos" / PINS["geos"]["url"].rsplit("/", 1)[1])
+    geos = sorted(p.name for p, row in found.items() if row["component"] == "geos")
     (folder / "README.txt").write_text(
-        "Native libraries for the internal Better Cartography preview.\n"
+        "Native libraries of the Better Cartography app.\n"
         "Versions, source hashes and relocated binary hashes are recorded in "
-        "../../native-dependencies.json. GDAL was built by deps/build-preview-native.sh.\n"
+        "../../native-dependencies.json. They were built by deps/native/build.sh macosx.\n"
         "GEOS remains dynamically linked. Its complete pinned upstream source archive "
-        "and the Homebrew build formula accompany its LGPL notice. You may replace "
-        "libgeos.3.14.1.dylib and libgeos_c.1.20.5.dylib with ABI-compatible builds; "
-        "after replacement, ad-hoc sign the replaced libraries and app again.\n"
+        "accompanies its LGPL notice, and deps/native/manifest.json in the public repository "
+        f"holds the build options. You may replace {' and '.join(geos)} with ABI-compatible "
+        "builds; after replacement, sign the replaced libraries and the app again.\n"
         "This software is based in part on the work of the Independent JPEG Group.\n"
         "Only liblzma from XZ Utils is included, under 0BSD, not its GPL tools.\n"
         "PROJ datum-grid attribution and licenses are preserved in "
@@ -183,7 +152,7 @@ def copy_notices(resources, prefix, found, archives=None):
 
 
 def audit_macho(app, main):
-    """Check every Mach-O, including optional plug-ins and the spatial extension.
+    """Check every Mach-O, including optional plug-ins.
 
     Resolve actual LC_RPATH entries in each loader's context, not an assumed
     Frameworks directory. Unreferenced plug-ins are checked as dlopen targets
@@ -302,11 +271,11 @@ def verify_app(app):
             "architecture": run("lipo", "-archs", str(main)), **audit}
 
 
-def bundle(app, prefix, archives=None):
+def bundle(app, prefix):
     prefix = prefix.resolve(strict=True)
     found = closure(prefix)
-    # Validate archives and all inputs before touching the staging bundle.
-    list(source_archives(archives))
+    # Validate the inputs before touching the staging bundle.
+    source_archive(prefix)
     frameworks = app / "Contents/Frameworks"
     resources = app / "Contents/Resources"
     frameworks.mkdir(parents=True, exist_ok=True)
@@ -327,29 +296,24 @@ def bundle(app, prefix, archives=None):
     with (app / "Contents/Info.plist").open("rb") as stream:
         executable = plistlib.load(stream)["CFBundleExecutable"]
     main = app / "Contents/MacOS" / executable
-    changes = ["install_name_tool", *executable_native_changes(dependencies(main), found)]
+    changes = ["install_name_tool", *executable_native_changes(dependencies(main), found, prefix / "lib")]
     for path_value in rpaths(main):
         if path_value.startswith("/") and not path_value.startswith(SYSTEM):
             changes += ["-delete_rpath", path_value]
     if len(changes) > 1:
         subprocess.run(changes + [str(main)], check=True)
     shutil.copytree(prefix / "share/gdal", resources / "gdal", dirs_exist_ok=True)
-    shutil.copytree(formula_prefix("proj") / "share/proj", resources / "proj", dirs_exist_ok=True)
-    copy_notices(resources, prefix, found, archives)
+    shutil.copytree(prefix / "share/proj", resources / "proj", dirs_exist_ok=True)
+    copy_notices(resources, prefix, found)
     for row in entries:
         row["relocated_sha256_before_signing"] = sha256(frameworks / row["file"])
-        original = Path(row["source"])
-        if row["formula"] == "gdal":
-            row["source"] = "native-prefix/" + str(original.relative_to(prefix))
-        else:
-            name = row["formula"]
-            row["source"] = (f"homebrew/{name}/{PINS['homebrew'][name]['version']}/"
-                             + str(original.relative_to(formula_prefix(name))))
-        # Load paths in the original binary identify Homebrew formulae or the
-        # build prefix. Keep the distributed report free of workspace paths.
+        # Keep the distributed report free of workspace paths.
+        row["source"] = "native-prefix/" + str(Path(row["source"]).relative_to(prefix))
         row["dependencies"] = dependencies(frameworks / row["file"])
-    manifest = {"format": 1, "purpose": "internal ad-hoc preview", "pins": PINS,
-                "proj_data": "Full installed PROJ 9.8.1 / proj-data 1.24 data, including grids",
+    manifest = {"format": 2,
+                "pins": {name: {key: pin[key] for key in ("version", "url", "sha256")}
+                         for name, pin in PINS.items()},
+                "proj_data": "Full PROJ 9.8.1 / proj-data 1.24 data, including grids",
                 "libraries": entries}
     (resources / "native-dependencies.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return verify_app(app)
@@ -358,29 +322,22 @@ def bundle(app, prefix, archives=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path)
-    parser.add_argument("--prefix", type=Path)
-    parser.add_argument("--archives", type=Path, help="Read-only directory of manifest-pinned native notice archives")
+    parser.add_argument("--prefix", type=Path, default=PREFIX)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--audit-prefix", action="store_true")
     parser.add_argument("--verify-only", action="store_true")
-    parser.add_argument("--check-dependencies", action="store_true")
     args = parser.parse_args()
     if args.verify_only:
         if args.app is None:
             parser.error("--verify-only needs --app")
         result = verify_app(args.app)
+    elif args.audit_prefix:
+        source_archive(args.prefix.resolve(strict=True))
+        result = {"libraries": report_closure(closure(args.prefix))}
     else:
-        check_dependencies()
-        if args.check_dependencies:
-            result = {"pinned_dependencies_verified": True}
-        elif args.audit_prefix:
-            if args.prefix is None:
-                parser.error("--audit-prefix needs --prefix")
-            result = {"libraries": report_closure(closure(args.prefix))}
-        else:
-            if args.app is None or args.prefix is None:
-                parser.error("packaging needs --app and --prefix")
-            result = bundle(args.app.resolve(strict=True), args.prefix, args.archives)
+        if args.app is None:
+            parser.error("packaging needs --app")
+        result = bundle(args.app.resolve(strict=True), args.prefix)
     if args.report:
         args.report.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
@@ -390,4 +347,4 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Native preview packaging failed: {error}")
+        sys.exit(f"Native packaging failed: {error}")

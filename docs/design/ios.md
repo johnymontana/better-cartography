@@ -1261,7 +1261,7 @@ built, run or measured: no iPhone, iPad, iCloud or App Store behaviour has been 
 
 | Id | Native dependencies and PROJ |
 | --- | --- |
-| PL-04 | `deps/native/manifest.json` is the only source of versions, URLs, SHA-256 values and per-platform CMake options for source-built native components. `scripts/check-native-pins.py` fails when an upstream version (revision suffix stripped) differs from `deps/preview/native-dependencies.json` or the CI action's PROJ pin |
+| PL-04 | `deps/native/manifest.json` is the only source of versions, URLs, SHA-256 values and per-platform CMake options for source-built native components. `scripts/check-native-pins.py` fails when an upstream version (revision suffix stripped) differs from the CI action's PROJ pin |
 | PL-05 | The native build fails if any `CMakeCache.txt` contains `/opt/homebrew` or `/usr/local`. The compiled-in GDAL and PROJ data directory is a path that does not exist |
 | PL-06 | The release iOS app binary contains no `/Users/` path |
 | PL-07 | The shipped `proj/proj.db` is the canonical file from the pinned PROJ 9.8.1 bottle. The build checks its SHA-256 and size against the manifest and fails if the generated `proj.db` differs from it outside header bytes 96 to 99 |

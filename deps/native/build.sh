@@ -7,6 +7,11 @@
 #   deps/native/build.sh iphonesimulator && deps/native/smoke.sh
 #   deps/native/build.sh iphoneos && deps/native/smoke.sh iphoneos  # link only
 #
+# macosx builds shared libraries for the distributed Mac app instead
+# (docs/releasing.md): out/macosx/prefix, with no framework and no smoke step.
+#
+#   deps/native/build.sh macosx
+#
 # NATIVE_JOBS sets the CMake job count. No signing identity is required.
 set -euo pipefail
 exec python3 -I "$(dirname "$0")/build.py" "$@"

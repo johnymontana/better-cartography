@@ -34,7 +34,7 @@ every choice below:
   iOS SDK has no libcurl. vcpkg ships GDAL 3.12.4 and the engine needs the 3.13 API.
 - Terrain layers open only on the exact PROJ version and `proj.db` SHA-256 that prepared them.
   The release pin is GDAL 3.13.1, PROJ 9.8.1 and GEOS 3.14.1
-  (`deps/preview/native-dependencies.json`).
+  (`deps/native/manifest.json`).
 - Memory caps are desktop-sized compile-time constants, and all performance evidence is from a
   64 GB Mac.
 - The Mac app is one macOS target with no platform conditionals and no touch code; its document

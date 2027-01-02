@@ -1,11 +1,11 @@
 //! GML 3.2 pages of a WFS 2.0.0 GetFeature as GeoJSON features (#349).
 //!
-//! The packaged preview GDAL (deps/build-preview-native.sh) builds only the
-//! GeoJSON, Shape, SQLite, GPKG and CSV drivers, so GML is never opened
-//! through the `gdal` crate or [`crate::vector_info`]. DuckDB's spatial
-//! extension links its own GDAL, which on this build has the GML driver
-//! (with expat): [`gml_supported`] probes `ST_Drivers()` for it, and a
-//! build without it reports that rather than claiming GML support.
+//! GML is read by DuckDB's spatial extension, not through the `gdal` crate.
+//! The distributed app's spatial shares the engine's GDAL
+//! (deps/native/manifest.json), which has the GML driver; a development
+//! build's extension carries its own. [`gml_supported`] probes
+//! `ST_Drivers()`, and a build without the driver reports that rather than
+//! claiming GML support.
 //!
 //! Only a local file in a job's staging directory is read: never a URL,
 //! and never through GDAL's WFS or OAPIF drivers (they would bypass the

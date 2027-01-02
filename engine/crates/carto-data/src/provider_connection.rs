@@ -7,7 +7,7 @@
 //! metadata. After selection, the runner writes the approved row groups at
 //! their original offsets. The file cache is off across this transition.
 //!
-//! The bundle still ships signed httpfs. Only the isolated extension probe
+//! No distributed app ships httpfs. Only the isolated extension probe
 //! in [`for_test`] loads it, with no staged file access.
 
 use std::path::{Path, PathBuf};

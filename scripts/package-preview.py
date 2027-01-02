@@ -3,7 +3,6 @@
 
 import argparse
 from datetime import datetime, timezone
-import gzip
 import hashlib
 import importlib.util
 import json
@@ -16,20 +15,6 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DUCKDB_VERSION = "1.5.6"
-DUCKDB_CRATE_VERSION = "1.10506.0"
-SPATIAL_GZ_SHA256 = "a5f5ee0e73379ce7dcc7a8745cf199a0aea56726f82998af4386132fd1147249"
-SPATIAL_SHA256 = "e326286e0ff4651680bfa2918fb22990fed50cb7d27d79dd21143ac7e74b0da9"
-SPATIAL_URL = f"https://extensions.duckdb.org/v{DUCKDB_VERSION}/osx_arm64/spatial.duckdb_extension.gz"
-# httpfs is loaded only by the isolated catalog provider connection (#340).
-HTTPFS_GZ_SHA256 = "b9f9ca8e64d913a80d6666a370e0e518ee4cc8ecb9990a2b9d2273204d8caad4"
-HTTPFS_SHA256 = "0cde1f5acd1970bfd414b11f5e945a1eddd8425e96e273f6411538d8fe3d951d"
-HTTPFS_URL = f"https://extensions.duckdb.org/v{DUCKDB_VERSION}/osx_arm64/httpfs.duckdb_extension.gz"
-# The official extensions the bundle ships, byte-identical: name -> (url, gz sha256, sha256).
-EXTENSIONS = {
-    "spatial": (SPATIAL_URL, SPATIAL_GZ_SHA256, SPATIAL_SHA256),
-    "httpfs": (HTTPFS_URL, HTTPFS_GZ_SHA256, HTTPFS_SHA256),
-}
 
 
 def run(*args, **kwargs):
@@ -51,10 +36,7 @@ def require(condition, message):
 
 
 def preview_readme(version, explicit_path):
-    guides = {"0.1.0-m1": "m1-preview.md", "0.2.0-m2": "m2-preview.md"}
-    require(explicit_path is not None or version in guides,
-            "Use --readme to select the installation guide for this prerelease")
-    path = (explicit_path if explicit_path is not None else ROOT / "docs/releases" / guides[version]).resolve()
+    path = (explicit_path or ROOT / f"docs/releases/{version}.md").resolve()
     require(path.is_file(), f"Preview installation guide is missing: {path}")
     return path
 
@@ -82,44 +64,6 @@ def write_model_bundle(module, catalog, pins, source_store, destination):
     return module.bundle_record(destination.name, destination, catalog)
 
 
-def official_extension(name, existing=None):
-    """Pin the official bytes of extension `name` (spatial, httpfs),
-    including DuckDB's own extension signature."""
-    import tomllib
-    url, gz_sha256, expected = EXTENSIONS[name]
-    lock = tomllib.loads((ROOT / "engine/Cargo.lock").read_text())
-    actual = next(p["version"] for p in lock["package"] if p["name"] == "libduckdb-sys")
-    require(actual == DUCKDB_CRATE_VERSION, f"Update and validate the {name} extension pin for this DuckDB version")
-    if existing is not None:
-        require(existing.is_file() and sha256(existing) == expected,
-                f"Supplied {name} extension checksum mismatch")
-        return existing.resolve()
-    cache = ROOT / "deps/downloads" / f"duckdb-{DUCKDB_VERSION}" / "extensions"
-    cache.mkdir(parents=True, exist_ok=True)
-    extension = cache / f"{name}.duckdb_extension"
-    if extension.exists():
-        require(sha256(extension) == expected, f"Cached {name} extension checksum mismatch")
-        return extension
-    with tempfile.TemporaryDirectory(prefix=f"{name}-", dir=cache) as directory:
-        archive = Path(directory) / f"{name}.gz"
-        run("curl", "--fail", "--location", "--retry", "3", url, "--output", archive)
-        require(sha256(archive) == gz_sha256, f"Downloaded {name} extension checksum mismatch")
-        expanded = Path(directory) / f"{name}.duckdb_extension"
-        with gzip.open(archive, "rb") as source, expanded.open("wb") as target:
-            shutil.copyfileobj(source, target)
-        require(sha256(expanded) == expected, f"Expanded {name} extension checksum mismatch")
-        expanded.replace(extension)
-    return extension
-
-
-def spatial_extension(existing=None):
-    return official_extension("spatial", existing)
-
-
-def httpfs_extension(existing=None):
-    return official_extension("httpfs", existing)
-
-
 def package(args):
     require(re.fullmatch(r"\d+\.\d+\.\d+-[0-9A-Za-z.-]+", args.version), "Use an explicit prerelease version, e.g. 0.2.0-m2")
     readme = preview_readme(args.version, args.readme)
@@ -138,6 +82,8 @@ def package(args):
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     executable = app / "Contents/MacOS" / info["CFBundleExecutable"]
     require(build["configuration"] == "Release" and build["architecture"] == "arm64", "A Release arm64 build is required")
+    require(build["duckdb"]["linked_extensions"] == ["core_functions", "json", "parquet", "spatial"],
+            "The engine must be built with DuckDB's extensions linked in (scripts/build-preview.sh)")
     require(sha256(executable) == build["executable_sha256"], "App executable differs from the recorded Release build")
     require(output("lipo", "-archs", executable) == "arm64", "Unexpected app architecture")
     require(info["CFBundleShortVersionString"] == args.version.split("-", 1)[0], "App version and release version differ")
@@ -168,14 +114,8 @@ def package(args):
         staged_app = staging / "Better Cartography.app"
         run("ditto", app, staged_app)
         run("python3", ROOT / "scripts/bundle-preview-native.py", "--app", staged_app,
-            "--prefix", args.native_prefix.resolve(), "--archives", args.native_archives.resolve())
+            "--prefix", args.native_prefix.resolve())
         resources = staged_app / "Contents/Resources"
-        duckdb = resources / "duckdb" / f"v{DUCKDB_VERSION}" / "osx_arm64"
-        duckdb.mkdir(parents=True)
-        bundled_extension = duckdb / "spatial.duckdb_extension"
-        shutil.copy2(spatial_extension(args.spatial_extension), bundled_extension)
-        bundled_httpfs = duckdb / "httpfs.duckdb_extension"
-        shutil.copy2(httpfs_extension(args.httpfs_extension), bundled_httpfs)
         notices = resources / "licenses"
         notices.mkdir(exist_ok=True)
         for source, name in ((ROOT / "LICENSE", "Engine-APACHE-2.0.txt"),
@@ -194,12 +134,11 @@ def package(args):
                         notarized=False, built_at=datetime.now(timezone.utc).isoformat(),
                         toolchain=dict(xcode=build["xcode"], rustc=build["rustc"]),
                         swift_packages=build["swift_packages"], cargo_lock_sha256=build["cargo_lock_sha256"],
-                        spatial=dict(version=DUCKDB_VERSION, url=SPATIAL_URL, sha256=SPATIAL_SHA256),
-                        httpfs=dict(version=DUCKDB_VERSION, url=HTTPFS_URL, sha256=HTTPFS_SHA256))
+                        duckdb=build["duckdb"])
         metadata["readme_sha256"] = sha256(resources / "Preview-Readme.md")
         (resources / "ReleaseMetadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
-        # Sign individual relocated dylibs before sealing the app. The official
-        # DuckDB extensions stay byte-identical; never use codesign --deep to sign.
+        # Sign individual relocated dylibs before sealing the app; never use
+        # codesign --deep to sign.
         for library in sorted((staged_app / "Contents/Frameworks").glob("*.dylib")):
             if not library.is_symlink():
                 run("codesign", "--force", "--sign", "-", "--timestamp=none", library)
@@ -207,8 +146,6 @@ def package(args):
         # validation. Production Developer ID signing/notarization is separate.
         run("codesign", "--force", "--sign", "-", "--timestamp=none", staged_app)
         run("codesign", "--verify", "--deep", "--strict", staged_app)
-        require(sha256(bundled_extension) == SPATIAL_SHA256, "Packaging changed DuckDB's signed extension")
-        require(sha256(bundled_httpfs) == HTTPFS_SHA256, "Packaging changed DuckDB's signed httpfs extension")
         run("python3", ROOT / "scripts/bundle-preview-native.py", "--app", staged_app, "--verify-only")
         pending_archive = staging / archive.name
         run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", staged_app, pending_archive)
@@ -230,19 +167,13 @@ def package(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--version", default="0.2.0-m2")
+    parser.add_argument("--version", required=True)
     parser.add_argument("--app", type=Path, default=ROOT / "app/build/Build/Products/Release/Better Cartography.app")
-    parser.add_argument("--native-prefix", type=Path, default=ROOT / "deps/downloads/preview/install")
-    parser.add_argument("--native-archives", type=Path, default=ROOT / "deps/downloads/preview",
-                        help="Read-only manifest-pinned native notice archives")
+    parser.add_argument("--native-prefix", type=Path, default=ROOT / "deps/native/out/macosx/prefix")
     parser.add_argument("--notice-cache", type=Path, default=ROOT / "deps/downloads/preview/license-sources")
-    parser.add_argument("--spatial-extension", type=Path,
-                        help="Use existing exact official bytes without downloading or changing their cache")
-    parser.add_argument("--httpfs-extension", type=Path,
-                        help="Use existing exact official httpfs bytes without downloading")
-    parser.add_argument("--output", type=Path, default=ROOT / "dist/0.2.0-m2")
+    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--readme", type=Path,
-                        help="Installation guide to embed; defaults to the matching M1 or M2 guide")
+                        help="Installation guide to embed; defaults to docs/releases/<version>.md")
     parser.add_argument("--source-commit", help="Equivalent integrated commit to identify in release metadata")
     parser.add_argument("--model-bundle", action="store_true",
                         help="Also write the offline model bundle directory (#503) from --models-source")

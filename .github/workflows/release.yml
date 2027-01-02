@@ -1,0 +1,157 @@
+name: Release
+
+# Actions are pinned to commits here: this job holds the signing credentials.
+# Builds, signs and notarizes the Mac app and leaves a draft GitHub release
+# (docs/releasing.md). Publishing the draft stays a separate, human decision.
+# Run it from the Actions tab or with:
+#   gh workflow run release.yml --ref main -f version=0.6.0-beta.1
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, e.g. 0.6.0-beta.1 (docs/releases/<version>.md must exist)
+        required: true
+      mode:
+        description: production signs, notarizes and drafts a release; internal is an ad-hoc signed dry run
+        type: choice
+        options: [production, internal]
+        default: production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Build and package
+    runs-on: xcode-27
+    timeout-minutes: 350
+    # The `release` environment holds the signing secrets and admits only main
+    # (docs/releasing.md). An internal run names no environment, so it needs no
+    # approval, runs from any branch and cannot read a secret.
+    environment: ${{ inputs.mode == 'production' && 'release' || '' }}
+    env:
+      VERSION: ${{ inputs.version }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the version, the branch and the secrets before a long build
+        env:
+          HAS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+          HAS_NOTARY_KEY: ${{ secrets.APP_STORE_CONNECT_KEY_P8 != '' && secrets.APP_STORE_CONNECT_KEY_ID != '' && secrets.APP_STORE_CONNECT_ISSUER_ID != '' }}
+          HAS_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]] || { echo "::error::Use a version such as 0.6.0-beta.1"; exit 1; }
+          test -f "docs/releases/$VERSION.md" || { echo "::error::docs/releases/$VERSION.md is missing"; exit 1; }
+          grep -q "CFBundleShortVersionString: \"${VERSION%%-*}\"" app/project.yml || { echo "::error::app/project.yml builds another version"; exit 1; }
+          if [ "$MODE" = production ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Production releases are built from main"; exit 1; }
+            [ "$HAS_CERTIFICATE$HAS_NOTARY_KEY$HAS_TEAM" = truetruetrue ] || { echo "::error::Signing secrets are missing; see docs/releasing.md"; exit 1; }
+          fi
+      - uses: ./.github/actions/select-xcode
+      - name: Metal toolchain
+        run: |
+          xcrun -f metal >/dev/null 2>&1 && xcrun metal --version >/dev/null 2>&1 \
+            || xcodebuild -downloadComponent MetalToolchain
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      # gdal supplies only gdal_translate, for the pinned sample input. The app
+      # links nothing from Homebrew (deps/native/manifest.json).
+      - name: Host tools
+        run: brew install cmake ninja pkgconf xcodegen gdal
+      - name: Native libraries (pinned sources)
+        run: deps/native/build.sh macosx
+      - name: DuckDB with spatial linked in (pinned sources)
+        run: deps/duckdb/build-macos.sh
+      - name: Sample inputs (pinned USGS data)
+        run: python3 scripts/prepare-beta-sample.py --fetch-inputs
+      - name: Build the Release app
+        env:
+          # Read-only; raises the API limit for the upstream license inventory.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/build-preview.sh
+      - name: Package (ad-hoc signed)
+        if: inputs.mode == 'internal'
+        run: python3 scripts/package-beta.py --mode internal --version "$VERSION" --output "$RUNNER_TEMP/release"
+      # The credentials exist only from here on, after everything is built, in
+      # a keychain of their own that the next step removes.
+      - name: Sign, notarize and package
+        if: inputs.mode == 'production'
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARY_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          # Owner-only while the credentials are written; reset before packaging.
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<< "$CERTIFICATE_P12" > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          # codesign searches the user's keychain list.
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n "s/.*\"\(Developer ID Application: .*($TEAM_ID)\)\"/\1/p" | head -1)
+          [ -n "$identity" ] || { echo "::error::The certificate is no valid Developer ID Application identity of this team"; exit 1; }
+          printf '%s' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials better-cartography-release --key "$RUNNER_TEMP/notary.p8" \
+            --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --keychain "$keychain"
+          rm "$RUNNER_TEMP/notary.p8"
+          unset CERTIFICATE_P12 CERTIFICATE_PASSWORD NOTARY_KEY_P8
+          umask 022
+          python3 scripts/package-beta.py --mode production --version "$VERSION" \
+            --output "$RUNNER_TEMP/release" --identity "$identity" --team-id "$TEAM_ID" \
+            --keychain-profile better-cartography-release --keychain "$keychain"
+      - name: Remove the signing keychain
+        if: always() && inputs.mode == 'production'
+        run: |
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+      - name: Packaging logs
+        if: failure()
+        run: |
+          find "$RUNNER_TEMP" -maxdepth 2 -path '*.release-failed-*' -type f -print -exec tail -n 60 {} \;
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-${{ inputs.mode }}
+          path: ${{ runner.temp }}/release
+          retention-days: 7
+          if-no-files-found: error
+
+  draft:
+    name: Draft the GitHub release
+    needs: package
+    if: inputs.mode == 'production'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-production
+          path: release
+      - name: Verify the assets and create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          (cd release && sha256sum --check SHA256SUMS)
+          jq -e '.notarized == true and .signing == "Developer ID"' release/release-manifest.json > /dev/null
+          [ "$(jq -r .source_commit release/release-manifest.json)" = "$GITHUB_SHA" ]
+          gh release create "v$VERSION" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "Better Cartography $VERSION" --notes-file "docs/releases/$VERSION.md" \
+            release/*.dmg release/*.zip release/release-manifest.json release/SHA256SUMS

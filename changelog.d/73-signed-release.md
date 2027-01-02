@@ -1,0 +1,1 @@
+- The Mac app can now be signed with a Developer ID and notarized. DuckDB and its spatial extension are compiled into the distributed app, and the Release workflow builds, signs, notarizes and drafts a release (#71, #72, #73).

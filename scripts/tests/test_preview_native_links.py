@@ -11,30 +11,31 @@ SPEC.loader.exec_module(BUNDLE)
 
 
 class PreviewNativeLinksTests(unittest.TestCase):
-    def test_direct_proj_alias_and_private_gdal_are_relocated(self):
+    def test_install_names_resolve_to_the_bundled_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            proj = root / "libproj.25.dylib"
-            proj.touch()
-            alias = root / "libproj.dylib"
-            alias.symlink_to(proj)
-            private_gdal = root / "libgdal.39.dylib"
-            found = {proj: {"formula": "proj"}, private_gdal: {"formula": "gdal"}}
-            dev_gdal = "/development/libgdal.39.dylib"
+            proj, gdal = root / "libproj.25.9.8.1.dylib", root / "libgdal.39.3.13.1.dylib"
+            for library, alias in ((proj, "libproj.25.dylib"), (gdal, "libgdal.39.dylib")):
+                library.touch()
+                (root / alias).symlink_to(library.name)
+            found = {proj: {"component": "proj"}, gdal: {"component": "gdal"}}
             self.assertEqual(BUNDLE.executable_native_changes([
-                dev_gdal, str(alias), "/usr/lib/libc++.1.dylib",
+                "@rpath/libgdal.39.dylib", str(root / "libproj.25.dylib"), "/usr/lib/libc++.1.dylib",
                 "/System/Library/Frameworks/Metal.framework/Metal", "@rpath/MLX.framework/MLX",
-            ], found), [
-                "-change", dev_gdal, "@executable_path/../Frameworks/libgdal.39.dylib",
-                "-change", str(alias), "@executable_path/../Frameworks/libproj.25.dylib",
+            ], found, root), [
+                "-change", "@rpath/libgdal.39.dylib", "@executable_path/../Frameworks/libgdal.39.3.13.1.dylib",
+                "-change", str(root / "libproj.25.dylib"), "@executable_path/../Frameworks/libproj.25.9.8.1.dylib",
             ])
 
-    def test_unpinned_direct_dependency_is_rejected(self):
+    def test_homebrew_and_unknown_libraries_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            library = Path(directory) / "libunexpected.dylib"
-            library.touch()
+            root = Path(directory).resolve()
             with self.assertRaisesRegex(ValueError, "outside the pinned closure"):
-                BUNDLE.executable_native_changes([str(library)], {})
+                BUNDLE.executable_native_changes(["/opt/homebrew/opt/proj/lib/libproj.25.dylib"], {}, root)
+            self.assertEqual(BUNDLE.component_for(root / "libgeos_c.1.20.5.dylib", root), "geos")
+            for path in (root / "libunexpected.1.dylib", Path("/opt/homebrew/lib/libproj.25.dylib")):
+                with self.assertRaisesRegex(ValueError, "outside the pinned native prefix"):
+                    BUNDLE.component_for(path, root)
 
 
 if __name__ == "__main__":
