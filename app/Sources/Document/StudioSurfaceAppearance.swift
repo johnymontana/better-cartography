@@ -23,7 +23,7 @@ struct StudioSurfaceAppearance: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let loaded, loaded.id == scene.sceneId {
                     controls(loaded)
-                        .disabled(!scene.sourceCurrent || model.document.isLocked)
+                        .disabled(!scene.sourceCurrent || model.preventsEdits)
                     ForEach(loaded.info.warnings, id: \.self) { warning in
                         Label(warning, systemImage: "exclamationmark.triangle")
                             .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -125,7 +125,7 @@ struct StudioSurfaceAppearance: View {
             "Change Scene Appearance", expectedHistory: snapshot.owner,
             onError: { error = TerrainEditorError.message($0) }
         ) { engine, _ in
-            guard !model.document.isLocked,
+            guard !model.preventsEdits,
                   snapshot.owner.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
                 throw EngineError.Failed(message: "The document is locked or has been replaced.")
             }

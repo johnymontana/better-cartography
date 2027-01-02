@@ -14,7 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(super) fn directory(root: &Path, document: DocumentId) -> PathBuf {
+pub(in crate::scene_surface) fn directory(root: &Path, document: DocumentId) -> PathBuf {
     root.join("private-scene-builds").join(document.to_string())
 }
 pub(crate) fn recover_on_open(root: &Path, document: DocumentId) {
@@ -132,10 +132,11 @@ fn recover_one(path: &Path) -> io::Result<()> {
         for item in fs::read_dir(&candidate)? {
             let item = item?;
             if !item.file_type()?.is_file()
-                || !item
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name == "receipt.json" || ALLOWED.contains(&name))
+                || !item.file_name().to_str().is_some_and(|name| {
+                    name == "receipt.json"
+                        || ALLOWED.contains(&name)
+                        || super::folder::HANDOFF.contains(&name)
+                })
             {
                 return Ok(());
             }

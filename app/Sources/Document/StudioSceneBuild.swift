@@ -9,6 +9,7 @@ import SwiftUI
 final class SceneBuildModel {
     private(set) var validation: SceneBuildValidation?
     private(set) var report: SceneBuildReport?
+    private(set) var handoff: SceneHandoffReport?
     private(set) var folder: URL?
     private(set) var control: TerrainOperationControl?
     private(set) var waiting = false
@@ -23,6 +24,7 @@ final class SceneBuildModel {
         control = nil
         validation = nil
         report = nil
+        handoff = nil
         folder = nil
         message = nil
         failed = false
@@ -37,6 +39,7 @@ final class SceneBuildModel {
 
     enum Step: Sendable {
         case validate, build(URL, SceneTransferApproval? = nil), verify(URL)
+        case handoff(URL, SceneTransferApproval)
     }
 
     @discardableResult
@@ -86,9 +89,23 @@ final class SceneBuildModel {
                     guard current() else { return }
                     // Successful publication is authoritative even when Stop
                     // arrived after its external effect was admitted.
+                    self.handoff = nil
                     self.report = receipt
                     self.folder = destination
                     self.message = stop.isCancelled() ? "Committed before Stop. Inspect the receipt." : "Private build verified."
+                case .handoff(let destination, let approval):
+                    let stop = try TerrainOperationControl()
+                    self.control = stop
+                    let receipt = try await Task.detached(priority: .userInitiated) {
+                        try engine.exportSceneHandoff(sceneId: scene, profileId: profile, expectedRevision: revision,
+                                                      approval: approval, acceptLosses: true,
+                                                      folder: destination.path, control: stop)
+                    }.value
+                    guard current() else { return }
+                    self.report = nil
+                    self.handoff = receipt
+                    self.folder = destination
+                    self.message = "Static copy saved with credits and a loss report."
                 case .verify(let destination):
                     let receipt = try await Task.detached(priority: .userInitiated) {
                         try engine.verifySceneBuild(folder: destination.path)
@@ -97,6 +114,7 @@ final class SceneBuildModel {
                     guard receipt.sceneId == scene, receipt.profileId == profile else {
                         throw EngineError.Failed(message: "This receipt belongs to another scene or profile.")
                     }
+                    self.handoff = nil
                     self.report = receipt
                     self.folder = destination
                     self.message = "Artifact sizes and hashes verified."
@@ -117,6 +135,7 @@ struct StudioSceneBuild: View {
     let profile: PublishedSceneProfile
     @State private var build = SceneBuildModel()
     @State private var approval: SceneTransferApproval?
+    @State private var showingLosses = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -128,6 +147,16 @@ struct StudioSceneBuild: View {
                 SceneTransferReview(model: model, scene: scene, profile: profile, approval: $approval)
                 actions(revision)
                 if profile.settings.target == "page" {
+                    Button("Save Static Copy…") { showingLosses = true }
+                        .disabled(approval == nil || profile.stale || build.waiting)
+                        .confirmationDialog("Save a flattened screen preview?", isPresented: $showingLosses) {
+                            Button("Accept Losses and Choose Folder…") {
+                                guard let approval else { return }
+                                choose(revision, verify: false, review: approval, handoff: true)
+                            }
+                        } message: {
+                            Text("The 960 × 640 PNG omits editable layers, labels, vector overlays, coordinates, heights and print layout. Share it with the credits and loss report. Your project stays unchanged.")
+                        }
                     Text("The private experiment uses a 12 × 8 inch page at 300 ppi, a saved color view and visible water. The model keeps true heights. Both use up to 257 samples per side.")
                         .font(.callout).foregroundStyle(.secondary)
                     Button("Test GLB and Proof…") {
@@ -143,6 +172,17 @@ struct StudioSceneBuild: View {
             }
             if let message = build.message {
                 Text(message).foregroundStyle(build.failed ? Color.orange : Color.secondary)
+            }
+            if let result = build.handoff, let url = build.folder {
+                DisclosureGroup("Static copy · \(url.lastPathComponent)") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("scene.png · \(result.bytes.formatted()) bytes")
+                        Text(result.imageSha256).font(.caption.monospaced())
+                        ForEach(result.losses, id: \.self) { Text($0) }
+                        ForEach(result.attribution, id: \.self) { Text($0) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }
             }
             if let report = build.report, let url = build.folder {
                 DisclosureGroup("Receipt · \(url.lastPathComponent)") {
@@ -195,7 +235,7 @@ struct StudioSceneBuild: View {
         Button("Inspect Receipt…") { choose(revision, verify: true) }
     }
 
-    private func choose(_ revision: UInt64, verify: Bool, review: SceneTransferApproval? = nil) {
+    private func choose(_ revision: UInt64, verify: Bool, review: SceneTransferApproval? = nil, handoff: Bool = false) {
         let engine = model.document.engine
         let owner = engine.documentLifecycleControl()
         let panel = NSOpenPanel()
@@ -206,12 +246,20 @@ struct StudioSceneBuild: View {
         if review != nil {
             panel.message = "Choose a parent folder for a private GLB, a CPU proof and their measurements. The receipt includes local source decisions. Keep it private."
         }
-        panel.prompt = verify ? "Inspect" : "Build"
+        if handoff { panel.message = "Choose a parent folder for the PNG and its loss report." }
+        panel.prompt = verify ? "Inspect" : handoff ? "Save Static Copy" : "Build"
         guard panel.runModal() == .OK, let url = panel.url, model.active,
               !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
               model.selection == scene.sceneId else { return }
         let path = url.appending(path: "Scene Test \(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
         guard review == nil || review == approval else { return }
+        if handoff {
+            guard let review else { return }
+            let folder = url.appending(path: "Static Scene \(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
+            build.run(.handoff(folder, review), engine: engine, scene: scene.sceneId,
+                      profile: profile.profileId, revision: revision)
+            return
+        }
         build.run(verify ? .verify(url) : .build(path, review), engine: engine, scene: scene.sceneId,
                   profile: profile.profileId, revision: revision)
     }

@@ -140,6 +140,7 @@ mod refresh;
 mod render;
 mod scene_appearance;
 mod scene_build;
+mod scene_compat;
 mod scene_feature;
 mod scene_links;
 mod scene_profile;
@@ -182,6 +183,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     scene_profile::HANDLERS,
     scene_view::HANDLERS,
     scene_transfer::HANDLERS,
+    scene_compat::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,

@@ -22,6 +22,7 @@ final class StudioSceneModel {
 
     init(document: MapDocument) { self.document = document }
 
+    var preventsEdits: Bool { document.isLocked || catalog?.editBlocker != nil }
     var scenes: [TerrainSceneSummary] { catalog?.scenes ?? [] }
     var selected: TerrainSceneSummary? { scenes.first { $0.sceneId == selection } }
 
@@ -61,7 +62,7 @@ final class StudioSceneModel {
     }
 
     func begin(renaming scene: TerrainSceneSummary? = nil, name: String = "") {
-        guard active, editor == nil, let catalog, let catalogOwner else { return }
+        guard active, !preventsEdits, editor == nil, let catalog, let catalogOwner else { return }
         let pending = resume
         resume = nil
         let sameOwner = pending?.owner.incarnationId() == catalogOwner.incarnationId()
@@ -181,9 +182,16 @@ struct StudioScenes: View {
             HStack {
                 Button("Show Map", systemImage: "chevron.backward", action: showMap)
                 Spacer()
+                StudioSceneCompatibility(model: model)
                 Button("New 3D Scene…", systemImage: "plus") { model.begin() }
-                    .disabled(model.catalog == nil)
+                    .disabled(model.catalog == nil || model.preventsEdits)
             }.padding(12)
+            if let reason = model.catalog?.editBlocker {
+                Label(reason, systemImage: "lock.shield")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+            }
             Divider()
             HStack(spacing: 0) {
                 VStack(alignment: .leading) {
@@ -281,10 +289,10 @@ struct StudioScenes: View {
                     }.textSelection(.enabled).font(.callout)
                     .accessibilityElement(children: .contain)
                 }
-                Text("Drawing, Ask and publishing are unavailable in this build. Return to Map for map tools.")
+                Text("Use Publish to review delivery settings. Return to Map for drawing and map tools.")
                     .foregroundStyle(.secondary)
-                Button("Save a Copy…") { model.document.saveTo(nil) }
-                    .help("Save a copy of the whole map document, including its scenes. The open document stays active.")
+                Text("Project Copy checks managed assets and saves a separate editable project.")
+                    .font(.callout).foregroundStyle(.secondary)
             }.frame(maxWidth: 600, alignment: .leading).padding(20)
         }.frame(maxWidth: .infinity)
     }

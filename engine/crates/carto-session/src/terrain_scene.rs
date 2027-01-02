@@ -45,6 +45,8 @@ pub struct TerrainSceneSource {
 pub struct TerrainSceneCatalog {
     /// Pass the revision of this exact read back with either edit.
     pub revision: u64,
+    /// Empty for authoring. Reading and exporting remain available.
+    pub edit_blocker: Option<String>,
     pub scenes: Vec<TerrainSceneSummary>,
     pub sources: Vec<TerrainSceneSource>,
 }
@@ -143,6 +145,7 @@ impl Session {
             .collect();
         TerrainSceneCatalog {
             revision: self.revision(),
+            edit_blocker: self.scene_edit_blocker().map(str::to_owned),
             scenes,
             sources,
         }
@@ -217,18 +220,24 @@ impl Session {
         Ok(true)
     }
 
-    // Roll back the command if it would leave a valid but unsavable document.
-    pub(crate) fn commit_scene_edit(&mut self, edit: Box<dyn Command>) -> Result<(), SessionError> {
-        // Check the engine build before touching history. A launch-time
-        // environment variable must never enable a distributed binary.
+    // Private builds are enabled by a development configuration. A host
+    // may withdraw creation privileges, but cannot enable a release binary.
+    fn scene_edit_blocker(&self) -> Option<&'static str> {
         let development =
             cfg!(any(debug_assertions, test)) || option_env!("CARTO_SCENE_AUTHORING") == Some("1");
-        if !development {
-            return Err(problem(
-                "/scene_id",
-                "read_only",
-                "This build allows scene inspection only. Use an opted-in development build to edit scenes.",
-            ));
+        let read_only = std::env::var_os("CARTO_SCENE_READ_ONLY").is_some();
+        scene_access(
+            development && !read_only,
+            self.package_dir.is_some() || self.migrated_from_schema.is_some(),
+            self.project.parent_document_id.is_some(),
+            !self.project.scenes.is_empty(),
+        )
+    }
+
+    // Roll back the command if it would leave a valid but unsavable document.
+    pub(crate) fn commit_scene_edit(&mut self, edit: Box<dyn Command>) -> Result<(), SessionError> {
+        if let Some(reason) = self.scene_edit_blocker() {
+            return Err(problem("/scene_id", "read_only", reason));
         }
         self.history
             .transaction(&mut self.project, edit.label(), |history, project| {
@@ -240,5 +249,37 @@ impl Session {
                 }
                 Ok(())
             })
+    }
+}
+
+fn scene_access(
+    authoring: bool,
+    opened: bool,
+    copy: bool,
+    has_scenes: bool,
+) -> Option<&'static str> {
+    if !authoring {
+        Some(
+            "This build allows scene inspection and existing exports only. Use an opted-in development build to edit scenes.",
+        )
+    } else if opened && !copy && !has_scenes {
+        Some(
+            "Save a protected copy and open it before adding experimental scenes. The original stays compatible.",
+        )
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    #[test]
+    fn legacy_documents_require_a_copy_and_read_only_overrides_authoring() {
+        assert!(scene_access(true, true, false, false).is_some());
+        assert!(scene_access(true, true, true, false).is_none());
+        assert!(scene_access(true, false, false, false).is_none());
+        assert!(scene_access(true, true, false, true).is_none());
+        assert!(scene_access(false, true, true, true).is_some());
     }
 }
