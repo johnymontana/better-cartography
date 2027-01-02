@@ -258,3 +258,115 @@ fn invalid_appearance_edits_leave_history_and_choices_unchanged() {
             .is_err()
     );
 }
+
+#[test]
+fn a_page_camera_invalidates_only_that_profile_and_a_shoreline_invalidates_both() {
+    use crate::scene_profile::ProfileEdit;
+    use carto_core::{
+        scene_mesh::SceneCamera,
+        scene_profile::*,
+        scene_view::{ScenePose, ViewEdit},
+    };
+    let (_dir, mut s, terrain) = terrain_session();
+    let water = lakes(&mut s);
+    let id = scene(&mut s, &terrain, "Tetons");
+    s.set_scene_appearance(&id, "alpine", true, Some(&water), true, s.revision())
+        .unwrap();
+    let clip = s.scene_profiles(&id).unwrap().clip;
+    let mut pose = ScenePose {
+        camera: SceneCamera {
+            target_e_m: (clip.min_x + clip.max_x) / 2.,
+            target_n_m: (clip.min_y + clip.max_y) / 2.,
+            target_h_m: 1.,
+            heading_deg: 270.,
+            depression_deg: 25.,
+            width_m: 200.,
+            pivot_m: 0.,
+            exaggeration: 2.,
+        },
+        crop: None,
+        show_colors: true,
+    };
+    s.edit_scene_view(
+        &id,
+        ViewEdit::Save {
+            name: "Guide".into(),
+            pose,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let view = s.scene_views(&id).unwrap().views[0].view_id.clone();
+    let view = crate::scene_view::SceneViewSummary::parse_id(&view).unwrap();
+    let base = ProfileSettings {
+        version: 1,
+        target: PublishTarget::Model,
+        units: PublishUnits::Metres,
+        size: None,
+        view_id: None,
+        clip,
+        height_factor: 1.,
+        pivot_m: 0.,
+        quality: PublishQuality::Draft,
+        byte_limit: 8_000_000,
+        triangle_limit: 1_000_000,
+        layers: [&terrain, &water]
+            .into_iter()
+            .map(|id| TransferRule {
+                layer_id: id.parse().unwrap(),
+                required: true,
+                mode: TransferMode::Preserve,
+            })
+            .collect(),
+    };
+    for (name, settings) in [
+        ("Blender", base.clone()),
+        (
+            "Guidebook",
+            ProfileSettings {
+                target: PublishTarget::Page,
+                units: PublishUnits::Inches,
+                size: Some(PublishSize {
+                    width: 12.,
+                    height: 8.,
+                    ppi: Some(300),
+                }),
+                view_id: Some(view),
+                height_factor: 2.,
+                ..base
+            },
+        ),
+    ] {
+        s.edit_scene_profile(
+            &id,
+            ProfileEdit::Create {
+                name: name.into(),
+                settings,
+            },
+            s.revision(),
+        )
+        .unwrap();
+    }
+    let status = |s: &Session| {
+        s.scene_profiles(&id)
+            .unwrap()
+            .profiles
+            .iter()
+            .map(|p| p.stale)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(status(&s), [false, false]);
+    pose.camera.heading_deg = 225.;
+    s.edit_scene_view(&id, ViewEdit::Update { id: view, pose }, s.revision())
+        .unwrap();
+    assert_eq!(status(&s), [false, true]);
+    s.undo().unwrap();
+    assert_eq!(status(&s), [false, false]);
+    s.db.as_ref().unwrap().execute_batch("UPDATE lakes SET geom=ST_GeomFromText('POLYGON((2600020 1199900,2600110 1199900,2600110 1199980,2600020 1199980,2600020 1199900))')").unwrap();
+    assert_eq!(status(&s), [true, true]);
+    let saved = s.scene_profiles(&id).unwrap().profiles[0]
+        .profile
+        .id
+        .to_string();
+    assert!(s.resolve_scene_profile(&id, &saved, s.revision()).is_err());
+}

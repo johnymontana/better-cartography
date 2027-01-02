@@ -49,8 +49,9 @@ const SCENE_SCHEMA_VERSION: u32 = 32;
 const SCENE_VIEW_SCHEMA_VERSION: u32 = 33;
 const SCENE_APPEARANCE_SCHEMA_VERSION: u32 = 34;
 const SCENE_FEATURE_SCHEMA_VERSION: u32 = 35;
-pub const SCHEMA_VERSION: u32 = SCENE_FEATURE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–35";
+const SCENE_PROFILE_SCHEMA_VERSION: u32 = 36;
+pub const SCHEMA_VERSION: u32 = SCENE_PROFILE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–36";
 
 pub fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -75,6 +76,7 @@ pub fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(SCENE_VIEW_SCHEMA_VERSION)
         || version == u64::from(SCENE_APPEARANCE_SCHEMA_VERSION)
         || version == u64::from(SCENE_FEATURE_SCHEMA_VERSION)
+        || version == u64::from(SCENE_PROFILE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -519,6 +521,9 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     schema.insert(
         "then".into(),
         json!({
+            "if":field("scenes",json!({"contains":{"required":["profiles"]}})),
+            "then":field("schema_version",json!({"const":SCENE_PROFILE_SCHEMA_VERSION})),
+            "else":{
             "if":field("scenes",json!({"contains":{"required":["features"]}})),
             "then":field("schema_version",json!({"const":SCENE_FEATURE_SCHEMA_VERSION})),
             "else":{
@@ -530,6 +535,7 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
             "else":field("schema_version", json!({"const":SCENE_SCHEMA_VERSION})),
             },
             },
+            },
         }),
     );
     schema.insert("else".into(), older);
@@ -537,6 +543,7 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_VIEW_SCHEMA_VERSION}},"required":["scenes"]}));
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_APPEARANCE_SCHEMA_VERSION}},"required":["scenes"]}));
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_FEATURE_SCHEMA_VERSION}},"required":["scenes"]}));
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_PROFILE_SCHEMA_VERSION}},"required":["scenes"]}));
     schema.insert("oneOf".into(), readers);
 }
 
@@ -557,7 +564,7 @@ impl PartialEq for UnknownProjectFields {
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 35))]
+    #[schemars(range(min = 6, max = 36))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -762,6 +769,15 @@ impl<'de> Deserialize<'de> for Project {
             ));
         }
         if let Some(scenes) = value.get("scenes").and_then(|v| v.as_array()) {
+            for profiles in scenes.iter().filter_map(|scene| scene.get("profiles")) {
+                if version < u64::from(SCENE_PROFILE_SCHEMA_VERSION)
+                    || profiles.as_array().is_none_or(Vec::is_empty)
+                {
+                    return Err(serde::de::Error::custom(
+                        "scene publishing profiles require reader 36 and a nonempty list",
+                    ));
+                }
+            }
             for features in scenes.iter().filter_map(|scene| scene.get("features")) {
                 if version < u64::from(SCENE_FEATURE_SCHEMA_VERSION)
                     || features.as_array().is_none_or(Vec::is_empty)
@@ -954,6 +970,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.scenes.iter().any(|scene| !scene.profiles.is_empty()) {
+            return SCENE_PROFILE_SCHEMA_VERSION;
+        }
         if self.scenes.iter().any(|scene| !scene.features.is_empty()) {
             return SCENE_FEATURE_SCHEMA_VERSION;
         }

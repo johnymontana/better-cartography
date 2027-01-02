@@ -214,6 +214,9 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "crate::scene_view::SceneViews")]
     pub views: Option<crate::scene_view::SceneViews>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(min = 1, max = 128))]
+    pub profiles: Vec<crate::scene_profile::PublishProfile>,
 }
 
 pub fn validate_scene_name(name: &str) -> Result<(), String> {
@@ -258,6 +261,7 @@ impl Scene {
             surface,
             style_scale_denominator,
             views: None,
+            profiles: vec![],
         };
         scene.validate()?;
         Ok(scene)
@@ -305,11 +309,13 @@ impl Project {
 pub(crate) fn validate_scenes(scenes: &[Scene]) -> Result<(), String> {
     let mut ids = BTreeSet::new();
     let mut views = BTreeSet::new();
+    let mut profiles = BTreeSet::new();
     for scene in scenes {
         if !ids.insert(scene.id) {
             return Err("Duplicate scene ID.".into());
         }
         scene.validate()?;
+        crate::scene_profile::validate_profiles(scene, &mut profiles)?;
         if let Some(registry) = &scene.views {
             registry.validate(scene.crop, &mut views)?;
         }
@@ -348,6 +354,7 @@ impl Command for CreateScene {
             return Err(CommandError::Other("Duplicate scene ID.".into()));
         }
         if scene.revision != 1
+            || !scene.profiles.is_empty()
             || scene.views.is_some()
             || scene.appearance.is_some()
             || !scene.features.is_empty()

@@ -86,6 +86,16 @@ fn catalog(scene: &Scene, revision: u64) -> SceneViewCatalog {
                     label: format!("Reset camera in {}", scene.name),
                 });
             }
+            for profile in scene
+                .profiles
+                .iter()
+                .filter(|p| p.settings.view_id == Some(view.id))
+            {
+                consumers.push(ViewConsumer {
+                    id: profile.id.to_string(),
+                    label: format!("Publish · {}", profile.name),
+                });
+            }
             views.push(SceneViewSummary {
                 view_id: view.id.0.to_string(),
                 name: view.name.clone(),
