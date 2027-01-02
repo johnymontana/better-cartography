@@ -327,6 +327,9 @@ extension StudioSmokeTests {
         XCTAssertFalse(map.isDocumentEdited)
         try await checkGuideRevision(document: map, output: sample.output, scene: id, profile: profile,
                                      water: lakes.layerId, camera: camera)
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneGeometry").path) {
+            try await checkSceneGeometry(sample, model: model, scene: id, view: savedID)
+        }
     }
 
     @MainActor

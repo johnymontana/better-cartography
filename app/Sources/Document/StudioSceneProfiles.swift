@@ -55,13 +55,22 @@ final class StudioProfileDraft {
         settings = Self.defaults(target, catalog, views)
     }
 
+    func halveClip() {
+        let clip = settings.clip
+        let dx = (clip.maxX - clip.minX) / 4
+        let dy = (clip.maxY - clip.minY) / 4
+        settings.clip = TerrainSceneExtent(minX: clip.minX + dx, minY: clip.minY + dy,
+                                           maxX: clip.maxX - dx, maxY: clip.maxY - dy)
+    }
+
     private static func defaults(_ target: String, _ catalog: SceneProfileCatalog, _ views: [SavedViewSummary]) -> PublishingSettings {
         let page = target == "page"
         let relief = target == "relief"
         let defaultView = views.first(where: { $0.isDefault }) ?? views.first
         let rules = catalog.layers.map { layer in
-            ProfileLayerRule(layerId: layer.layerId, required: layer.role == "Terrain",
-                             mode: page && layer.role != "Terrain" ? "bake" : "preserve")
+            let terrain = layer.role == "Terrain"
+            let mode = terrain ? "preserve" : target == "model" ? "omit" : page ? "bake" : "preserve"
+            return ProfileLayerRule(layerId: layer.layerId, required: terrain, mode: mode)
         }
         return PublishingSettings(target: target, viewId: page || target == "web" ? defaultView?.viewId : nil,
             clip: catalog.clip, width: page ? 12 : relief ? 140 : nil, height: page ? 8 : relief ? 210 : nil,
@@ -140,7 +149,7 @@ struct StudioSceneProfiles: View {
         Form {
             TextField("Name", text: $draft.name)
             Picker("Destination", selection: Binding(get: { draft.settings.target }, set: { draft.reset($0) })) {
-                Text("3D model · m").tag("model")
+                Text("3D model · Portable GLB · m").tag("model")
                 Text("Page · in").tag("page")
                 Text("Web · m").tag("web")
                 Text("Relief · mm").tag("relief")
@@ -161,10 +170,28 @@ struct StudioSceneProfiles: View {
                     TextField("Terrain ppi", value: Binding(get: { draft.settings.ppi ?? 0 }, set: { draft.settings.ppi = $0 }), format: .number)
                 }
             }
-            TextField("Height factor", value: $draft.settings.heightFactor, format: .number)
+            if draft.settings.target == "model" {
+                Text("Portable GLB keeps the clipped terrain, including back slopes. The camera, water, colors, labels and features stay in Studio.")
+                    .font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    TextField("Height factor", value: $draft.settings.heightFactor, format: .number)
+                    Button("True scale · 1×") { draft.settings.heightFactor = 1 }
+                    Button("Exaggerate · 2×") { draft.settings.heightFactor = 2 }
+                }.buttonStyle(.bordered)
+            } else {
+                TextField("Height factor", value: $draft.settings.heightFactor, format: .number)
+            }
             TextField("Pivot elevation (m)", value: $draft.settings.pivotM, format: .number)
             Toggle("Final quality", isOn: $draft.settings.finalQuality)
             DisclosureGroup("Crop and resource limits") {
+                if draft.settings.target == "model" {
+                    HStack {
+                        Button("Halve width and height") { draft.halveClip() }
+                        Button("Full scene") { draft.settings.clip = draft.catalog.clip }
+                    }.buttonStyle(.bordered)
+                    Text("Portable GLB keeps up to 512,000 native samples. Halving the clip keeps its centre fixed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 TextField("West (m)", value: $draft.settings.clip.minX, format: .number)
                 TextField("South (m)", value: $draft.settings.clip.minY, format: .number)
                 TextField("East (m)", value: $draft.settings.clip.maxX, format: .number)

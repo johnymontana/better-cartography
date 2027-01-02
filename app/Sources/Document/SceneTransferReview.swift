@@ -61,7 +61,11 @@ private struct TransferSheet: View {
             Text("Review transfer").font(.title2.bold())
             Text(profile.name).font(.headline)
             if let plan {
-                Text("Only reviewed terrain samples, colors and water coverage can leave this project. Public credits travel with the output.")
+                if profile.settings.target == "model" {
+                    Text("The GLB includes all slopes inside the clip at \(profile.settings.heightFactor.formatted())× height. Review the terrain rights and each omission. Share credits.json with the model and keep receipt.json private.")
+                } else {
+                    Text("Only reviewed terrain samples, colors and water coverage can leave this project. Public credits travel with the output.")
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(plan.elements.indices, id: \.self) { index in
