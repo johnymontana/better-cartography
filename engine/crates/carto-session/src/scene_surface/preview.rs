@@ -46,13 +46,18 @@ impl SceneSurface {
                 }
             }
             if !view.show_colors {
-                for p in colors.to_mut().chunks_exact_mut(4) {
-                    p[..3].fill(172);
+                for (p, z) in colors.to_mut().chunks_exact_mut(4).zip(values.iter()) {
+                    p.copy_from_slice(if z.is_some() {
+                        &[172, 172, 172, 255]
+                    } else {
+                        &[0; 4]
+                    });
                 }
             }
         }
         let grid = SurfaceGrid {
-            baked: false,
+            baked: self.textures.is_some()
+                && !matches!(pose, PreviewPose::View(view) if !view.show_colors),
             width: self.width,
             height: self.height,
             west_m: self.easting_m,

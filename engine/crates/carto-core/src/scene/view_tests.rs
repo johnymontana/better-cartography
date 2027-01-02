@@ -231,3 +231,59 @@ fn view_identity_locks_stale_revisions_and_incompatible_files_are_checked_before
     duplicate["scenes"].as_array_mut().unwrap().push(copy);
     assert!(Project::from_json(&duplicate.to_string()).is_err());
 }
+
+#[test]
+fn appearance_and_views_require_the_right_reader_through_undo_and_reopen() {
+    use crate::scene_appearance::{SceneAppearance, ScenePalette, SetSceneAppearance};
+
+    let (mut p, scene) = sample();
+    let mut history = History::new();
+    change(
+        &mut p,
+        &mut history,
+        scene.id,
+        ViewEdit::Save {
+            name: "Valley".into(),
+            pose: pose(&scene, 270.),
+        },
+    );
+    let with_view = p.clone();
+    let style = SceneAppearance {
+        palette: ScenePalette::Alpine,
+        shaded: false,
+        water_layer: None,
+        water_visible: false,
+    };
+    let edit = SetSceneAppearance::new(p.scene(scene.id).unwrap(), Some(style));
+    history.execute(&mut p, Box::new(edit)).unwrap();
+    assert_eq!(p.schema_version, 34);
+    assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+    let schema = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+    let value = serde_json::to_value(&p).unwrap();
+    assert!(schema.is_valid(&value));
+    for (pointer, bad) in [
+        ("/schema_version", json!(33)),
+        ("/scenes/0/appearance", json!(null)),
+        ("/scenes/0/appearance/palette", json!("unsupported")),
+    ] {
+        let mut invalid = value.clone();
+        *invalid.pointer_mut(pointer).unwrap() = bad;
+        assert!(!schema.is_valid(&invalid), "{pointer}");
+        assert!(
+            Project::from_json(&invalid.to_string()).is_err(),
+            "{pointer}"
+        );
+    }
+    history.undo(&mut p).unwrap();
+    assert_eq!(p.scenes, with_view.scenes);
+    assert_eq!(p.schema_version, 33);
+    history.redo(&mut p).unwrap();
+    assert_eq!(p.schema_version, 34);
+    assert_eq!(serde_json::to_value(&p.scenes).unwrap(), value["scenes"]);
+
+    let (mut fresh, layer) = prepared();
+    let mut injected = Scene::new(&fresh, layer, "Injected".into(), None, 25_000.).unwrap();
+    injected.appearance = Some(style);
+    assert!(CreateScene::new(injected).apply(&mut fresh).is_err());
+    assert!(fresh.scenes.is_empty());
+}

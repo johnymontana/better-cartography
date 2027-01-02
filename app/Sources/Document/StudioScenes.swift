@@ -203,7 +203,7 @@ struct StudioScenes: View {
                             Spacer()
                         }.padding(.horizontal, 16).padding(.top, 10)
                         if viewing, model.active, scene.sourceCurrent, let catalog = model.catalog {
-                            StudioScenePreview(document: model.document, scene: scene, revision: catalog.revision)
+                            StudioScenePreview(model: model, scene: scene, revision: catalog.revision)
                                 .id("\(scene.sceneId)-\(model.document.engine.documentLifecycleControl().incarnationId())")
                         } else {
                             summary(scene)
@@ -249,6 +249,7 @@ struct StudioScenes: View {
                     .accessibilityElement(children: .contain)
                 }
                 if model.active, scene.sourceCurrent, let catalog = model.catalog {
+                    StudioSurfaceAppearance(model: model, scene: scene)
                     GroupBox {
                         StudioSceneSurface(document: model.document, sceneID: scene.sceneId, revision: catalog.revision)
                             .id("\(scene.sceneId)-\(catalog.revision)")

@@ -54,9 +54,11 @@ pub struct SceneSurface {
     pub northing_m: f64,
     /// None is a physical gap, even when the map's retouch fills it.
     pub heights_m: Vec<Option<f32>>,
-    /// Unassociated sRGB RGBA8 elevation tint. Alpha is the validity mask.
+    /// Unassociated sRGB RGBA8. Styling may hide valid heights.
     pub rgba: Vec<u8>,
     pub valid_count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub textures: Option<crate::scene_appearance::SceneTextures>,
 }
 
 fn window_error() -> SessionError {
@@ -183,6 +185,7 @@ struct Proof {
 }
 
 pub struct SceneSurfaceSnapshot {
+    appearance: Option<crate::scene_appearance::AppearanceCapture>,
     proof: Proof,
     check: TerrainSourceCheck,
     window: SceneWindow,
@@ -286,7 +289,7 @@ impl Session {
         let (window, stride) = lattice(&scene.surface.grid, scene.crop, window)?;
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
         let memory = control
-            .reserve_bytes(bytes + u64::from(window.width) * u64::from(window.height) * 12)?;
+            .reserve_bytes(bytes + u64::from(window.width) * u64::from(window.height) * 25)?;
         if !scene.surface.is_current(&self.project) {
             return Err(problem(
                 "/scene_id",
@@ -295,6 +298,7 @@ impl Session {
             ));
         }
         let datum = datum(scene)?;
+        let appearance = self.capture_scene_appearance(scene, document)?;
         self.terrain_assets.require(&document.managed_files)?;
         let lease = self.terrain_read_guard()?.register(&control)?;
         let cancel = control.clone();
@@ -318,6 +322,7 @@ impl Session {
                 JobTicket::Existing(record) => return Ok(Started::Existing(record)),
             };
         Ok(Started::New(SceneSurfaceSnapshot {
+            appearance,
             proof: Proof {
                 owner: self.agent_document_control(),
                 agent: self.active_agent_run(),
@@ -361,6 +366,7 @@ impl Session {
             }
             // Only stamped file identities here. Native opens, hashing, grid
             // transforms, raster reads and tinting ran on the worker.
+            self.check_scene_appearance(&result)?;
             sources.sources.check_source_revisions(&proof.control)?;
             self.publish_captured_runtime_state(
                 &proof.owner,
@@ -381,7 +387,7 @@ impl SceneSurfaceSnapshot {
         self.job.id()
     }
 
-    pub fn prepare(self) -> Result<PreparedSceneSurface, SessionError> {
+    pub fn prepare(mut self) -> Result<PreparedSceneSurface, SessionError> {
         let control = &self.proof.control;
         self.job
             .start_unless_cancelled(&|| control.check_cancelled().is_err())?;
@@ -397,7 +403,7 @@ impl SceneSurfaceSnapshot {
         })
     }
 
-    fn read(&self) -> Result<(PreparedTerrainSources, SceneSurface), SessionError> {
+    fn read(&mut self) -> Result<(PreparedTerrainSources, SceneSurface), SessionError> {
         let proof = &self.proof;
         let control = &proof.control;
         proof.lease.check()?;
@@ -454,29 +460,32 @@ impl SceneSurfaceSnapshot {
             heights_m.push(height);
             rgba.extend_from_slice(&pixel);
         }
+        let mut result = SceneSurface {
+            textures: None,
+            scene_id: proof.scene.id.to_string(),
+            revision: proof.revision,
+            generation: proof.scene.surface.generation.clone(),
+            grid_crs: grid.crs.to_auth_string(),
+            datum: self.datum.clone(),
+            resolution_m: grid.resolution_m,
+            x: w.x,
+            y: w.y,
+            width: w.width,
+            height: w.height,
+            stride: self.stride,
+            easting_m,
+            northing_m,
+            heights_m,
+            rgba,
+            valid_count,
+        };
+        if let Some(appearance) = self.appearance.take() {
+            self.job.progress("appearance", 0, None);
+            appearance.apply(&mut result, &mut provider, control)?;
+        }
         provider.check_sources()?;
         sources.sources.check_source_revisions(control)?;
-        Ok((
-            sources,
-            SceneSurface {
-                scene_id: proof.scene.id.to_string(),
-                revision: proof.revision,
-                generation: proof.scene.surface.generation.clone(),
-                grid_crs: grid.crs.to_auth_string(),
-                datum: self.datum.clone(),
-                resolution_m: grid.resolution_m,
-                x: w.x,
-                y: w.y,
-                width: w.width,
-                height: w.height,
-                stride: self.stride,
-                easting_m,
-                northing_m,
-                heights_m,
-                rgba,
-                valid_count,
-            },
-        ))
+        Ok((sources, result))
     }
 }
 

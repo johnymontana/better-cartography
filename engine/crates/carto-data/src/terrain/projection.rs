@@ -411,7 +411,7 @@ fn edge_raster(grid: &Crs, source: &Crs, affine: [f64; 6]) -> bool {
         })
 }
 
-fn area(grid: &ProcessingGrid, purpose: Purpose) -> Result<Bbox> {
+fn area(grid: &ProcessingGrid, purpose: Purpose, margin_m: f64) -> Result<Bbox> {
     let mut source = SpatialRef::from_definition(&grid.crs.to_auth_string())
         .map_err(|_| invalid("processing CRS unavailable"))?;
     let mut target = SpatialRef::from_epsg(4326).map_err(|_| invalid("WGS84 unavailable"))?;
@@ -419,7 +419,11 @@ fn area(grid: &ProcessingGrid, purpose: Purpose) -> Result<Bbox> {
     target.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
     let transform = CoordTransform::new(&source, &target)
         .map_err(|_| invalid("processing region cannot be located in WGS84"))?;
-    let extent = grid.extent().map_err(|e| invalid(e.to_string()))?;
+    let mut extent = grid.extent().map_err(|e| invalid(e.to_string()))?;
+    extent.min_x -= margin_m;
+    extent.min_y -= margin_m;
+    extent.max_x += margin_m;
+    extent.max_y += margin_m;
     let mut result = Bbox::new(
         f64::INFINITY,
         f64::INFINITY,
@@ -467,7 +471,7 @@ pub(crate) fn resolve(
 ) -> Result<ResolvedHorizontalOperation> {
     validate_grid(grid)?;
     control.check_cancelled()?;
-    let aoi = area(grid, Purpose::Local)?;
+    let aoi = area(grid, Purpose::Local, 0.)?;
     resolve_in_area(&grid.crs, source, control, aoi, Selection::Terrain).map(|resolved| resolved.0)
 }
 
@@ -482,8 +486,30 @@ pub(super) fn resolve_raster(
     }
     validate_grid(grid)?;
     control.check_cancelled()?;
-    let aoi = area(grid, Purpose::EdgeRaster)?;
+    let aoi = area(grid, Purpose::EdgeRaster, 0.)?;
     resolve_in_area(&grid.crs, source, control, aoi, Selection::Terrain).map(|resolved| resolved.0)
+}
+
+/// Mask rings and their inverse clip must share one static operation. PROJ's
+/// point-wise chooser cannot be serialized where regional grids overlap.
+/// Rank operations covering the entire grid before checking local resources,
+/// so a missing high-accuracy grid never selects a lower-accuracy substitute.
+pub(super) fn resolve_mask(
+    grid: &ProcessingGrid,
+    source: &Crs,
+    control: &TerrainReadControl,
+) -> Result<ResolvedHorizontalOperation> {
+    validate_grid(grid)?;
+    control.check_cancelled()?;
+    resolve_in_area(
+        &grid.crs,
+        source,
+        control,
+        // source_clip_polygon inverse-projects a one-cell halo.
+        area(grid, Purpose::Local, grid.resolution_m)?,
+        Selection::WholeExtent,
+    )
+    .map(|resolved| resolved.0)
 }
 
 pub(super) fn resolve_display(
@@ -497,7 +523,7 @@ pub(super) fn resolve_display(
         &grid.crs,
         map_crs,
         control,
-        area(grid, Purpose::Display)?,
+        area(grid, Purpose::Display, 0.)?,
         Selection::Terrain,
     )
     .map(|resolved| resolved.0)
@@ -1343,6 +1369,47 @@ mod tests {
             resolution_m: 2.0,
             width: 32,
             height: 32,
+        }
+    }
+
+    #[test]
+    fn tetons_water_selects_a_single_offline_operation_or_names_the_missing_grid() {
+        let control = TerrainReadControl::new(128 << 20).unwrap();
+        let grid = ProcessingGrid {
+            crs: Crs::Epsg { code: 26912 },
+            origin: [499_875., 4_866_555.],
+            resolution_m: 240.,
+            width: 169,
+            height: 232,
+        };
+        let source = horizontal(&Crs::Epsg { code: 4326 }).unwrap();
+        let op = match resolve_mask(&grid, &source, &control) {
+            Ok(op) => op,
+            Err(TerrainReadError::InvalidSource(reason))
+                if reason.contains("us_noaa_wyhpgn.tif")
+                    && reason.contains("unavailable offline") =>
+            {
+                return;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(op.grids.len(), 1);
+        assert_eq!(op.grids[0].name, "us_noaa_wyhpgn.tif");
+        assert!(op.pipeline.contains("hgridshift"));
+        assert_eq!(op, resolve_mask(&grid, &source, &control).unwrap());
+        let opened = Projection::open(&op, [0., 1., 0., 0., 0., 1.], &control);
+        if op.proj_version != AUDITED_GRID_PROJ_VERSION {
+            assert!(
+                matches!(opened, Err(TerrainReadError::InvalidSource(reason))
+                if reason.contains("requires audited PROJ"))
+            );
+            return;
+        }
+        let transform = opened.unwrap();
+        for point in [[499_635., 4_866_795.], [540_675., 4_810_635.]] {
+            let source = transform.processing_to_source(point).unwrap();
+            let back = transform.source_to_processing(source).unwrap();
+            assert!((point[0] - back[0]).hypot(point[1] - back[1]) < 0.001);
         }
     }
 

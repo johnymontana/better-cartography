@@ -149,7 +149,7 @@ fn mask_nodes(document: &TerrainDocument) -> impl Iterator<Item = &TerrainNode> 
         .iter()
         .filter(|n| n.operation.output_type() == TerrainValueType::Mask)
 }
-fn request(
+pub(crate) fn request(
     project: &carto_core::Project,
     layer: LayerId,
     filter: Option<String>,
@@ -254,7 +254,7 @@ impl Session {
             })
             .collect())
     }
-    fn mask_version(&self) -> Option<DataVersion> {
+    pub(crate) fn mask_version(&self) -> Option<DataVersion> {
         self.db.as_ref().map(|db| DataVersion {
             database_id: db.id(),
             revision: self.data_revision,

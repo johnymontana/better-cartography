@@ -138,6 +138,7 @@ mod proposal;
 mod recipe;
 mod refresh;
 mod render;
+mod scene_appearance;
 mod scene_view;
 mod service;
 #[cfg(test)]
@@ -166,6 +167,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     changeset::HANDLERS,
     proposal::HANDLERS,
     terrain::HANDLERS,
+    scene_appearance::HANDLERS,
     terrain_scene::HANDLERS,
     scene_view::HANDLERS,
     style::HANDLERS,

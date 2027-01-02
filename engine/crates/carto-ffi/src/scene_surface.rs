@@ -48,10 +48,12 @@ impl SceneSurfaceRead {
         let s = &self.grid;
         let mut rgba = s.rgba.clone();
         if !tint {
-            for pixel in rgba.chunks_exact_mut(4) {
-                if pixel[3] != 0 {
-                    pixel[..3].fill(117);
-                }
+            for (pixel, z) in rgba.chunks_exact_mut(4).zip(&s.heights_m) {
+                pixel.copy_from_slice(if z.is_some() {
+                    &[117, 117, 117, 255]
+                } else {
+                    &[0; 4]
+                });
             }
         }
         SceneCoverage {
