@@ -1,1 +1,0 @@
-The Assistant now checks the visible view, all layers or custom bounds and terrain before exporting a map image. Review the size and destination, then approve the exact file request and inspect the export receipt.

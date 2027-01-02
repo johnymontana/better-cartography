@@ -1,1 +1,0 @@
-- Keep selected feature IDs through attribute sorting, filtering, locating and refresh. Show matching, selected and total counts separately, including selections outside the loaded rows.

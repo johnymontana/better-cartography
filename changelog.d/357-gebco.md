@@ -1,1 +1,0 @@
-Catalog → Elevation can add GEBCO 2026 coastal terrain with ice-surface or sub-ice heights and optional source types. Try the Solent sample offline, inspect the source categories and export the original numeric grid. GEBCO is unsuitable for navigation.

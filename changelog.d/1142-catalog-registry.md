@@ -1,1 +1,0 @@
-- Catalog now separates cached metadata, sample file and export checks. Review signed health bulletins for a bundled source, keep the current version or roll back without changing map layers.

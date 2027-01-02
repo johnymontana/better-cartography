@@ -1,1 +1,0 @@
-Assistant can now continue from a suggested Catalog source once Add to Map confirms the new layer. Compare a proposed design, apply it, review the map and choose a PNG destination. Export still requires approval of the exact request.

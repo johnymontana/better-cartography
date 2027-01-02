@@ -1,1 +1,0 @@
-Request contours in metres or feet from a selected local elevation layer. Review the interval, index frequency, source grid and feature count before adding a single editable layer with distinct line weights.

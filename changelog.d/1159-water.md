@@ -1,1 +1,0 @@
-- Choose USGS monitoring locations and add discharge or gage height for a date range. Water observations retain their station IDs, units, source times and provisional or missing values. Add clipped watersheds, current 3DHP flowlines, wetlands and imagery dates separately. Retired NHD is opt-in.

@@ -1,1 +1,0 @@
-Drawing Board now shows the active scale drawing, its distance from the source and the units used by its anchors. Move an anchor by dragging or in one-point steps, compare with the source and reset just that drawing. A named polygon drawing keeps its edits at its own scales. Geographic exports keep the original coordinates.

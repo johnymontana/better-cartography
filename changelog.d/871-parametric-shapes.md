@@ -1,1 +1,0 @@
-In Layout, drag out a rectangle (M), ellipse (L), polygon, star or line. Hold Shift to constrain the shape or Option to draw from the centre. Edit dimensions and shape parameters in the inspector, then choose Expand to Path to edit individual anchors. Documents containing the new shapes use project schema 20.

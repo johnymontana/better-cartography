@@ -1,1 +1,0 @@
-- Save selected datasets in My Sources or This Project, search and organize references offline, and inspect local files through a read-only Project Folder bookmark. Project reference edits support Undo. Removing a reference leaves original files and imported layers intact.

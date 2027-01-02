@@ -1,1 +1,0 @@
-- Inspect crowded names beside their label class, find pins, and refresh placement after zooming without losing the chosen name. Restore a single class separately from feature overrides.

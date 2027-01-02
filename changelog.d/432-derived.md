@@ -1,1 +1,0 @@
-Extract features by a unique key in View → Geoprocessing → Extract Vector. Preview the result before adding it, then rerun the saved recipe to review changes and check for conflicting manual edits. Adding or replacing a result takes one Undo step.

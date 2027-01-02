@@ -1,1 +1,0 @@
-- Ask the Assistant whether a map works in black and white. Review the current view in grayscale or three local color vision simulations without changing the document (#1111).

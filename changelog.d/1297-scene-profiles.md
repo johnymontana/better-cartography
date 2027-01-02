@@ -1,1 +1,0 @@
-Save scene publishing profiles for a 3D model, page, web presentation or physical relief. Review per-layer transfer, clip, scale and resource settings and see when a saved camera or shoreline requires another review (#1297).

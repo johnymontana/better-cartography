@@ -1,1 +1,0 @@
-The thematic assistant now lists joined fields, previews histograms and named palettes, and saves reusable presets. Bind a preset to a new layer and either keep the original classes and size samples or calculate new ones. Local assistant edits require approval.

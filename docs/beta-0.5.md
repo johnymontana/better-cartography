@@ -1,5 +1,10 @@
 # Beta 0.5 — controlled tester build
 
+> **Superseded as a build, 2027-01-02.** The signed tester build this document planned was not
+> published under this number. The first signed release is
+> [0.6.0-beta.1](releases/0.6.0-beta.1.md); [releasing.md](releasing.md) says how it is made.
+> Milestone 15 still groups tester feedback.
+>
 > **Amended 2026-10-16 (owner):** Beta 0.5 is a **feedback milestone**, not an execution gate.
 > It groups tester feedback and the release epic #733; it does not block M3.1 or any later
 > milestone. Findings arrive on #731; the owner moves fix-now items into the active milestone

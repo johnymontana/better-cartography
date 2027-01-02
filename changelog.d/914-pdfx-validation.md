@@ -1,1 +1,0 @@
-- Prepare the PDF/X-4 press fixtures and record hashed reports from a pinned, licensed callas pdfToolbox installation. Three negative controls check output intent, page boxes and embedded fonts.

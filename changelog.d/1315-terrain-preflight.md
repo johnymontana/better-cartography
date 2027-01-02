@@ -1,1 +1,0 @@
-Save required landmarks on each terrain frame. Drawing Board and Proof Room share preflight findings for visibility, changed sources, rights and print quality. Oblique frames are marked as drafts and excluded from registered page images. Individual plan frames retain their own registration.

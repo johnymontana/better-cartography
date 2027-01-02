@@ -1,1 +1,0 @@
-- Find Landsat 8 and 9 Collection 2 scenes and review the payer before adding a true-colour layer. Public scene search is separate from paid imagery requests. Each layer records the processing edition, USGS credit and pixels kept after quality filtering.

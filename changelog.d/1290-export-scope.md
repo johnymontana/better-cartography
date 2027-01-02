@@ -1,1 +1,0 @@
-- Identify map and page exports in File, show fitted bounds and physical SVG scale, and distinguish drawn features from selected source coordinates in geographic and GPX exports.

@@ -1,1 +1,0 @@
-- Prepare the engine for iOS and iPadOS 27.0. Both targets use linked DuckDB extensions, refuse HTTP requests without a transport, and cancel jobs in process. The deployment check now compares both Apple platforms.

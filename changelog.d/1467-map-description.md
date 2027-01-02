@@ -1,1 +1,0 @@
-Review and edit alternative text and a longer description of a selected map frame in Assistant, including verified comparisons and gaps from supported numeric classifications. The drafts leave the map and files unchanged (#1467).

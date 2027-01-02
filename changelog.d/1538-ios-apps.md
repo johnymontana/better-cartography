@@ -1,1 +1,0 @@
-- Added the first empty library screens for Better Cartography Reader on iPhone and iPad and Better Cartography on iPad. Both build for the iOS 27 simulator (#1538).

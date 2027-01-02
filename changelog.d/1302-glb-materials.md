@@ -1,1 +1,0 @@
-Choose **Relightable** to light a terrain model in Blender, or **Painted** to retain the relief shading from Studio. A Portable GLB can include a separately replaceable lake mask and draped ground routes after transfer review. Its textures travel inside the model. Water and route offsets are for display only.

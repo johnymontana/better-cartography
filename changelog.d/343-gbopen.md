@@ -1,1 +1,0 @@
-- Compare US administrative boundaries by year, source viewpoint and credit. Add full or simplified geoBoundaries gbOpen states and territories, with GADM restrictions shown before download.

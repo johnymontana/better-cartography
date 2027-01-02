@@ -122,17 +122,20 @@ IDs such as W05 are stable cross-references. The dependency column uses those ID
 | [Q05 · #1295](https://github.com/johnymontana/better-cartography/issues/1295) | reach every supported command in the redesigned interface | A03, Q01, Q02, Q03, Q04 | 01–19 · full parity |
 | [Q06 · #1296](https://github.com/johnymontana/better-cartography/issues/1296) | launch only Studio with old preferences and existing documents intact | Q05 | 01, 10, 15 · cutover |
 
-## After Q05
+## What remains
 
-[Q06 · #1296](https://github.com/johnymontana/better-cartography/issues/1296) follows the [Q05 route audit](https://github.com/johnymontana/better-cartography/pull/1440). [Owner acceptance #1218](https://github.com/johnymontana/better-cartography/issues/1218) remains open. The index tracks the live merge state, independent checks and the candidate for acceptance.
+Every slice above is merged. Q05 (the route audit, [#1440](https://github.com/johnymontana/better-cartography/pull/1440)) and Q06 (Studio as the only interface, [#1603](https://github.com/johnymontana/better-cartography/pull/1603)) landed on 2027-01-01. Studio is the app's interface; there is no setting that returns to the earlier one.
 
-1. Start Q06 from current main. The publication workflow [#1438](https://github.com/johnymontana/better-cartography/pull/1438) and field projects [#1439](https://github.com/johnymontana/better-cartography/pull/1439) reached main at `51a9587e5`. The Q05 audit covers main through `400cf1343`, including the guided reviews and Catalog sources recorded in the [current-main delta](studio-routes.md#command-prerequisites-and-native-checks). Compare subsequent changes against the merged audit. Retest changed workflows on the new candidate.
-2. Reconcile new commands and contextual paths against [the route inventory](studio-routes.md#how-to-reconcile) in Q06. A change that adds a menu command adds its inventory row in the same pull request. Check clean and upgraded preferences, saved projects and relaunch in production Debug and Release. Preserve the separate Layout availability setting under D-7. Update in-product Help and current screenshots.
-3. Run the [completion matrix](studio.md#completion) on one final candidate. Isolate fixtures in the combined hosted suite, including repeated elevation input and package names. Run the installed profile separately. The on-device system model reached its context limit before a scoped proposal. Manual publication succeeded and cannot certify the model path. The owner reserved the VoiceOver walkthrough. Keep remaining accessibility, performance, release, offline and print checks explicit on the index.
-4. Leave #1218 open for the owner's decision. Studio implementation does not qualify #913, #914, #390, #391, #509 or #511.
+[Owner acceptance #1218](https://github.com/johnymontana/better-cartography/issues/1218) is the only open issue of milestone 20. These checks belong to it:
+
+1. The [completion matrix](studio.md#completion) on one candidate build.
+2. The VoiceOver walkthrough, which the owner reserved.
+3. An assistant run on the installed local model. The on-device system model reached its context limit before a scoped proposal. Manual publication succeeded and cannot certify the model path.
+
+A change that adds a menu command adds its row to [the route inventory](studio-routes.md#how-to-reconcile) in the same pull request. Studio implementation does not qualify #913, #914, #390, #391, #509 or #511.
 
 ## Adjacent ownership
 
-Studio owns presentation and integration of the capabilities that exist when work begins. Use the implementation in main and check the active [M5.2 index](https://github.com/johnymontana/better-cartography/issues/1091) for the brief, skill handoffs and scenario owners. Coordinate #1093–1097, #1101–1109 and #1135–1137 without copying their planners or changing their issue status. Where a capability still belongs to an unshipped milestone, keep its prerequisite or unavailable state truthful. Record that boundary in Q05. Any new work required for **existing** feature parity remains in scope.
+Studio owns presentation and integration of the capabilities that exist when work begins. Use the implementation in main and check the active [M5.2 index](https://github.com/johnymontana/better-cartography/issues/1091) for the brief, skill handoffs and scenario owners. Coordinate #1093–1097, #1101–1109 and #1135–1137 without copying their planners or changing their issue status. Where a capability still belongs to an unshipped milestone, keep its prerequisite or unavailable state truthful. Any new work required for **existing** feature parity remains in scope.
 
 Keep the separate M5 offline package, independent PDF/X-4 and acceptance items #913, #914, #390 and #391. The M6 agent hardware and latency checks #509 and #511 remain independent. This index authorizes no deployment or releases.

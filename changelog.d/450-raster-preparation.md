@@ -1,1 +1,0 @@
-Crop, mask or reproject local GeoTIFFs from the Raster inspector. Review values and precision, add the prepared layer in one Undo step, check for changed sources and export a verified GeoTIFF to a new file. (#450)

@@ -1,1 +1,0 @@
-- Follow the page, frame and map contents in Layout. Change scale without opening Inspector, and pan or zoom inside a turned frame using its visible edges.

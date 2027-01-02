@@ -1,1 +1,0 @@
-- Preview display projections and inspect measured lengths, source coordinates, grid requirements and terrain status without changing source geometry.

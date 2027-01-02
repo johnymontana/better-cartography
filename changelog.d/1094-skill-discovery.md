@@ -1,1 +1,0 @@
-- Ask Assistant for a suitable projection or a styling suggestion in everyday language. Quoted layer names and simple visibility edits skip unrelated playbooks (#1094).

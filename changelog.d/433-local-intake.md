@@ -1,1 +1,0 @@
-Inspect local map data before importing. Choose sublayers, fields, conversions and missing coordinate systems, then add a group of tables in one Undo step. Review GeoTIFF bands and georeferencing before linking the original.

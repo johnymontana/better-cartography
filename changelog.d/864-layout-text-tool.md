@@ -1,1 +1,0 @@
-- Type and edit page text directly in Layout. Click with the Text tool for a title, drag for a text box, or double-click existing text to edit it with native selection and input methods. Escape accepts the session as one Undo step.

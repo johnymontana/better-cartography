@@ -1,1 +1,0 @@
-Review terrain labels on the Drawing Board. Place and pin upright lettering, adjust a leader and approve its visible anchor separately for each frame. Hidden or changed features keep the saved wording for review.

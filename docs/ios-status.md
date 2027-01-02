@@ -5,39 +5,45 @@
 universal app that opens a *published map*: a self-contained baked file written by the Mac or
 iPad app. It does not link the engine. **Better Cartography** for iPad is an authoring app on
 the same Rust engine as the Mac app, at full parity with it, delivered in phases. The owner
-decided both on 2026-12-31 and handed implementation to a coding agent that runs on the owner's
-Mac. This file is written for that agent.
+decided both on 2026-12-31.
 
 Read [AGENTS.md](../AGENTS.md) first, then this file, then
 [ADR 0019](adr/0019-iphone-reader-and-ipad-authoring.md) and
 [the roadmap](design/ios-roadmap.md). The execution index is
 [#1500](https://github.com/johnymontana/better-cartography/issues/1500).
-[The handover of 2026-12-31](handover-2026-12-31.md) covers the other streams and the
-development Mac.
+[development-mac.md](development-mac.md) describes the owner's Mac.
 
 GitHub issues and pull requests are the source of truth. This file records what the owner
 decided, what the engine-on-iOS proof reported, what it did not show and what waits for the
 owner. Nothing below is claimed beyond what was run, and a result that only the proof's own
 notes report is labelled as such.
 
-**Update, 2027-01-01.** The records merged in [#1503](https://github.com/johnymontana/better-cartography/pull/1503).
-Draft [#1501](https://github.com/johnymontana/better-cartography/pull/1501) remains on
-`ios/engine-spike` at `9295ceaa6`. It contains the native builds, linked DuckDB spatial,
-engine and packaging changes, and a test host with a scripted tour, save and reopen.
-F 03 to F 06 and F 08 take those parts separately. The original runs below are reported
-as of the handover. They have no device or production verification.
+## State on 2027-01-02
 
-A separate **simulator only** rerun of that commit reproduced both sample tours and save
-round trips on iOS 26.5. The Mac CLI opened both outputs. The simulator data and session
-suites still had failures. This remains stopgap evidence under PL-50. The development
-Mac now also has the iOS 27.3 simulator runtime (`24C64`).
+Nobody can use either app yet. Both launch in the iOS 27 simulator as empty shells. Nothing has
+run on a device, and no engine library for iOS is built from main.
+
+| Track | On main | Next |
+|---|---|---|
+| Foundation | F 01 records (#1532), F 02 CI classification (#1533), F 03 iOS type-check and linked DuckDB support (#1534), F 04 iOS 27 native prefix with GDAL 3.13.1, PROJ 9.8.1 and GEOS (#1535), F 07 both app shells (#1538), F 09 resource profiles and terrain without the assistant (#1540) | F 05, DuckDB with spatial for iOS, which waits for the owner's answer on #1510; then F 06 packaging and F 08 engine tests in the simulator |
+| Publish and Reader | R 01 to R 05 (#1543 to #1547): the format decision, runnable concept boards, size and registration measurements, and format 1.0 with `carto publish` and `carto field` commands that write, inspect and render conformance files; R 06 (#1548): Reader profiles with a rights and size check | the published-map writer for real maps, then the Mac's Publish UI |
+| iPad authoring | P 01 safety map (#1563), P 02 concept boards (#1564), P 04 shared edit, Undo and save core (#1566), P 07 package compatibility check (#1569) | P 06 waits for the owner's answer on #1514; the sync test waits for signing and devices |
+
+**The proof is still worth keeping.** Draft
+[#1501](https://github.com/johnymontana/better-cartography/pull/1501) on `ios/engine-spike` is
+evidence and is not merged as it stands. F 03 and F 04 took their parts from it; F 05, F 06 and
+F 08 still will. A rerun of it on 2027-01-01, in the simulator only, reproduced both sample tours
+and save round trips on iOS 26.5. The Mac CLI opened both outputs. Its data and session suites
+still had failures.
 
 **Format 1.0, 2027-01-01.** The owner [confirmed both file types and froze the format](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503).
 The [published-map contract](design/published-map.md) records the layouts and compatibility
 rules. For the original zoom requirement below, the default keeps type and linework sharp
 through 4× on a 3× phone and shows the 8× limit. Reader verification remains separate.
 
-## State on 2026-12-31
+## State at the handover of 2026-12-31
+
+Kept for the detail on the proof. The table above is the current state.
 
 | | State |
 |---|---|
@@ -340,15 +346,13 @@ recopied on every launch, ad-hoc signing with no team.
 
 ## What is ready next
 
-In the order that unblocks the most. Slice ids, dependencies and acceptance are in
-[the roadmap](design/ios-roadmap.md); this list gives only the order and what "done" looks
-like. Two paths are independent: the published map and the Reader need no engine on iOS; the
-iPad app needs it.
+Pick `agent-ready` issues of milestone 22 whose dependencies are closed, in the order of
+[the roadmap](design/ios-roadmap.md). The list below is the longer order, with what "done" means.
+Two paths are independent: the published map and the Reader need no engine on iOS; the iPad app
+needs it. Steps 1 and 2 are done.
 
-1. **Records.** #1503 is on main and #1500 lists the filed slices. P 01 maps the
-   document-safety tasks from #86. The owner handles the GitHub records for superseding
-   #86 and waiving #420.
-2. **Design package.** Runnable SwiftUI concept apps for the Reader and the iPad app in
+1. **Records.** Done.
+2. **Design package.** Done for the first boards. Runnable SwiftUI concept apps for the Reader and the iPad app in
    `design/ios-v1`, with `--demo <state>` states and captured boards, by the method of
    `design/native-v0.2` and `design/studio-v1`. Done when every Reader screen and every P1
    iPad board exists, so that each UI pull request can name its board (RD-31, PD-37).
@@ -445,13 +449,12 @@ device install, the sync test run and the first TestFlight build.
 
 ## Working on the owner's development Mac for iOS
 
-[The handover of 2026-12-31](handover-2026-12-31.md#working-on-the-owners-development-mac)
-describes the machine: git over HTTPS, the private PROJ 9.8.1 copy for host tests, local CI,
+[development-mac.md](development-mac.md) describes the machine: git over HTTPS, the private PROJ 9.8.1 copy for host tests, local CI,
 worktrees and disk, and other work in the same checkout. All of it applies here. What iOS adds:
 
-**Xcode and runtimes.** Xcode 27.3 with the iOS 27.3 SDK. On 2026-12-31 the only simulator
-runtime installed was iOS 26.5. A binary with a 27.0 minimum builds for
-`generic/platform=iOS Simulator` but cannot launch there. Download the iOS 27 runtime with
+**Xcode and runtimes.** Xcode 27.3 with the iOS 27.3 SDK and its simulator runtime, installed on
+2027-01-01 beside iOS 26.5. A binary with a 27.0 minimum builds for
+`generic/platform=iOS Simulator` but cannot launch on 26.5. On another Mac, download the iOS 27 runtime with
 `xcodebuild -downloadPlatform iOS` and confirm with `xcrun simctl list runtimes` before
 raising any minimum. Raising it means changing every place `scripts/check-deployment-target.sh`
 lists, and the native prefix (`IOS_DEPLOYMENT_TARGET`, not exercised above 26.0).
@@ -495,8 +498,8 @@ its own device and never shut down one you did not boot.
 `CODE_SIGNING_ALLOWED=NO` the host app's Swift compiles for a device; it does not link, because
 no device engine library has been built.
 
-**Two PROJ versions are in play on this Mac.** Host tests need the audited 9.8.1 (see the
-handover). Homebrew has 9.9.0, and the proof's iOS prefix follows Homebrew. A sample's relief
+**Two PROJ versions are in play on this Mac.** Host tests need the audited 9.8.1 (see
+[development-mac.md](development-mac.md)). Homebrew has 9.9.0, and the proof's iOS prefix follows Homebrew. A sample's relief
 opens only on the version that prepared it, so check which PROJ made a sample before reading a
 missing relief as an iOS fault.
 
@@ -568,47 +571,3 @@ missing relief as an iOS fault.
 - **Build products in a checkout you do not own can vanish.** The main checkout's `app/build`,
   which held the sample the proof staged from, was gone partway through the proof. Stage from
   a copy inside your own worktree.
-
-## Kickoff prompt
-
-To paste into a new coding-agent session started in this repository. It only points at the
-records: this file and the issues hold the facts, and GitHub is the source of truth where they
-differ.
-
-```text
-You are taking over the iOS apps work (milestone 22, "iOS apps — Reader and iPad authoring")
-in this repository.
-
-Read, in this order: AGENTS.md (the process rules and the iOS paragraph under "Product design
-and UX references"); docs/ios-status.md in full; issue #1500 (the index);
-docs/adr/0019-iphone-reader-and-ipad-authoring.md; docs/design/ios-roadmap.md for the order.
-Read docs/design/ios.md and docs/design/published-map.md when a slice cites them.
-
-The owner's decisions are fixed and listed in docs/ios-status.md and on #1500: do not reopen
-them. Decisions still open are issues titled "[iOS OD nn]" and belong to the owner: a slice
-that names one under "Depends on" waits for it, and you do not answer it yourself.
-
-Do these in order:
-1. Confirm the state and report it before changing anything: the records are on main; draft
-   pull request #1501 (branch ios/engine-spike) holds the engine-on-iOS proof. Its results
-   are reported by its own notes and were not independently verified. Re-run the reproduce
-   steps in docs/ios-status.md and say what passes and what does not.
-2. Install the iOS 27 simulator runtime (xcodebuild -downloadPlatform iOS, about 8 GB; check
-   free disk first). Both apps require 27.0; the proof targets 26.0 only as a stopgap.
-3. Work the foundation track first ("[iOS F nn]"), starting from the proof in #1501 rather
-   than repeating it. Then pick agent-ready issues of milestone 22 whose dependencies are
-   closed, in the roadmap's order. One issue, one branch, one pull request.
-
-Rules:
-- The standing process rules in AGENTS.md apply: one correctness review per pull request,
-  then the approved label, then the merge gate. Nothing here extends to releases, signing,
-  pricing or the App Store: those are the owner's.
-- No signing identity is installed. Accept work in the simulator, put the click path and a
-  screenshot in the pull request and write "simulator only". Issues labelled needs-human stay
-  open for the owner.
-- Local-only inference and truthful reporting are mandatory. State what you ran and what it
-  printed; a result you did not run is "reported", not "verified".
-- On this Mac: git over HTTPS, worktrees under .claude/worktrees, and never delete or modify
-  another session's worktree or build folders (docs/ios-status.md, "Working on the owner's
-  development Mac for iOS").
-```

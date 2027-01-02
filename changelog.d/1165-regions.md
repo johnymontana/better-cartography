@@ -1,1 +1,0 @@
-- Explore six regional sources by local name, inspect distribution and credit, and add a reviewed excerpt, survey or locally selected file.

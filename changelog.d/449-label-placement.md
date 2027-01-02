@@ -1,1 +1,0 @@
-Inspect hidden, clipped and crowded labels, select or reset a feature, and check map frames in preflight. Style labels with fallback names, duplicate suppression and fitted route shields or callouts (#449).

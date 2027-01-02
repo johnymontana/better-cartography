@@ -1,1 +1,0 @@
-- Catalog pins Overture Places, Buildings and Transportation to 2026-12-16.0. The Assistant and Source inspector explain when a saved release was retired and offer a comparison before refresh. Existing local layers keep their data and credits.

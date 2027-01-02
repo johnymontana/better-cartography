@@ -1,1 +1,0 @@
-The Assistant can suggest paired Detail and Overview scale ranges for a polygon layer, convert a paper tolerance to projected metres and open a shared-boundary preview before applying each representation.

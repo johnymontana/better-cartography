@@ -1,1 +1,0 @@
-- Review each 3D layer’s transfer, rights, public credit and site privacy in Studio or the CLI. A changed input requires a fresh review (#1299).

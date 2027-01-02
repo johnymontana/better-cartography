@@ -1,1 +1,0 @@
-Prepare a projected vector layer in View → Geoprocessing. Filter, merge, clip, intersect, subtract or dissolve features with explicit field summaries. Review output fields and parent keys before adding a layer or replacing a saved result.

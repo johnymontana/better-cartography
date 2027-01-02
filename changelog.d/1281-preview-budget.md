@@ -1,1 +1,0 @@
-Studio keeps the newest camera position during a drag and limits concurrent 3D previews. When you stop moving, a closer view can show original terrain samples while retaining the surrounding hills. Studio, the CLI and local preview reports distinguish the spacing of a detailed area from the surrounding overview (#1281).

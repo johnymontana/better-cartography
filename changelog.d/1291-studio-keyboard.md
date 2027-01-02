@@ -1,1 +1,0 @@
-- Find a visible label with F in the Labels tool. Search by name, layer or feature ID. Tab to the list, use the arrow keys and press Return to select. Return again edits placement. In Proof Room, enter an exact position from Region or use ⌥⌘J to locate a finding and return.

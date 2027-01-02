@@ -1,1 +1,0 @@
-Save multiple named 3D views with independent cameras, crops and color visibility. Recall a view, choose a Reset Camera destination, preview affected references and lock or restore individual views (#1278).
