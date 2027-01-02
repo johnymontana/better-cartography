@@ -9,6 +9,11 @@ use crate::{open_cli_session, parse_extent, save_cli_session};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SceneAction {
+    /// Review terrain dependencies, duplicate and safely remove scenes and views.
+    Links {
+        #[command(subcommand)]
+        action: crate::scene_links::LinkAction,
+    },
     /// Save, recall and manage independent camera views.
     View {
         #[command(subcommand)]
@@ -176,6 +181,7 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             println!("{}", serde_json::to_string(&surface)?);
             return Ok(());
         }
+        SceneAction::Links { action } => return crate::scene_links::run(action, events),
         SceneAction::View { action } => return crate::scene_view::run(action, events),
         SceneAction::GetAppearance { package, scene_id } => {
             let session = open_cli_session(&package)?;

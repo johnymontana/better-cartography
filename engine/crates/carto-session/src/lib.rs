@@ -65,6 +65,7 @@ pub mod policy;
 pub mod profile;
 pub mod raster_prepare;
 pub mod scene_appearance;
+pub mod scene_links;
 pub mod scene_surface;
 pub mod scene_view;
 pub mod terrain;

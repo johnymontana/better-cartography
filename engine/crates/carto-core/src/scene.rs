@@ -2,6 +2,8 @@
 //! particular generation of prepared elevation belongs here. No rendered
 //! tiles, page coordinates, credentials or external file paths are copied.
 
+pub mod links;
+
 use std::collections::BTreeSet;
 use std::{fmt, str::FromStr};
 
@@ -239,6 +241,7 @@ impl Scene {
         style_scale_denominator: f64,
     ) -> Result<Self, String> {
         check_lock(project, layer)?;
+        links::distinct_name(project, None, &name)?;
         let surface = SurfaceBinding::from_layer(project, layer)?;
         let scene = Self {
             id: SceneId::new(),
@@ -332,6 +335,7 @@ impl Command for CreateScene {
     }
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         let scene = &self.0;
+        links::distinct_name(project, None, &scene.name).map_err(CommandError::Other)?;
         scene.validate().map_err(CommandError::Other)?;
         check_lock(project, scene.surface.layer).map_err(CommandError::Other)?;
         if project.scene(scene.id).is_some() {
@@ -402,6 +406,7 @@ impl Command for RenameScene {
     }
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
         validate_scene_name(&self.name).map_err(CommandError::Other)?;
+        links::distinct_name(project, Some(self.id), &self.name).map_err(CommandError::Other)?;
         let scene = self.scene(project)?;
         if self.name == scene.name {
             return Err(CommandError::Other(
@@ -438,3 +443,6 @@ mod tests;
 
 #[cfg(test)]
 mod view_tests;
+
+#[cfg(test)]
+mod links_tests;
