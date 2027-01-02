@@ -262,7 +262,7 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             };
             let frame = session.preview_terrain_scene(&scene_id, pose, expected_revision)?;
             eprintln!(
-                "Draft preview · {} · {} triangles · {} m spacing · {} µs render · {} reserved bytes",
+                "Draft preview · {} · {} triangles · {} m spacing · {} µs render · {} bytes for frame and solve, excluding presentation",
                 frame.image.backend(),
                 frame.image.triangles(),
                 frame.image.spacing_m,

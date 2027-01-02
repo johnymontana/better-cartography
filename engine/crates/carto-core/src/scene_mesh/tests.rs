@@ -590,3 +590,27 @@ fn invalid_or_cancelled_tiles_never_return_a_partial_plate() {
     );
     assert!(tile.unwrap_err().contains("cancelled"));
 }
+
+#[test]
+fn completed_preview_rejects_mismatched_planes_and_impossible_pick_states() {
+    let build = |depth: Vec<f64>, ids: Vec<u32>| {
+        ResolvedSurface::from_preview(
+            camera(),
+            2,
+            1,
+            2,
+            vec![0; 8],
+            ids.into_iter().zip(depth),
+            || false,
+        )
+    };
+    let valid = build(vec![0., f64::INFINITY], vec![1, u32::MAX]).unwrap();
+    assert_eq!(valid.dimensions(), [2, 1]);
+    assert_eq!(valid.pick(0, 0).unwrap().triangle_id, 1);
+    assert!(valid.pick(1, 0).is_none());
+    assert!(build(vec![0.], vec![0, 1]).is_err());
+    assert!(build(vec![0., 0.], vec![0]).is_err());
+    assert!(build(vec![0., 0.], vec![0, u32::MAX]).is_err());
+    assert!(build(vec![f64::NAN, 0.], vec![0, 1]).is_err());
+    assert!(build(vec![0., f64::INFINITY], vec![0, 1]).is_err());
+}

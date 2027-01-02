@@ -87,7 +87,7 @@ fn stop_and_stale_promotion_leave_no_output_and_retry_is_independent() {
     assert!(capture(&s, &stop).is_err());
     let stop = read_control();
     let trial = capture(&s, &stop).unwrap();
-    let pending = trial.prepare_with(&path, 0, serde_json::json!([]), |_, _, control| {
+    let pending = trial.prepare_with(&path, 0, serde_json::json!([]), |_, _, control, _| {
         control.cancel();
         Ok(vec![("measurement.json", vec![1])])
     });
@@ -138,6 +138,35 @@ fn stop_and_stale_promotion_leave_no_output_and_retry_is_independent() {
 }
 
 #[test]
+fn constrained_probe_budget_releases_the_surface_before_retry() {
+    let (temp, s, scene, profile) = fixture();
+    let path = temp.path().join("trial");
+    // Inject a small per-job limit. Do not consume physical memory or alter
+    // the budget shared with other tests and interactive documents.
+    let control = TerrainReadControl::new(64 << 20).unwrap();
+    let capture = || {
+        s.capture_scene_build(&scene, &profile, s.revision(), control.clone())
+            .unwrap()
+    };
+    let blocked = capture().prepare_with(&path, 112 << 20, json!([]), |_, _, _, _| {
+        panic!("the writer must not run without its full reservation")
+    });
+    assert!(matches!(
+        blocked,
+        Err(SessionError::Terrain(
+            carto_terrain::TerrainReadError::BudgetExceeded { .. }
+        ))
+    ));
+    assert!(control.peak_bytes() > 0);
+    assert_eq!(control.used_bytes(), 0);
+    assert!(!path.exists());
+    let retry = capture().prepare(&path).unwrap();
+    s.finish_scene_build(retry).unwrap().publish().unwrap();
+    assert_eq!(control.used_bytes(), 0);
+    verify_scene_build(&path).unwrap();
+}
+
+#[test]
 fn unexpected_names_overrun_and_late_destination_cannot_replace_work() {
     let (temp, s, scene, profile) = fixture();
     let path = temp.path().join("trial");
@@ -151,7 +180,7 @@ fn unexpected_names_overrun_and_late_destination_cannot_replace_work() {
     ] {
         assert!(
             capture()
-                .prepare_with(&path, 0, serde_json::json!([]), |_, _, _| Ok(files))
+                .prepare_with(&path, 0, serde_json::json!([]), |_, _, _, _| Ok(files))
                 .is_err()
         );
         assert!(!path.exists());

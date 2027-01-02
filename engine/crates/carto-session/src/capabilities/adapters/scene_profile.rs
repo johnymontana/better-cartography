@@ -61,6 +61,7 @@ mod tests {
             panic!("{result:?}")
         };
         let id = result["profile_id"].as_str().unwrap();
+        s.take_change_events();
         assert!(matches!(s.invoke(add), Outcome::StaleRevision { .. }));
         let catalog = s.scene_profiles(&scene).unwrap();
         assert!(!catalog.profiles[0].stale);

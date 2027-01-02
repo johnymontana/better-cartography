@@ -288,6 +288,63 @@ pub struct ResolvedSurface {
 }
 
 impl ResolvedSurface {
+    pub fn dimensions(&self) -> [u32; 2] {
+        [self.width, self.height]
+    }
+
+    /// Attach a completed, bounded preview to its own inverse projection.
+    /// Gaps use the same depth and primitive sentinels as the reference.
+    pub fn from_preview(
+        camera: SceneCamera,
+        width: u32,
+        height: u32,
+        triangles: u32,
+        rgba: Vec<u8>,
+        mut hits: impl ExactSizeIterator<Item = (u32, f64)>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self, String> {
+        validate_view(width, height)?;
+        let projection = Projection::new(camera, width, height)?;
+        let count = (width * height) as usize;
+        let max_faces = 2 * (MAX_GRID_SIDE - 1).pow(2);
+        if hits.len() != count || rgba.len() != 4 * count || !(1..=max_faces).contains(&triangles) {
+            return Err("Invalid terrain preview buffers.".into());
+        }
+        // Validate each entry as it leaves device storage. A separate scan of
+        // both pick arrays would touch another 24 MiB for each HD frame.
+        let mut depth = Vec::with_capacity(count);
+        let mut ids = Vec::with_capacity(count);
+        for index in 0..count {
+            if index.is_multiple_of(16384) && cancelled() {
+                return Err("Scene preview cancelled.".into());
+            }
+            let (id, z) = hits.next().ok_or("Incomplete terrain pick map.")?;
+            if id == u32::MAX - 1 {
+                return Err("A near-edge-on face requires higher depth precision.".into());
+            }
+            let valid = if id == u32::MAX {
+                z == f64::INFINITY
+            } else {
+                id < max_faces && z.is_finite()
+            };
+            if !valid {
+                return Err("Invalid terrain preview hit.".into());
+            }
+            ids.push(id);
+            depth.push(z);
+        }
+        Ok(Self {
+            projection,
+            origin: [0, 0],
+            width,
+            height,
+            depth,
+            ids,
+            triangles,
+            rgba,
+        })
+    }
+
     pub fn pick(&self, x: u32, y: u32) -> Option<SceneHit> {
         if x >= self.width || y >= self.height {
             return None;

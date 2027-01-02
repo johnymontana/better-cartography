@@ -5,6 +5,29 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioSceneTests {
+    @Test func aHiddenMapDoesNotRequestADrawableDuringSceneWork() {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let view = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 200), device: nil)
+        let parent = NSView(frame: view.frame)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = parent
+        defer { window.contentView = nil }
+        parent.addSubview(view)
+        let renderer = MapCanvasRenderer(engine: document.engine, queue: nil, extent: document.state.extent)
+        var attempts = 0
+        renderer.onFailure = { _ in attempts += 1 }
+        parent.isHidden = true
+        renderer.draw(in: view)
+        #expect(attempts == 0)
+        view.needsDisplay = false
+        parent.isHidden = false
+        #expect(view.needsDisplay)
+        renderer.draw(in: view)
+        #expect(attempts == 1)
+    }
+
     @Test func cameraMailboxReplacesPendingWorkAndStopClearsIt() async {
         let lane = ScenePreviewQueue()
         var completed: [Int] = []
