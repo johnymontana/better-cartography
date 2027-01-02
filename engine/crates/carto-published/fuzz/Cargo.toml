@@ -1,0 +1,23 @@
+[package]
+name = "carto-published-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+carto-published = { path = ".." }
+libfuzzer-sys = "0.4"
+tempfile = "3"
+
+[[bin]]
+name = "reader"
+path = "fuzz_targets/reader.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
