@@ -52,8 +52,15 @@ def current_outputs() -> bool:
 def verify_inputs(fetch) -> None:
     # Content and raster metadata are checked, rather than qualifying the
     # installed GDAL version. Any different derived bytes fail closed.
-    fetch.verify_dem(fetch.manifest()["dem"], INPUTS)
-    fetch.check_committed(json.loads(fetch.DERIVED.read_text()))
+    # A release build points GDAL_DATA and PROJ_DATA at the app's own data,
+    # which the command-line tools used here cannot read if their PROJ is newer.
+    release_data = {name: os.environ.pop(name) for name in ("GDAL_DATA", "PROJ_DATA")
+                    if name in os.environ}
+    try:
+        fetch.verify_dem(fetch.manifest()["dem"], INPUTS)
+        fetch.check_committed(json.loads(fetch.DERIVED.read_text()))
+    finally:
+        os.environ.update(release_data)
 
 
 def fetch_inputs(fetch) -> None:
