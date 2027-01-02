@@ -101,7 +101,10 @@ struct MapDocumentSaveLifecycleTests {
             done()
             released = true
         }
-        let deadline = ContinuousClock.now + .seconds(3)
+        // A loaded runner has taken 3.4 s for one save. Giving up early closes the
+        // document in mid-save, and AppKit then withholds every later menu action
+        // in this process, failing unrelated suites.
+        let deadline = ContinuousClock.now + .seconds(40)
         while !released && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }

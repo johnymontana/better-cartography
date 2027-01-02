@@ -373,7 +373,7 @@ struct DocumentPackageIOTests {
         document.autosave(withDelegate: delegate,
                           didAutosave: #selector(CloseApprovalProbe.document(_:shouldClose:contextInfo:)),
                           contextInfo: nil)
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(40)
         while result == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(result == true, "Timer/delegate autosave must finish successfully")
         #expect(delegate.callbacks == 1)
@@ -444,7 +444,7 @@ struct DocumentPackageIOTests {
             finish()
             setupReleased = true
         }
-        let setupDeadline = ContinuousClock.now + .seconds(3)
+        let setupDeadline = ContinuousClock.now + .seconds(40)
         while !setupReleased && ContinuousClock.now < setupDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -712,7 +712,7 @@ struct DocumentPackageIOTests {
         document.autosave(withDelegate: delegate,
                           didAutosave: #selector(CloseApprovalProbe.document(_:shouldClose:contextInfo:)),
                           contextInfo: context)
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(40)
         while result == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -762,7 +762,7 @@ struct DocumentPackageIOTests {
             }
             // save(_:) has no public completion. Check its real AppKit queue
             // with a bounded deadline so a retained activity fails, not hangs.
-            let deadline = ContinuousClock.now + .seconds(3)
+            let deadline = ContinuousClock.now + .seconds(40)
             while !activityReleased && ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -779,7 +779,7 @@ struct DocumentPackageIOTests {
                 done()
                 activityReleased = true
             }
-            let undoDeadline = ContinuousClock.now + .seconds(3)
+            let undoDeadline = ContinuousClock.now + .seconds(40)
             while !activityReleased && ContinuousClock.now < undoDeadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -832,7 +832,7 @@ struct DocumentPackageIOTests {
             document.save(to: package, ofType: type, for: .saveOperation,
                           delegate: delegate, didSave: selector, contextInfo: context)
         }
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(40)
         while result.callbacks == 0 && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -848,7 +848,7 @@ struct DocumentPackageIOTests {
             done()
             activityReleased = true
         }
-        let releaseDeadline = ContinuousClock.now + .seconds(3)
+        let releaseDeadline = ContinuousClock.now + .seconds(40)
         while !activityReleased && ContinuousClock.now < releaseDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1484,7 +1484,7 @@ struct DocumentPackageIOTests {
     }
 
     private func waitForCapture(_ document: PackageProbeDocument) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(40)
         while !document.probe.captureIsHeld && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1493,7 +1493,7 @@ struct DocumentPackageIOTests {
 
     private func finishUndoEvent(_ document: PackageProbeDocument) async throws {
         let undo = try #require(document.undoManager)
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(40)
         while undo.groupingLevel != 0 && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1509,7 +1509,7 @@ struct DocumentPackageIOTests {
             finish()
             released = true
         }
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(40)
         while !released && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1517,7 +1517,7 @@ struct DocumentPackageIOTests {
     }
 
     private func waitForCompletion(_ result: PackageSaveCompletionProbe) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(40)
         while result.callbacks == 0 && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
