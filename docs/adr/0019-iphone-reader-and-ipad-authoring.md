@@ -399,13 +399,13 @@ only after it is repeated on the iOS 27 runtime at a 27.0 minimum with the pinne
 
 ## Open owner decisions
 
-Each stays open; the recommendation is the design's.
+These questions were open on 2026-12-31. Dated decisions supersede the recommendations.
 
 Published map and Reader:
 
-1. Accept requirement 2(a) as "sharp to a stated depth": by default sharp to 4x magnification on
-   a 3x phone, stopping at 8x, with relief limited by the DEM. Recommendation: accept in writing
-   before reader feature slices; any-zoom sharpness comes with the vector plane.
+1. **Decided 2027-01-01.** For requirement 2(a), the [format 1.0 default](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503)
+   keeps type and linework sharp through 4× on a 3× phone and shows the 8× zoom limit.
+   Relief detail depends on the elevation data and engine limits.
 2. Which rights classes gate a published map, and whether a credit line the Reader draws
    permanently on view sheets counts as visible attribution. Recommendation: `Printing(credits)`
    for pixels the engine renders, `Redistribution` for attribute values, titles and label strings,
@@ -417,9 +417,8 @@ Published map and Reader:
    sample; nothing made from restricted sources.
 5. The wording that the position dot is an aid and not a navigation instrument. Recommendation:
    one plain sentence on the Position sheet and in the store text.
-6. Confirm `.bcmap` (`com.bettercartography.bcmap`) and `.bcfield`
-   (`com.bettercartography.bcfield`). Recommendation: confirm before the format freeze; they
-   cannot change after the first release.
+6. **Decided 2027-01-01.** The owner confirmed `.bcmap` (`com.bettercartography.bcmap`) and
+   `.bcfield` (`com.bettercartography.bcfield`) and [froze format 1.0](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503).
 7. Advisory-only onward sharing, and an author-typed return hint in the file. Recommendation:
    accept both.
 8. The default opener of a published map on an iPad with both apps. Recommendation: the Reader.
@@ -478,8 +477,8 @@ None of it blocks simulator work. All of it blocks device installs, the sync tes
   to #407.
 - Dates, or any change to the Mac 1.0 sequence and its gates.
 - Which GDAL and PROJ DuckDB spatial uses on iOS (PL-D9). Evidence decides it.
-- The numeric defaults of format 1.0: densities, codec thresholds, parity tolerances. They are
-  fixed from measurements before the format freeze.
+- The [published-map contract](../design/published-map.md) sets the format 1.0 densities,
+  codec thresholds and parity tolerances from the Mac measurements.
 - The vector plane. It needs an amendment to this ADR.
 - The scope of P2 to P4 beyond the phase list. Their issues are filed when the previous phase's
   gate closes.

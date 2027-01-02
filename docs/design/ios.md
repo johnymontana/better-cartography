@@ -1503,19 +1503,19 @@ the proof gives stopgap results for SP-1 and for one arrangement of SP-2 (*Evide
 
 ## Open owner decisions
 
-Each is open. The recommendation is the design's. The numbers are those of
+Dated decisions supersede the original recommendations. The numbers are those of
 [ADR 0019](../adr/0019-iphone-reader-and-ipad-authoring.md) and
 [docs/ios-status.md](../ios-status.md): 1 to 8 published map and Reader, 9 to 20 iPad, 21 to 25
 platform.
 
 | # | Question | Recommendation |
 | --- | --- | --- |
-| 1 | Reader: does "sharp to a stated depth" (sharp to 4x on a 3x phone by default, maximum 8x, relief limited by the DEM and engine caps) meet requirement (a) in the first release, with any-zoom sharpness later through an optional vector plane? | Accept in writing. Alternatives: a default of 18 px per unit (sharp to 6x, about 2.25 times the bytes), or wait for the vector plane, which depends on the foundation track |
+| 1 | Reader zoom | [Decided 2027-01-01](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503). The default keeps type and linework sharp through 4× on a 3× phone. Show the 8× limit. Relief detail depends on the elevation data and engine limits. |
 | 2 | Reader: which data-rights classes gate a published map, and does a credit line drawn permanently by the Reader on view sheets count as visible attribution? | `Printing(credits)` for pixels the engine renders from data; `Redistribution` for attribute values, titles and label strings; both for a tile service's own pixels; accept the reader-drawn line. Confirm with counsel before the gate is final |
 | 3 | Reader: which cut lines apply to the first App Store release: ladder view sheets in the publish UI, photos on notes, GPX export from the Reader? | Hold ladder sheets in the UI until S1 shows acceptable sizes; include photos only if the field-data work is on schedule; leave GPX export to 1.1 |
 | 4 | Reader: which sample maps are bundled, and are their rights cleared? | A Natural Earth world map and the Tetons sample; nothing from restricted sources |
 | 5 | Reader: what wording says the dot is an aid and not a navigation instrument? | One plain sentence on the Position sheet and in the App Store description |
-| 6 | Reader: confirm `.bcmap` (`com.bettercartography.bcmap`) and `.bcfield` (`com.bettercartography.bcfield`) | Confirm. They cannot change after the first release without orphaning files |
+| 6 | Reader file types and format | [Decided 2027-01-01](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503). The owner confirmed both extensions and type identifiers and froze [format 1.0](published-map.md). |
 | 7 | Reader: is advisory-only onward sharing acceptable, and may the file carry an author-typed return hint? | Accept both |
 | 8 | Default opener of a published map on an iPad with both apps | The Reader |
 | 9 | iPad: device floor and document envelope for the first release. Apple does not let an update narrow the supported devices | The design's floor is M1 or later with 8 GB and a database up to 2 GB qualified. Decide after the device measurement (SP-4, S-MEM); TestFlight only until then |
