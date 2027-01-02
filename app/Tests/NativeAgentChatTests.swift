@@ -262,7 +262,8 @@ struct NativeAgentChatTests {
         #expect(chat.workflow == nil)
     }
 
-    @Test func parkedNamePreviewKeepsTheCheckedExpressionAfterRecoloring() async throws {
+    @Test(arguments: [false, true])
+    func parkedNamePreviewKeepsTheCheckedExpressionAfterRecoloring(replaceDraft: Bool) async throws {
         let root = try directory()
         let document = MapDocument()
         defer { document.close() }
@@ -301,7 +302,19 @@ struct NativeAgentChatTests {
         try await eventually(model: chat) { !chat.busy && model.canApply }
         #expect(model.record?.steps.first?.operation == "layer.style.set_patch")
         #expect(engine.revision() == revision)
+        let originalDraft = try #require(document.state.parkedWidth)
+        #expect(model.requestContext?.widthDraftID == originalDraft.id)
+        if replaceDraft {
+            document.state.parkedWidth = nil
+            let replacement = StrokeWidthReview(document: document, layerID: layer, layerName: "River",
+                style: original, rule: 0, pass: 0, width: .constant(0.8))
+            replacement.input = .init(scope: .name, width: "1.5", name: "River")
+            await replacement.check()
+            #expect(replacement.park())
+        }
+        let expectedDraft = replaceDraft ? document.state.parkedWidth?.id : nil
         await model.apply(review: try #require(model.review))
+        #expect(document.state.parkedWidth?.id == expectedDraft)
         var expected = original
         guard case var .stroke(line) = expected.rules[0].layers[0] else { Issue.record("Missing line"); return }
         line.width = .sql(sql)
@@ -987,8 +1000,8 @@ private final class FixtureBackend: AgentChatBackend, MapBriefProviding {
     }
     var nativePreparationInFlight: Bool { backend.nativePreparationInFlight }
     func proposalStaged(_ completion: AgentToolCompletion) { backend.proposalStaged(completion) }
-    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
-        backend.proposalStaged(completion, humanRequest: humanRequest, runID: runID, requiredTargets: requiredTargets)
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?, widthDraftID: UUID?) {
+        backend.proposalStaged(completion, humanRequest: humanRequest, runID: runID, requiredTargets: requiredTargets, widthDraftID: widthDraftID)
     }
     func history(conversationID: UUID?) async throws -> AgentChatHistory {
         guard !closed else { throw CancellationError() }

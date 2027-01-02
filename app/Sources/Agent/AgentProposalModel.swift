@@ -77,6 +77,7 @@ struct ProposalRequestContext: Sendable, Equatable {
     let documentID: String
     let incarnation: String
     let targetLayerIDs: [String]
+    var widthDraftID: UUID?
 }
 private struct ProposalRowRevertRequest: Encodable {
     let operationID: String
@@ -573,6 +574,9 @@ final class AgentProposalModel {
             } else {
                 document.consumeNativeHistory()
                 if case .success = outcome {
+                    if let draftID = requestContext?.widthDraftID, document.state.parkedWidth?.id == draftID {
+                        document.state.parkedWidth = nil
+                    }
                     document.inspectorHistory.noteApplied(id, originalNames: originalNames)
                 }
             }

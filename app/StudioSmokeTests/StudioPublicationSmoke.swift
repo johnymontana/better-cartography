@@ -140,6 +140,7 @@ extension StudioSmokeTests {
             XCTAssertFalse(proposal.canApply)
             await proposal.discard()
             XCTAssertEqual(try engine.styleRules(layerId: layer), ink)
+            XCTAssertEqual(doc.state.parkedWidth?.id, draft.id)
         }
         let fresh = try XCTUnwrap(draft.resume(in: doc, current: ink, name: "Rivers"))
         XCTAssertNil(fresh.preview)
@@ -151,7 +152,6 @@ extension StudioSmokeTests {
         if assisted {
             let proposal = doc.proposalModel
             await proposal.apply(review: try XCTUnwrap(proposal.review))
-            doc.state.parkedWidth = nil
         } else {
             event { XCTAssertTrue(fresh.apply()) }
         }

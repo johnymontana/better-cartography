@@ -48,7 +48,7 @@ struct AgentProtectionQuestion: Equatable {
     let layerIDs: [String]
 }
 
-typealias WidthPreparation = @MainActor () async throws -> ReviewedStrokeWidth
+typealias WidthPreparation = @MainActor () async throws -> (draftID: UUID, scope: ReviewedStrokeWidth)
 
 @MainActor
 protocol AgentChatBackend: AnyObject, Sendable {
@@ -72,7 +72,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     func prepare(conversationID: UUID?, title: String, attachSelection: Bool,
                  opened: (UUID) -> Void) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func proposalStaged(_ completion: AgentToolCompletion)
-    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?)
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?, widthDraftID: UUID?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
     func nativeHandler(_ completion: AgentToolCompletion) throws -> (@Sendable (NativeHostContinuation) async throws -> Outcome)?
     /// The engine's staged record of `approvalID`, when it is still pending.
@@ -85,7 +85,7 @@ extension AgentChatBackend {
         try await prepare(conversationID: conversationID, title: title, attachSelection: attachSelection)
     }
     func proposalStaged(_ completion: AgentToolCompletion) {}
-    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) { proposalStaged(completion) }
+    func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?, widthDraftID: UUID?) { proposalStaged(completion) }
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
     var skillFocus: Set<SkillFocus> { [] }
@@ -261,8 +261,8 @@ final class AgentChatModel {
     @ObservationIgnored private var boundDocumentID: String
     @ObservationIgnored private var pendingProposalRequest = ""
     @ObservationIgnored private var pendingProposalTargets: [String]?
-    @ObservationIgnored private var reviewingWidth = false
-    @ObservationIgnored private var proposalRequests: [UUID: (human: String, targets: [String]?)] = [:]
+    @ObservationIgnored private var pendingWidthDraftID: UUID?
+    @ObservationIgnored private var proposalRequests: [UUID: (human: String, targets: [String]?, widthDraftID: UUID?)] = [:]
     @ObservationIgnored private var proposalRequestOrder: [UUID] = []
     @ObservationIgnored private var currentRunID: UUID?
     @ObservationIgnored private var boundIncarnation: UUID?
@@ -319,7 +319,7 @@ final class AgentChatModel {
     var canStop: Bool { busy && !stopping }
     var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { targetWarning == nil && workflowStep == nil && !reviewingWidth && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
+    var canSteer: Bool { targetWarning == nil && workflowStep == nil && pendingWidthDraftID == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
@@ -496,7 +496,7 @@ final class AgentChatModel {
         selectionBoundary?.invalidate()
         requestSubject = subject
         let prepareWidth = draft == nil ? nil : backend.widthPreparation(for: goal)
-        reviewingWidth = prepareWidth != nil
+        pendingWidthDraftID = nil
         originalDraft = draft
         failedDraft = nil
         selectionBoundary = subject?.boundary()
@@ -565,6 +565,7 @@ final class AgentChatModel {
                     prepared.stop()
                     throw CancellationError()
                 }
+                pendingWidthDraftID = width?.draftID
                 conversationID = conversation; modelName = profile.name
                 if let request = WorkflowData.Request(goal), let host = backend.workflowHost {
                     let scope = backend.capabilityScope
@@ -595,7 +596,7 @@ final class AgentChatModel {
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
                                                  skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: replay ?? step,
-                                                 requestSelection: selectionBoundary, reviewedWidth: width)
+                                                 requestSelection: selectionBoundary, reviewedWidth: width?.scope)
                 }
             } catch {
                 guard session == sessionID else { return }
@@ -775,7 +776,7 @@ final class AgentChatModel {
         effects = AgentTerminalEffects(); conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
         selectionBoundary?.invalidate(); selectionBoundary = nil; originalDraft = nil; failedDraft = nil
         requestSubject = nil; targetWarning = nil
-        pendingProposalRequest = ""; pendingProposalTargets = nil
+        pendingProposalRequest = ""; pendingProposalTargets = nil; pendingWidthDraftID = nil
         proposalRequests.removeAll(); proposalRequestOrder.removeAll()
         streamingRowID = nil; endedRunIDs.removeAll()
         runReadyForCorrections = false
@@ -806,7 +807,7 @@ final class AgentChatModel {
         if case .stage(.preparing) = event.value, currentRunID != event.runID {
             currentRunID = event.runID; streamingRowID = nil; runReadyForCorrections = false
             workflow?.bind(run: event.runID)
-            proposalRequests[event.runID] = (pendingProposalRequest, pendingProposalTargets)
+            proposalRequests[event.runID] = (pendingProposalRequest, pendingProposalTargets, pendingWidthDraftID)
             proposalRequestOrder.append(event.runID)
             if proposalRequestOrder.count > 64 { proposalRequests.removeValue(forKey: proposalRequestOrder.removeFirst()) }
         }
@@ -856,7 +857,8 @@ final class AgentChatModel {
                 break
             }
             if let source = proposalRequests[event.runID], !source.human.isEmpty {
-                backend.proposalStaged(completion, humanRequest: source.human, runID: event.runID, requiredTargets: source.targets)
+                backend.proposalStaged(completion, humanRequest: source.human, runID: event.runID,
+                                       requiredTargets: source.targets, widthDraftID: source.widthDraftID)
             } else { backend.proposalStaged(completion) }
             if targetWarning?.run == event.runID { backend.blockConflictingReply(run: event.runID) }
             append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description,
