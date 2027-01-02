@@ -33,15 +33,24 @@ Developer ID certificate.
 
 ### 3. GitHub environment and secrets
 
-The workflow reads the secrets from an environment named `release`. Limit it to `main` so that
-no other branch can use them, and add yourself as a required reviewer if you want to approve
-each run. Use **Settings → Environments** or the commands below.
+A production run reads the secrets from an environment named `release`. Create it and limit it to
+`main` **before** you add a secret. The workflow file's own branch check is no protection, because
+a branch can edit the file; the environment's rule is.
+
+```sh
+R=johnymontana/better-cartography
+gh api -X PUT repos/$R/environments/release --input - \
+  <<< '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
+gh api -X POST repos/$R/environments/release/deployment-branch-policies -f name=main
+```
+
+To approve each production run yourself, add a required reviewer in **Settings → Environments →
+release**.
 
 Each `gh secret set` reads the value from a file or asks for it, so nothing sensitive reaches
 your shell history.
 
 ```sh
-R=johnymontana/better-cartography
 base64 -i DeveloperID.p12 | gh secret set MACOS_CERTIFICATE_P12 --env release --repo $R
 gh secret set MACOS_CERTIFICATE_PASSWORD --env release --repo $R
 gh secret set APPLE_TEAM_ID --env release --repo $R

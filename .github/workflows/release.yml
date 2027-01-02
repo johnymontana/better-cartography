@@ -29,8 +29,10 @@ jobs:
     name: Build and package
     runs-on: xcode-27
     timeout-minutes: 350
-    # Holds the signing secrets. Limit it to main in Settings → Environments.
-    environment: release
+    # The `release` environment holds the signing secrets and admits only main
+    # (docs/releasing.md). An internal run names no environment, so it needs no
+    # approval, runs from any branch and cannot read a secret.
+    environment: ${{ inputs.mode == 'production' && 'release' || '' }}
     env:
       VERSION: ${{ inputs.version }}
       MODE: ${{ inputs.mode }}
@@ -88,6 +90,7 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
+          # Owner-only while the credentials are written; reset before packaging.
           umask 077
           keychain="$RUNNER_TEMP/release.keychain-db"
           password=$(openssl rand -hex 24)
@@ -108,6 +111,7 @@ jobs:
             --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --keychain "$keychain"
           rm "$RUNNER_TEMP/notary.p8"
           unset CERTIFICATE_P12 CERTIFICATE_PASSWORD NOTARY_KEY_P8
+          umask 022
           python3 scripts/package-beta.py --mode production --version "$VERSION" \
             --output "$RUNNER_TEMP/release" --identity "$identity" --team-id "$TEAM_ID" \
             --keychain-profile better-cartography-release --keychain "$keychain"

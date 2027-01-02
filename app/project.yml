@@ -16,7 +16,7 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     CODE_SIGN_STYLE: Automatic
     DEAD_CODE_STRIPPING: YES
-    # Development links Homebrew GDAL; release builds switch to deps/vcpkg_installed.
+    # Development links Homebrew GDAL; release builds use deps/native (scripts/build-preview.sh).
     OTHER_LDFLAGS: ["-L/opt/homebrew/lib", "-lgdal", "-lproj", "-lcurl", "-ltiff", "-lc++"]
 packages:
   CartoEngine:

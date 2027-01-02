@@ -218,7 +218,7 @@ def notarize(path, label, args, logs):
     failure = None
     try:
         response = logged_run(response_path, "xcrun", "notarytool", "submit", path, *notary_credentials(args),
-                              "--wait", "--timeout", "20m", "--output-format", "json", timeout=1260)
+                              "--wait", "--timeout", "60m", "--output-format", "json", timeout=4500)
     except CommandFailure as error:
         # Some tool versions return failure with a completed submission JSON.
         # Retrieve that job's diagnostic log too, while still failing closed.
@@ -253,7 +253,18 @@ def tree_contents(root):
     return result
 
 
+def require_readable(app):
+    """Every account on the Mac must be able to read the signature and resources."""
+    for path in (app, *app.rglob("*")):
+        if path.is_symlink():
+            continue
+        needed = 0o055 if path.is_dir() else 0o044
+        require(path.stat().st_mode & needed == needed,
+                f"Other accounts cannot read {path.relative_to(app.parent)}")
+
+
 def verify_app(app):
+    require_readable(app)
     run("codesign", "--verify", "--deep", "--strict", app)
     audit = NATIVE.verify_app(app)
     require(not (app / "Contents/Resources/duckdb").exists(),

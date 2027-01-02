@@ -97,9 +97,28 @@ class SigningBoundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory)
             (app / "Contents/Resources/duckdb").mkdir(parents=True)
+            app.chmod(0o755)
             with patch.object(BETA, "run", return_value=""), patch.object(BETA.NATIVE, "verify_app"):
                 with self.assertRaisesRegex(ValueError, "no DuckDB extension files"):
                     BETA.verify_app(app)
+
+    def test_an_app_other_accounts_cannot_read_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            app = Path(temp) / "Map.app"
+            resources = app / "Contents/_CodeSignature"
+            resources.mkdir(parents=True)
+            seal = resources / "CodeResources"
+            seal.write_text("seal")
+            for path in (app, app / "Contents", resources):
+                path.chmod(0o755)
+            seal.chmod(0o644)
+            BETA.require_readable(app)
+            for path, private in ((seal, 0o600), (resources, 0o700)):
+                allowed = path.stat().st_mode & 0o777
+                path.chmod(private)
+                with self.assertRaisesRegex(ValueError, "Other accounts cannot read"):
+                    BETA.require_readable(app)
+                path.chmod(allowed)
 
 
 class NativeInputBoundaries(unittest.TestCase):
