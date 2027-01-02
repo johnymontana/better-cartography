@@ -35,6 +35,22 @@ pub(crate) enum Action {
         #[arg(long)]
         art_id: String,
     },
+    /// Set this frame's required landmarks for Final. Use --clear to remove the requirement.
+    SetRequirements {
+        package: PathBuf,
+        #[arg(long)]
+        art_id: String,
+        #[arg(
+            long = "feature-id",
+            conflicts_with = "clear",
+            required_unless_present = "clear"
+        )]
+        feature_ids: Vec<String>,
+        #[arg(long)]
+        clear: bool,
+        #[arg(long)]
+        expected_revision: u64,
+    },
     /// Compare up to eight required landmarks at the current and alternative bearings without editing the frame.
     Compare {
         package: PathBuf,
@@ -93,6 +109,21 @@ pub(crate) enum Action {
 
 pub(crate) fn run(action: Action, events: bool) -> Result<()> {
     let info = match action {
+        Action::SetRequirements {
+            package,
+            art_id,
+            feature_ids,
+            expected_revision,
+            ..
+        } => {
+            let mut session = open_cli_session(&package)?;
+            let info =
+                session.set_terrain_requirements(&art_id, &feature_ids, expected_revision)?;
+            if info.revision != expected_revision {
+                save_cli_session(&mut session, &package, events)?;
+            }
+            info
+        }
         Action::Compare {
             package,
             art_id,

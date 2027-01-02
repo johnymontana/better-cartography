@@ -561,6 +561,10 @@ const TABLE: &[(&str, Template)] = &[
     ),
     ("art.terrain_frame.set_label", |i| json!({"page_id":i.page})),
     (
+        "art.terrain_frame.set_requirements",
+        |i| json!({"page_id":i.page}),
+    ),
+    (
         "art.terrain_frame.check_routes",
         |i| json!({"page_id":i.page}),
     ),

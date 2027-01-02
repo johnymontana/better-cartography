@@ -43,6 +43,7 @@ pub struct TerrainFrameInfo {
     pub problem: Option<String>,
     pub view_locked: bool,
     pub local_camera: bool,
+    pub required_feature_ids: Vec<String>,
 }
 
 impl From<session::TerrainFrameInfo> for TerrainFrameInfo {
@@ -61,6 +62,7 @@ impl From<session::TerrainFrameInfo> for TerrainFrameInfo {
             problem: v.problem,
             view_locked: v.view_locked,
             local_camera: v.local_camera,
+            required_feature_ids: v.required_feature_ids,
         }
     }
 }
@@ -82,6 +84,19 @@ impl Engine {
 
     pub fn art_terrain_frame_get(&self, art_id: String) -> Result<TerrainFrameInfo, EngineError> {
         self.with(|s| s.terrain_frame(&art_id).map(Into::into))
+    }
+
+    pub fn art_terrain_frame_set_requirements(
+        &self,
+        admission: Arc<NativeEditAdmission>,
+        art_id: String,
+        feature_ids: Vec<String>,
+        expected_revision: u64,
+    ) -> Result<TerrainFrameInfo, EngineError> {
+        self.with_native_edit(&admission, |s| {
+            s.set_terrain_requirements(&art_id, &feature_ids, expected_revision)
+                .map(Into::into)
+        })
     }
 
     pub fn art_terrain_frame_set(

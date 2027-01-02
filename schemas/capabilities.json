@@ -7104,6 +7104,73 @@
       }
     },
     {
+      "id": "art.terrain_frame.set_requirements",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Set the required landmarks for Final on this frame. Comparing views alone leaves these requirements unchanged.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "feature_ids",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "One to eight distinct visible ground point or area feature IDs, or an empty list to clear."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current frame information, required feature IDs and resulting document revision."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1315",
+      "tests": [
+        "required_features_block_behind_a_ridge_and_recover_on_a_local_camera_edit",
+        "requirements_are_revision_checked_and_clear_without_a_live_target"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_terrain_requirements"
+        ],
+        "ffi": [
+          "Engine.art_terrain_frame_set_requirements"
+        ],
+        "cli": [
+          "art terrain-frame set-requirements"
+        ],
+        "native": [
+          "TerrainFrameReview"
+        ]
+      }
+    },
+    {
       "id": "art.text.add",
       "version": 1,
       "domain": "art",
@@ -18268,7 +18335,9 @@
       "bindings": {
         "session": [
           "Session.review_export_preset",
-          "Session.review_draft_export"
+          "Session.review_draft_export",
+          "Session.capture_print_inspection",
+          "Session.finish_print_inspection"
         ],
         "ffi": [
           "Engine.inspect_print_preset",

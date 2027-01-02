@@ -570,7 +570,14 @@
         "CLR-01",
         "ASSET-01",
         "ATTR-01",
-        "LABEL-01"
+        "LABEL-01",
+        "TERRAIN-01",
+        "TERRAIN-02",
+        "TERRAIN-03",
+        "TERRAIN-04",
+        "TERRAIN-05",
+        "TERRAIN-06",
+        "TERRAIN-07"
       ]
     },
     "FindingSeverity": {
@@ -5318,6 +5325,14 @@
               },
               "maxItems": 64
             },
+            "required_features": {
+              "description": "Persistent publication requirements, independent of the\ntemporary feature selection used to compare cameras.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TerrainRequirement"
+              },
+              "maxItems": 8
+            },
             "type": {
               "type": "string",
               "const": "terrain_frame"
@@ -6221,6 +6236,47 @@
         "min_y",
         "max_x",
         "max_y"
+      ]
+    },
+    "TerrainRequirement": {
+      "type": "object",
+      "properties": {
+        "scene_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "feature_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "geometry_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_version": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scene_id",
+        "feature_id",
+        "layer_id",
+        "key_column",
+        "key",
+        "geometry_hash",
+        "source_version"
       ]
     },
     "GroupMask": {

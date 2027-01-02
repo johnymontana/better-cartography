@@ -146,13 +146,16 @@ struct LayoutTerrainFrameInspector: View {
                 .help("Pin frame lettering and review leader endpoints after a change.")
             Button("Require Features…", systemImage: "scope") { model.requireFeatures() }
                 .disabled(!model.canRequireFeatures)
-                .help("Compare cameras against required anchors before applying a local camera.")
+                .help("Save required anchors for this frame’s preflight or compare cameras.")
+            if !frame.requiredFeatureIds.isEmpty {
+                LabeledContent("Required anchors", value: "\(frame.requiredFeatureIds.count)")
+            }
             Button("Review Routes…", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
                 model.requireFeatures(.routes)
             }
             .disabled(!model.canRequireFeatures)
             .help("Inspect visible runs and gaps in routes draped on this terrain frame.")
-            Text("The frame clips its terrain. Resize to change the visible height while keeping the camera width.")
+            Text("Resize to change the visible height at the same camera width. For a metric scale, north arrow, grid or geographic registration, use a separate plan map frame.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         if let camera = frame.pose?.camera {

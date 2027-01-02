@@ -4,7 +4,7 @@ use carto_core::color::ColorValue;
 use std::collections::HashMap;
 
 const PRINT_BLEED_PT: f64 = 3.0 * PT_PER_MM;
-const PRINT_IMAGE_PPI: f64 = 300.0;
+pub(super) const PRINT_IMAGE_PPI: f64 = 300.0;
 
 type Bounds = [f64; 4];
 type AssetDigests = HashMap<(Option<uuid::Uuid>, String), Option<String>>;

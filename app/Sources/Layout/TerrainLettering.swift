@@ -230,7 +230,10 @@ final class TerrainLettering: Identifiable {
                 }
                 self.read = read
                 self.report = report
-                if let saved { self.load(report.labels.first { $0.id == saved }) }
+                if let saved {
+                    self.load(report.labels.first { $0.id == saved })
+                    if self.selected == nil { self.error = "This label is no longer in the current frame. Run preflight again." }
+                }
                 else if let feature { self.load(report.labels.first { $0.featureId == feature }) }
                 else { self.load(report.labels.first { $0.id != nil && !$0.approved && !$0.suppressed } ?? report.labels.first) }
             }
@@ -285,7 +288,7 @@ extension LayoutWorkspaceModel {
         return true
     }
 
-    func reviewLettering() {
+    func reviewLettering(labelID: String? = nil) {
         guard canReviewLettering, let item = selectedTerrainItem, let frame = terrainInfo(item.id),
               let origin = gestureOrigin(), origin.revision == frame.revision else {
             refuse("Choose an unlocked terrain frame and finish pending edits first.")
@@ -294,6 +297,6 @@ extension LayoutWorkspaceModel {
         let draft = TerrainLettering(frame: frame, owner: origin.history)
         lettering = draft
         clearError()
-        draft.refresh(in: self)
+        draft.refresh(in: self, saved: labelID)
     }
 }

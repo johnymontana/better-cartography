@@ -8,6 +8,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.terrain_frame.check_routes", routes),
     ("art.terrain_frame.check_labels", labels),
     ("art.terrain_frame.set_label", set_label),
+    ("art.terrain_frame.set_requirements", set_requirements),
     ("art.terrain_frame.set", set),
 ];
 
@@ -80,6 +81,20 @@ fn labels(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(
         serde_json::json!({"job_id":job.as_str(),"report":result_json(&report)?}),
         "Terrain label review",
+    ))
+}
+
+fn set_requirements(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let before = s.revision();
+    let ids = a.get::<Vec<String>>("feature_ids")?;
+    let info = s.set_terrain_requirements(&a.str("art_id")?, &ids, a.u64("expected_revision")?)?;
+    Ok(Reply::value(
+        result_json(&info)?,
+        if info.revision == before {
+            "Required landmarks unchanged"
+        } else {
+            "Updated required landmarks"
+        },
     ))
 }
 

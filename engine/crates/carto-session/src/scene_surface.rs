@@ -209,6 +209,7 @@ enum SurfaceTask {
     Routes,
     Labels,
     Page,
+    Preflight(Option<std::sync::Arc<crate::JobRegistry>>),
     Build {
         clip: Bbox,
         probe: bool,
@@ -255,6 +256,25 @@ pub struct PreparedSceneSurface {
 }
 
 impl Session {
+    /// A detached print reader must register work with the live owner,
+    /// without taking ownership of its registry or closing it on Drop.
+    pub(crate) fn snapshot_preflight_surface(
+        &self,
+        scene: SceneId,
+        control: TerrainReadControl,
+        jobs: Option<std::sync::Arc<crate::JobRegistry>>,
+    ) -> Result<SceneSurfaceSnapshot, SessionError> {
+        self.capture_scene_surface(
+            &scene.to_string(),
+            None,
+            self.revision(),
+            control,
+            JobRequest::default(),
+            SurfaceTask::Preflight(jobs),
+        )?
+        .into_new()
+    }
+
     pub fn snapshot_scene_surface(
         &self,
         scene_id: &str,
@@ -410,7 +430,7 @@ impl Session {
         };
         let features = if vectors {
             let held = match &task {
-                SurfaceTask::Labels | SurfaceTask::Page => {
+                SurfaceTask::Labels | SurfaceTask::Page | SurfaceTask::Preflight(_) => {
                     scene_labels::held_features(&self.project, scene)
                 }
                 _ => Default::default(),
@@ -473,6 +493,7 @@ impl Session {
                 true,
             ),
             SurfaceTask::Page => ("terrain.scene.get_surface", "Prepare terrain frame", false),
+            SurfaceTask::Preflight(_) => ("page.preflight.run", "Check terrain frame", true),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)
@@ -487,11 +508,15 @@ impl Session {
             JobKind::Terrain
         };
         spec.inline = inline;
-        let job =
-            match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
-                JobTicket::New(job) => job,
-                JobTicket::Existing(record) => return Ok(Started::Existing(record)),
-            };
+        let ticket = if let SurfaceTask::Preflight(Some(registry)) = &task {
+            registry.register(spec)?
+        } else {
+            self.register_job_with_read_cancellation(spec, control.cancellation_token())?
+        };
+        let job = match ticket {
+            JobTicket::New(job) => job,
+            JobTicket::Existing(record) => return Ok(Started::Existing(record)),
+        };
         Ok(Started::New(SceneSurfaceSnapshot {
             separate_water: selected.is_some(),
             appearance,
@@ -512,6 +537,21 @@ impl Session {
             datum,
             job,
         }))
+    }
+
+    /// Keep the job, cancellation hook and memory reservation live while
+    /// inspecting every frame backed by this terrain.
+    pub(crate) fn inspect_preflight_surface(
+        &self,
+        prepared: PreparedSceneSurface,
+        inspect: impl FnOnce(&SceneSurface) -> Result<(), SessionError>,
+    ) -> Result<PreparedTerrainSources, SessionError> {
+        if let Err(error) = inspect(&prepared.result) {
+            return prepared.job.finish(Err(error), Vec::new(), None);
+        }
+        let sources = prepared.sources.clone();
+        self.finish_scene_surface(prepared)?;
+        Ok(sources)
     }
 
     pub fn finish_scene_surface(

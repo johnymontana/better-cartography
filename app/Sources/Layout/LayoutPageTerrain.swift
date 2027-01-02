@@ -137,9 +137,28 @@ final class LayoutPageTerrain {
 }
 
 extension LayoutWorkspaceModel {
+    /// A hidden group may contain the only terrain on a page. Its children
+    /// must not turn a printable plan sheet into a draft in Proof Room.
+    static func showsTerrain(_ items: [LayoutArtItem]) -> Bool {
+        let frames = items.filter { $0.kind == .terrainFrame && $0.visible }
+        guard !frames.isEmpty else { return false }
+        if frames.contains(where: { $0.parentID == nil }) { return true }
+        let parents = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        return frames.contains { frame in
+            var item = frame
+            var visited = Set<String>()
+            while let id = item.parentID {
+                guard visited.insert(id).inserted, let group = parents[id], group.visible,
+                      group.clipID != item.id, group.groupMask?.by != item.id else { return false }
+                item = group
+            }
+            return true
+        }
+    }
+
     var terrainKey: LayoutPageTerrain.Key? {
         guard isShown, let page = selectedPage, let owner = pageSnapshotOwner,
-              pageItems.contains(where: { $0.kind == .terrainFrame && $0.visible }) else { return nil }
+              Self.showsTerrain(pageItems) else { return nil }
         return LayoutPageTerrain.Key(page: page.id, revision: pageSnapshotRevision, incarnation: owner.incarnationId())
     }
 }

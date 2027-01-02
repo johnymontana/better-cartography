@@ -7,6 +7,7 @@ import SwiftUI
 struct TerrainReviewSheet: View {
     let model: LayoutWorkspaceModel
     @Bindable var review: TerrainFrameReview
+    @State private var confirmingRequirements = false
 
     private var compact: Bool { (model.document.windowForSheet?.contentLayoutRect.width ?? 800) < 990 }
     private var routes: Bool { review.purpose == .routes }
@@ -15,7 +16,7 @@ struct TerrainReviewSheet: View {
         return review.hasReport ? "Compare Cameras" : "Require Features"
     }
     private var sheetHeight: CGFloat {
-        min(review.hasReport ? 662 : 475,
+        min(review.hasReport ? 662 : 520,
             max(322, (model.document.windowForSheet?.contentLayoutRect.height ?? 510) - 62))
     }
 
@@ -74,6 +75,15 @@ struct TerrainReviewSheet: View {
         .onChange(of: model.document.state.selectedArtIDs) { _, _ in review.validate(in: model) }
         .onChange(of: model.selectedPage?.id) { _, _ in review.validate(in: model) }
         .onDisappear { review.stop() }
+        .alert(review.required.isEmpty ? "Clear this frame’s requirements?" : "Replace this frame’s requirements?",
+               isPresented: $confirmingRequirements) {
+            Button("Cancel", role: .cancel) {}
+            Button(review.required.isEmpty ? "Clear Requirements" : "Save Requirements") {
+                review.saveRequirements(in: model)
+            }
+        } message: {
+            Text("Preflight will check only the selected anchors. This also removes any previously required features that are now unavailable. The camera stays as it is.")
+        }
     }
 
     @ViewBuilder private var featurePicker: some View {
@@ -86,7 +96,7 @@ struct TerrainReviewSheet: View {
         } else {
             Text(routes
                  ? "Choose up to eight ground routes. Each is required for this review. A hidden, uncertain or clipped section leaves a gap."
-                 : "Choose up to eight ground features. Each area gets one suggested interior anchor. Only clear anchors count as visible.")
+                 : "Choose up to eight points or areas. Save to require their anchors in this frame’s preflight, or compare cameras without saving.")
                 .fixedSize(horizontal: false, vertical: true)
             List(review.available, id: \.featureId) { item in
                 let selected = review.required.contains(item.featureId)
@@ -108,10 +118,16 @@ struct TerrainReviewSheet: View {
             }
             .accessibilityLabel(routes ? "Required routes" : "Required anchors")
             .disabled(review.running)
-            Text(routes
-                 ? "Bridges, tunnels and elevated lines need separate height information. Route requirements last until you close this sheet."
-                 : "Add more features in 3D Scenes → Scene Layers. These requirements last until you close this sheet.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if routes {
+                Text("Bridges, tunnels and elevated lines need separate height information. This selection lasts until you close the sheet.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if !review.unavailableRequirements.isEmpty {
+                Label("\(review.unavailableRequirements.count) saved requirements unavailable. Repair the links or explicitly replace the requirements.",
+                      systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("\(review.frame.requiredFeatureIds.count) saved for preflight. Only a clear anchor counts. Applying a camera leaves this list unchanged.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -136,6 +152,15 @@ struct TerrainReviewSheet: View {
             }
             Spacer()
             Button("Close") { model.terrainReview = nil }.keyboardShortcut(.cancelAction)
+            if !routes && !review.stale {
+                Button(review.required.isEmpty && !review.frame.requiredFeatureIds.isEmpty ? "Clear Requirements…" : "Save Requirements") {
+                    if Set(review.frame.requiredFeatureIds).isSubset(of: review.required) {
+                        review.saveRequirements(in: model)
+                    } else { confirmingRequirements = true }
+                }
+                .disabled(!review.canSaveRequirements)
+                .help("Save only the selected anchors to this frame and close. The camera stays as it is.")
+            }
             if review.result != nil {
                 Button("Apply Local Camera") { review.apply(in: model) }
                     .accessibilityHint("Replace the selected frame’s camera in one undoable step.")

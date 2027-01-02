@@ -11,7 +11,7 @@ final class StudioPreflight {
     var choices = PageExportChoices()
     var delivering = false
     private(set) var index = 0
-    private var anchor: (code: String, target: PrintFindingTarget)?
+    private var anchor: (code: String, target: PrintFindingTarget, link: TerrainFindingLink?)?
     private(set) var acting = false
     var notice: String?
     var previewNotice: String?
@@ -40,7 +40,7 @@ final class StudioPreflight {
     func select(_ row: Int) {
         guard let rows = report?.preflight.findings, rows.indices.contains(row) else { return }
         index = row
-        anchor = (rows[row].code, rows[row].target)
+        anchor = (rows[row].code, rows[row].target, rows[row].terrainLink)
         notice = nil
     }
 
@@ -65,7 +65,9 @@ final class StudioPreflight {
         guard id == request, !Task.isCancelled, wanted == key, let rows = report?.preflight.findings else { return }
         notice = nil
         guard !rows.isEmpty else { index = 0; return }
-        if let anchor, let same = rows.firstIndex(where: { $0.code == anchor.code && $0.target == anchor.target }) {
+        if let anchor, let same = rows.firstIndex(where: {
+            $0.code == anchor.code && $0.target == anchor.target && $0.terrainLink == anchor.link
+        }) {
             select(same)
         } else {
             let changed = anchor != nil
@@ -114,20 +116,27 @@ extension LayoutWorkspaceModel {
         }
     }
 
-    func locateForPrint(_ session: StudioProofSession, source: Bool) {
+    func locateForPrint(_ session: StudioProofSession, source: Bool, followAction: Bool = false) {
         guard let check = session.check, let finding = check.finding,
               let host = studioPrintWindow, host.studio.review === session else { return }
         let target = finding.target
-        guard preflightCanChangeSelection, host.isLayoutAvailable,
+        guard canSwitchSheet, host.isLayoutAvailable,
+              check.key.documentRevision == document.engine.revision(),
+              check.review.owner.incarnationId() == self.session(),
               target.documentID == nil || target.documentID == document.engine.documentId(),
               target.pageID.map({ id in pages.contains { $0.id == id } }) ?? (target.type == "document"),
-              host.switchStudio(to: .workbench) else {
+              host.switchStudio(to: followAction ? .drawing : .workbench) else {
             check.notice = "Check the page and finish or cancel pending edits before locating this finding."
             return
         }
         host.showLayout()
         guard host.isLayoutVisible else { return }
         returnToPrint = session
+        if followAction {
+            followTerrainFinding(finding, revision: check.key.documentRevision,
+                                 incarnation: check.review.owner.incarnationId())
+            return
+        }
         if target.type == "document" {
             setSelection([])
         } else {
@@ -230,6 +239,7 @@ private struct StudioPreflightPanel: View {
         let warnings = rows.filter { $0.severity == "warning" }.count
         let scope = report.page_ids.map(pageName).joined(separator: ", ")
         VStack(alignment: .leading, spacing: 5) {
+            if report.preflight.hasTerrain { TerrainPreflightSummary() }
             Text("^[\(report.page_ids.count) page](inflect: true) · Rev. \(report.preflight.revision)").font(.headline)
             Text(scope).foregroundStyle(.secondary).textSelection(.enabled)
             if let profile = report.settings.preset.profile {
@@ -262,7 +272,7 @@ private struct StudioPreflightPanel: View {
             }.keyboardShortcut("[", modifiers: [.command, .option]).disabled(row == 0)
             Picker("Finding", selection: Binding(get: { row }, set: { check.select($0) })) {
                 ForEach(rows.indices, id: \.self) { i in
-                    Text("\(i + 1) of \(rows.count) · \(rows[i].code)").tag(i)
+                    Text("\(i + 1) of \(rows.count) · \(rows[i].shortTitle)").tag(i)
                 }
             }.labelsHidden()
             .accessibilityLabel("Preflight finding")
@@ -280,7 +290,19 @@ private struct StudioPreflightPanel: View {
                 let title = model.selectedPage?.id == finding.target.pageID ? model.pageItems.first { $0.id == art }?.name : nil
                 Text((title ?? "Artwork") + " · " + String(art.suffix(8))).font(.caption).textSelection(.enabled)
             }
-            Text(finding.message).fixedSize(horizontal: false, vertical: true)
+            if finding.terrain {
+                TerrainFindingDetail(finding: finding)
+                if let link = finding.terrainLink {
+                    Button(link.action.title) {
+                        guard check.key == key, check.index == row,
+                              check.finding?.terrainLink == link else { return }
+                        model.locateForPrint(session, source: false, followAction: true)
+                    }
+                    .disabled(!model.canSwitchSheet)
+                }
+            } else {
+                Text(finding.message).fixedSize(horizontal: false, vertical: true)
+            }
             if finding.code == "ATTR-01" {
                 let records = finding.evidence["current"]?.arrayValue ?? finding.evidence["credits"]?.arrayValue
                 if let credits = records?.compactMap(\.stringValue), !credits.isEmpty {

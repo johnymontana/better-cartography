@@ -707,7 +707,7 @@ mod terrain;
 mod tests;
 
 pub use pages::{ExportedPage, PagesExport, PagesExportJob, PagesExportOptions};
-pub(crate) use terrain::ComparisonTerrain;
 pub use terrain::PAGE_TERRAIN_DPI;
+pub(crate) use terrain::{ComparisonTerrain, MAX_FRAME_TERRAIN_PIXELS};
 
 mod page_range;

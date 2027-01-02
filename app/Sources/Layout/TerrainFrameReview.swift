@@ -3,8 +3,8 @@ import CartoEngine
 import Foundation
 import Observation
 
-/// The brief belongs to this sheet. Selection, previews and review marks
-/// never enter the document or the page display list.
+/// Draft comparisons and route review belong to this sheet. Only explicit
+/// Save Requirements and Apply Local Camera actions change the frame.
 @MainActor @Observable
 final class TerrainFrameReview: Identifiable {
     enum Purpose: Sendable { case cameras, routes }
@@ -32,6 +32,11 @@ final class TerrainFrameReview: Identifiable {
         self.catalog = catalog
         self.owner = owner
         self.purpose = purpose
+        if purpose == .cameras {
+            for item in catalog.features where frame.requiredFeatureIds.contains(item.featureId) {
+                require(item, selected: true)
+            }
+        }
     }
 
     var running: Bool { control != nil }
@@ -65,7 +70,47 @@ final class TerrainFrameReview: Identifiable {
         message = nil
     }
 
+    func inspectFinding(_ id: String, in model: LayoutWorkspaceModel) {
+        guard let feature = available.first(where: { $0.featureId == id }), restriction(feature) == nil else {
+            message = "The reported feature is unavailable. Check its link and visibility in 3D Scenes."
+            return
+        }
+        require(feature, selected: true)
+        guard required.contains(id) else { return }
+        if purpose == .cameras { focus = id }
+        compare(in: model)
+    }
+
     var features: [SceneFeatureSummary] { catalog.features.filter { required.contains($0.featureId) } }
+
+    var unavailableRequirements: [String] {
+        guard purpose == .cameras else { return [] }
+        return frame.requiredFeatureIds.filter { id in
+            !catalog.features.contains { $0.featureId == id && restriction($0) == nil }
+        }
+    }
+
+    var canSaveRequirements: Bool {
+        purpose == .cameras && !running && !stale && required != Set(frame.requiredFeatureIds)
+    }
+
+    @discardableResult
+    func saveRequirements(in model: LayoutWorkspaceModel) -> Bool {
+        guard canSaveRequirements, validate(in: model) else { return false }
+        let ids = features.map(\.featureId)
+        let title = ids.isEmpty ? "Clear Required Features" : "Save Required Features"
+        let changed = model.document.performScopedEngineEdit(title, expectedHistory: owner,
+            onError: { self.message = tableErrorMessage($0) }) { engine, admission in
+            let saved = try engine.artTerrainFrameSetRequirements(admission: admission, artId: self.frame.artId,
+                featureIds: ids, expectedRevision: self.frame.revision)
+            return saved.revision != self.frame.revision
+        }
+        if changed {
+            model.terrainReview = nil
+            model.refreshFrameContents()
+        }
+        return changed
+    }
 
     func reviewFeatures() {
         guard !running, !stale else { return }
