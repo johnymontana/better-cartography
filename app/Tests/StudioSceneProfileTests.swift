@@ -12,7 +12,7 @@ struct StudioSceneProfileTests {
         let revision = doc.engine.revision()
         let clip = TerrainSceneExtent(minX: 0, minY: 0, maxX: 100, maxY: 200)
         let layer = ProfileLayerChoice(layerId: "terrain", name: "Relief", role: "Terrain")
-        let water = ProfileLayerChoice(layerId: "water", name: "Lakes", role: "Water mask")
+        let water = ProfileLayerChoice(layerId: "water", name: "Lakes", role: "Water")
         let catalog = SceneProfileCatalog(sceneId: "tetons", revision: revision, layers: [layer, water], clip: clip, profiles: [])
         let draft = StudioProfileDraft(catalog: catalog, views: [], owner: doc.engine.documentLifecycleControl(), id: nil)
         #expect(draft.settings.target == "model" && draft.settings.heightFactor == 1)
@@ -35,13 +35,38 @@ struct StudioSceneProfileTests {
         #expect(doc.engine.revision() == revision)
     }
 
-    @Test func stoppingBeforeGeometryStartsDoesNotPublishOrReportSuccess() async throws {
+    @Test func materialsRequireExplicitComponentChoices() {
+        _ = NSApplication.shared
+        let doc = MapDocument()
+        defer { doc.close() }
+        let terrain = ProfileLayerChoice(layerId: "terrain", name: "Relief", role: "Terrain")
+        let water = ProfileLayerChoice(layerId: "water", name: "Lakes", role: "Water")
+        let routes = ProfileLayerChoice(layerId: "river", name: "Rivers", role: "Feature")
+        let catalog = SceneProfileCatalog(sceneId: "scene", revision: doc.engine.revision(),
+            layers: [terrain, water, routes], clip: TerrainSceneExtent(minX: 0, minY: 0, maxX: 100, maxY: 200), profiles: [])
+        let draft = StudioProfileDraft(catalog: catalog, views: [], owner: doc.engine.documentLifecycleControl(), id: nil)
+        #expect(draft.settings.layers.map(\.mode) == ["preserve", "omit", "omit"])
+        #expect(terrain.modelChoices.map(\.mode) == ["preserve"])
+        #expect(water.modelChoices.map(\.mode) == ["omit", "bake"])
+        #expect(routes.modelChoices.map(\.mode) == ["omit", "preserve"])
+        draft.settings.layers[1].mode = "bake"
+        draft.settings.layers[2].mode = "preserve"
+        draft.reconcileLayers()
+        #expect(draft.settings.layers.map(\.mode) == ["preserve", "bake", "preserve"])
+        draft.reset("model")
+        #expect(draft.settings.layers.map(\.mode) == ["preserve", "omit", "omit"])
+        #expect(doc.engine.revision() == catalog.revision)
+    }
+
+    @Test(arguments: [nil, .baked, .relightable] as [SceneGlbMaterial?])
+    func stoppingBeforeGeometryStartsDoesNotPublishOrReportSuccess(material: SceneGlbMaterial?) async throws {
         _ = NSApplication.shared
         let doc = MapDocument()
         defer { doc.close() }
         let build = SceneBuildModel()
         let destination = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let step = SceneBuildModel.Step.geometry(destination, SceneTransferApproval(fingerprint: "", layers: []))
+        let step = SceneBuildModel.Step.geometry(destination, SceneTransferApproval(fingerprint: "", layers: []),
+                                                 material: material)
         let work = try #require(build.run(step, engine: doc.engine, scene: "test", profile: "model",
                                           revision: doc.engine.revision()))
         build.stop()

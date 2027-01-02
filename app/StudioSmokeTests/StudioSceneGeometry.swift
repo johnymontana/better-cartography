@@ -107,18 +107,25 @@ extension StudioSmokeTests {
                 let profile = try XCTUnwrap(try engine.sceneProfiles(sceneId: scene).profiles.first {
                     $0.profileId == report.profileId
                 })
-                let content = SceneGeometrySheet(model: model, scene: try XCTUnwrap(model.selected),
-                                                 profile: profile, revision: current, build: build)
-                let sheet = NSWindow(contentViewController: NSHostingController(rootView: content))
-                sample.window.beginSheet(sheet, completionHandler: nil)
-                defer { sample.window.endSheet(sheet) }
-                try await sample.settle()
-                let image = try await StudioWindowCapture.capture(sheet)
-                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-                try png.write(to: sample.output.appending(path: "studio-scene-geometry.png"), options: .withoutOverwriting)
+                try await captureSceneExport(sample, model: model, profile: profile, build: build,
+                                             filename: "studio-scene-geometry.png")
             }
         }
         XCTAssertEqual(hashes[0], hashes[1], "A saved camera must not affect geometry.")
         XCTAssertNotEqual(hashes[1], hashes[2], "Explicit exaggeration must change the mesh.")
+    }
+
+    @MainActor
+    func captureSceneExport(_ sample: StudioSample, model: StudioSceneModel, profile: PublishedSceneProfile,
+                            build: SceneBuildModel, filename: String) async throws {
+        let content = SceneGeometrySheet(model: model, scene: try XCTUnwrap(model.selected),
+            profile: profile, revision: try XCTUnwrap(build.report?.revision), build: build)
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: content))
+        sample.window.beginSheet(sheet, completionHandler: nil)
+        defer { sample.window.endSheet(sheet) }
+        try await sample.settle()
+        let image = try await StudioWindowCapture.capture(sheet)
+        let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        try png.write(to: sample.output.appending(path: filename), options: .withoutOverwriting)
     }
 }

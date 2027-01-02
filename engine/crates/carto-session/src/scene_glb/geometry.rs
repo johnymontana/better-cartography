@@ -1,9 +1,11 @@
-//! One indexed terrain primitive in local metres. Geographic coordinates,
+//! Indexed terrain primitives in local metres. Geographic coordinates,
 //! profile, camera and source identifiers never enter the distributed GLB.
-use super::GlbMetrics;
+mod materials;
+mod ribbons;
+use super::{GlbComponents, GlbMaterial, GlbMetrics};
 use crate::scene_surface::SceneSurface;
 use carto_core::scene_profile::{ProfileSettings, PublishTarget, PublishUnits};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const STRIDE: u64 = 32; // FLOAT position, normal, texel-centre UV
 const FACE_BYTES: u64 = 12; // three UNSIGNED_INT indices
@@ -47,18 +49,67 @@ pub(super) fn encode(
     settings: &ProfileSettings,
     cancelled: impl Fn() -> bool,
 ) -> Result<(Vec<u8>, GlbMetrics), String> {
+    native(s)?.write(settings, &cancelled)
+}
+
+pub(super) fn textured_scratch_bytes(
+    samples: u64,
+    water: bool,
+    routes: bool,
+) -> Result<u64, String> {
+    let base = scratch_bytes(samples)?;
+    // Per plane: decoded RGBA, staged and final PNG (bounded to 6 B per
+    // sample + framing), plus filtered rows and codec workspace. Routes
+    // budget a bounded temporary, staging, final and decoded copy each.
+    Ok(base
+        + (8 << 20)
+        + samples * (16 * (1 + u64::from(water)) + 8)
+        + if routes { 24 << 20 } else { 0 })
+}
+
+pub(super) fn encode_textured(
+    s: &SceneSurface,
+    settings: &ProfileSettings,
+    material: GlbMaterial,
+    cancelled: impl Fn() -> bool,
+) -> Result<(Vec<u8>, GlbMetrics, GlbComponents), String> {
+    let grid = native(s)?;
+    let textures = s
+        .textures
+        .as_ref()
+        .ok_or("Missing required land texture.")?;
+    if textures.color_space != "sRGB" {
+        return Err("Use sRGB terrain textures.".into());
+    }
+    let land = match material {
+        GlbMaterial::Relightable => &textures.land_albedo_rgba,
+        GlbMaterial::Baked => &textures.shaded_rgba,
+    };
+    let water = textures
+        .water_fingerprint
+        .as_ref()
+        .map(|_| textures.water_mask.as_slice());
+    materials::Layers {
+        material,
+        land,
+        water,
+        routes: &s.features,
+    }
+    .encode(&grid, settings, &cancelled)
+}
+
+fn native(s: &SceneSurface) -> Result<Grid<'_>, String> {
     if s.stride != 1 {
         return Err("Rebuild the model from native elevation samples.".into());
     }
-    Grid {
+    Ok(Grid {
         width: s.width,
         height: s.height,
         west: s.easting_m,
         north: s.northing_m,
         step: s.resolution_m,
         heights: &s.heights_m,
-    }
-    .write(settings, &cancelled)
+    })
 }
 
 /// The input window is already clipped by the session using the original
@@ -165,6 +216,15 @@ impl Grid<'_> {
         settings: &ProfileSettings,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Vec<u8>, GlbMetrics), String> {
+        self.write_with(settings, cancelled, |_, _, _| Ok(Vec::new()))
+    }
+
+    fn write_with(
+        &self,
+        settings: &ProfileSettings,
+        cancelled: &dyn Fn() -> bool,
+        components: impl FnOnce(&mut Value, &[u32], u32) -> Result<Vec<u8>, String>,
+    ) -> Result<(Vec<u8>, GlbMetrics), String> {
         check(cancelled)?;
         let origin = self.origin(settings)?;
         let factor = settings.height_factor;
@@ -251,8 +311,12 @@ impl Grid<'_> {
         }
         let vertices = source.len() as u32;
         let decoded = u64::from(vertices) * STRIDE + u64::from(triangles) * FACE_BYTES;
-        let mut bytes = header(vertices, triangles, min, max, decoded, settings.byte_limit)?;
-        let expected = bytes.len() as u64 + decoded;
+        let mut doc = terrain_document(vertices, triangles, min, max, decoded);
+        let extra = components(&mut doc, &source, triangles)?;
+        let bin_bytes = decoded + extra.len() as u64;
+        doc["buffers"][0]["byteLength"] = json!(bin_bytes);
+        let mut bytes = header(&doc, bin_bytes, settings.byte_limit)?;
+        let expected = bytes.len() as u64 + bin_bytes;
         for (index, &i) in source.iter().enumerate() {
             if index.is_multiple_of(1024) {
                 check(cancelled)?;
@@ -287,6 +351,10 @@ impl Grid<'_> {
             }
             Ok(())
         })?;
+        for piece in extra.chunks(64 << 10) {
+            check(cancelled)?;
+            bytes.extend_from_slice(piece);
+        }
         check(cancelled)?;
         if bytes.len() as u64 != expected || deviation != 0. {
             return Err("The model did not preserve all source faces.".into());
@@ -325,16 +393,15 @@ fn accumulate(points: &mut [Vertex], face: [usize; 3]) -> Result<(), String> {
     Ok(())
 }
 
-fn header(
+fn terrain_document(
     vertices: u32,
     triangles: u32,
     min: [f32; 3],
     max: [f32; 3],
     decoded: u64,
-    limit: u64,
-) -> Result<Vec<u8>, String> {
+) -> Value {
     let vertex_bytes = u64::from(vertices) * STRIDE;
-    let doc = json!({
+    json!({
         "asset":{"version":"2.0"},
         "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"Terrain"}],
         "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],
@@ -347,8 +414,11 @@ fn header(
             {"buffer":0,"byteLength":vertex_bytes,"byteStride":STRIDE,"target":34962},
             {"buffer":0,"byteOffset":vertex_bytes,"byteLength":decoded-vertex_bytes,"target":34963}],
         "buffers":[{"byteLength":decoded}]
-    });
-    let mut json = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
+    })
+}
+
+fn header(doc: &Value, decoded: u64, limit: u64) -> Result<Vec<u8>, String> {
+    let mut json = serde_json::to_vec(doc).map_err(|e| e.to_string())?;
     json.resize(json.len().next_multiple_of(4), b' ');
     // All lengths are now exact. Reserve once and write directly into
     // the final GLB. The binary payload is already four-byte aligned.

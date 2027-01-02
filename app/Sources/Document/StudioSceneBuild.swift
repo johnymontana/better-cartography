@@ -40,7 +40,8 @@ final class SceneBuildModel {
     enum Step: Sendable {
         case validate, build(URL, SceneTransferApproval? = nil), verify(URL)
         case handoff(URL, SceneTransferApproval)
-        case validateGeometry, geometry(URL, SceneTransferApproval)
+        case validateGeometry, validateMaterial(SceneGlbMaterial)
+        case geometry(URL, SceneTransferApproval, material: SceneGlbMaterial? = nil)
     }
 
     @discardableResult
@@ -70,9 +71,13 @@ final class SceneBuildModel {
             guard current() else { return }
             do {
                 switch step {
-                case .validate, .validateGeometry:
+                case .validate, .validateGeometry, .validateMaterial:
                     self.validation = nil
                     let checked = try await Task.detached(priority: .userInitiated) {
+                        if case .validateMaterial(let material) = step {
+                            return try engine.validateSceneMaterial(sceneId: scene, profileId: profile,
+                                                                    expectedRevision: revision, material: material)
+                        }
                         if case .validateGeometry = step {
                             return try engine.validateSceneGlb(sceneId: scene, profileId: profile, expectedRevision: revision)
                         }
@@ -98,7 +103,7 @@ final class SceneBuildModel {
                     self.report = receipt
                     self.folder = destination
                     self.message = stop.isCancelled() ? "Committed before Stop. Inspect the receipt." : "Private build verified."
-                case .geometry(let destination, let approval):
+                case .geometry(let destination, let approval, let material):
                     self.report = nil
                     self.folder = nil
                     self.handoff = nil
@@ -106,16 +111,22 @@ final class SceneBuildModel {
                         self.message = "Stopped before export."
                         return
                     }
-                    let stop = try TerrainOperationControl()
+                    let stop = try material == nil ? TerrainOperationControl() : TerrainOperationControl.forSceneMaterial()
                     self.control = stop
                     let receipt = try await Task.detached(priority: .userInitiated) {
-                        try engine.exportSceneGlb(sceneId: scene, profileId: profile, expectedRevision: revision,
-                                                  approval: approval, folder: destination.path, control: stop)
+                        if let material {
+                            return try engine.exportSceneMaterial(sceneId: scene, profileId: profile,
+                                expectedRevision: revision, material: material, approval: approval,
+                                folder: destination.path, control: stop)
+                        }
+                        return try engine.exportSceneGlb(sceneId: scene, profileId: profile, expectedRevision: revision,
+                                                         approval: approval, folder: destination.path, control: stop)
                     }.value
                     guard current() else { return }
                     self.report = receipt
                     self.folder = destination
-                    self.message = stop.isCancelled() ? "Saved before Stop. Inspect the receipt." : "Geometry exported."
+                    let completed = material == nil ? "Geometry exported." : "Model exported with embedded textures."
+                    self.message = stop.isCancelled() ? "Saved before Stop. Inspect the receipt." : completed
                 case .handoff(let destination, let approval):
                     let stop = try TerrainOperationControl()
                     self.control = stop
@@ -168,7 +179,7 @@ struct StudioSceneBuild: View {
                     Button("Portable GLB…", systemImage: "cube") { showingGeometry = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(profile.stale || build.waiting)
-                    Text("Geometry · \(profile.settings.heightFactor.formatted())× height · metres")
+                    Text("Geometry or materials · \(profile.settings.heightFactor.formatted())× height · metres")
                         .foregroundStyle(.secondary)
                 }
                 .sheet(isPresented: $showingGeometry) {
@@ -241,7 +252,7 @@ struct StudioSceneBuild: View {
                         Text("\(report.writer) · Engine \(report.engineVersion)")
                         Text("Job \(report.jobId) · Revision \(report.revision)")
                         if let metrics = report.glb {
-                            SceneGeometryMeasurements(metrics: metrics)
+                            SceneGeometryMeasurements(metrics: metrics, components: report.components)
                         }
                         Text("\(report.artifactBytes.formatted()) bytes · \(report.preparationMs.formatted()) ms · \(report.peakReservedBytes.formatted()) bytes reserved at peak")
                         ForEach(report.products, id: \.name) { product in

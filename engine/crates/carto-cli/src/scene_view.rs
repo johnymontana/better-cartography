@@ -14,6 +14,8 @@ pub(crate) struct Scene {
     pub(crate) scene_id: String,
 }
 #[derive(Debug, Args)]
+// Keep this flattened group distinct from the scene feature edit command.
+#[group(id = "SceneEditArguments")]
 pub(crate) struct Edit {
     #[command(flatten)]
     pub(crate) scene: Scene,
