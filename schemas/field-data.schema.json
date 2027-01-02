@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FieldManifest",
+  "type": "object",
+  "properties": {
+    "format": {
+      "$ref": "#/$defs/Format"
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "optional": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "return_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "app_version": {
+      "type": "string"
+    },
+    "author_label": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "map": {
+      "$ref": "#/$defs/MapBinding"
+    },
+    "datum": {
+      "type": "string"
+    },
+    "counts": {
+      "$ref": "#/$defs/Counts"
+    },
+    "time_range": {
+      "description": "Earliest and latest record or observation times in UTC.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "bounds": {
+      "description": "West, south, east, north. Absent when no record has geography.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "format": "double"
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "integrity": {
+      "$ref": "#/$defs/Integrity"
+    }
+  },
+  "required": [
+    "format",
+    "requires",
+    "optional",
+    "return_id",
+    "created_at",
+    "app_version",
+    "map",
+    "datum",
+    "counts",
+    "integrity"
+  ],
+  "$defs": {
+    "Format": {
+      "type": "object",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "major",
+        "minor"
+      ]
+    },
+    "MapBinding": {
+      "type": "object",
+      "properties": {
+        "map_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "document_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "profile_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "build_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sequence": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "map_id",
+        "document_id",
+        "profile_id",
+        "build_id",
+        "sequence",
+        "fingerprint",
+        "title"
+      ]
+    },
+    "Counts": {
+      "type": "object",
+      "properties": {
+        "notes": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "tracks": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "points": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "maximum": 2000000
+        },
+        "attachments": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "notes",
+        "tracks",
+        "points",
+        "attachments"
+      ]
+    },
+    "Integrity": {
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IntegrityTable"
+          }
+        }
+      },
+      "required": [
+        "algorithm",
+        "tables"
+      ]
+    },
+    "IntegrityTable": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "key",
+        "columns"
+      ]
+    }
+  }
+}

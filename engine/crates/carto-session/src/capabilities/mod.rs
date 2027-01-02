@@ -1065,7 +1065,8 @@ pub fn changeset_schema_file_contents() -> String {
 }
 
 /// The files the example writes under `schemas/`, with their contents.
-pub fn files() -> [(&'static str, String); 24] {
+pub fn files() -> [(&'static str, String); 26] {
+    let [published_map, field_data] = carto_core::published::schema::files();
     [
         ("capabilities.json", to_file_contents()),
         (
@@ -1151,6 +1152,8 @@ pub fn files() -> [(&'static str, String); 24] {
             "art-svg.schema.json",
             crate::svg_import::schema_file_contents(),
         ),
+        published_map,
+        field_data,
     ]
 }
 
