@@ -69,7 +69,7 @@ xcodebuild -project BetterCartography.xcodeproj -scheme BetterCartography \
   -derivedDataPath "$ROOT/app/build" -jobs 4 \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
   "LIBRARY_SEARCH_PATHS=\"$NATIVE_PREFIX/lib\" \$(inherited)" \
-  "OTHER_LDFLAGS=\$(inherited) -lgeos_c -lsqlite3 -lexpat -lz" \
+  "OTHER_LDFLAGS=\$(inherited) -lgeos_c -lgeos -lsqlite3 -lexpat -lz" \
   "LD_RUNPATH_SEARCH_PATHS=\$(inherited) \"$NATIVE_PREFIX/lib\"" build
 cd "$ROOT"
 NOTICE_ARGS=(--cache "$NOTICE_CACHE" --output deps/downloads/preview/licenses)

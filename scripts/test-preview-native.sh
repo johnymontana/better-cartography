@@ -2,7 +2,7 @@
 # A small native-only smoke test; no Rust/Xcode rebuild and no GUI launch.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-NATIVE_PREFIX="$ROOT/deps/downloads/preview/install"
+NATIVE_PREFIX="$ROOT/deps/native/out/macosx/prefix"
 PROBE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/carto-native-preview.XXXXXX")
 trap 'rm -rf "$PROBE_ROOT"' EXIT
 PROBE_APP="$PROBE_ROOT/Native Probe.app"
@@ -23,16 +23,6 @@ for library in "$PROBE_APP/Contents/Frameworks/"*.dylib; do
 done
 codesign --force --sign - "$PROBE_APP/Contents/MacOS/native-smoke"
 "$PROBE_APP/Contents/MacOS/native-smoke" "$PROBE_APP/Contents/Resources"
-# The optional arguments are the official spatial and httpfs (#340)
-# extensions; copying must leave their own Mach-O/DuckDB signatures unchanged.
-# Each has an @rpath identity, not dependency.
-if [ "$#" -ge 1 ]; then
-  mkdir -p "$PROBE_APP/Contents/Resources/duckdb/v1.5.6/osx_arm64"
-  cp "$1" "$PROBE_APP/Contents/Resources/duckdb/v1.5.6/osx_arm64/spatial.duckdb_extension"
-fi
-if [ "$#" -ge 2 ]; then
-  cp "$2" "$PROBE_APP/Contents/Resources/duckdb/v1.5.6/osx_arm64/httpfs.duckdb_extension"
-fi
 python3 "$ROOT/scripts/bundle-preview-native.py" --app "$PROBE_APP" --verify-only
 
 # A helper hidden in Resources must not bypass dependency auditing.

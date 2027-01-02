@@ -15,7 +15,7 @@
 # Development builds are unchanged and keep using the official files.
 #
 # spatial is compiled against the GDAL, PROJ and GEOS the app already carries.
-# patches/README.md lists the three changes that needs.
+# patches/README.md lists the changes that needs.
 #
 # Output (gitignored): deps/duckdb/out/<id>/{lib/libduckdb_static.a,include,licenses}
 # <id> is the start of the library's SHA-256: cargo relinks when the directory
@@ -145,6 +145,12 @@ done
 for symbol in _proj_db _sqlite3_memvfs_init _GDALOpenEx _proj_create _GEOSGeom_create_r; do
   ! grep -qx -- "$symbol" "$OUT/defined" || die "the merged library has its own copy of $symbol"
 done
+# Link every member once, with the libraries carto-data's build.rs names. A
+# symbol the shared GDAL or GEOS does not export fails here, not in the app.
+xcrun clang++ -dynamiclib -arch arm64 "-mmacosx-version-min=$MINIMUM" "-Wl,-force_load,$merged" \
+  "-L$PREFIX/lib" -lgdal -lproj -lgeos_c -lgeos -lsqlite3 -lexpat -lz \
+  -o "$OUT/link-check.dylib" || die "the merged library does not link against the native prefix"
+rm "$OUT/link-check.dylib"
 id=$(shasum -a 256 "$merged" | cut -c 1-16)
 stage="$OUT/$id"
 mkdir -p "$stage/lib" "$stage/include" "$stage/licenses"
