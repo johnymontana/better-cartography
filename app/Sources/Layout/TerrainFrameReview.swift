@@ -6,12 +6,20 @@ import Observation
 /// The brief belongs to this sheet. Selection, previews and review marks
 /// never enter the document or the page display list.
 @MainActor @Observable
-final class TerrainCameraReview: Identifiable {
+final class TerrainFrameReview: Identifiable {
+    enum Purpose: Sendable { case cameras, routes }
+    private enum Report: Sendable {
+        case cameras(SceneComparison)
+        case routes(SceneRouteReport)
+    }
+
+    let purpose: Purpose
     let frame: TerrainFrameInfo
     let catalog: SceneFeatureCatalog
     private let owner: DocumentLifecycleControl
     private(set) var required: Set<String> = []
     private(set) var result: SceneComparison?
+    private(set) var routeReport: SceneRouteReport?
     private(set) var stale = false
     private(set) var message: String?
     private(set) var stopping = false
@@ -19,31 +27,39 @@ final class TerrainCameraReview: Identifiable {
     var choice = ""
     var focus: String?
 
-    init(frame: TerrainFrameInfo, catalog: SceneFeatureCatalog, owner: DocumentLifecycleControl) {
+    init(frame: TerrainFrameInfo, catalog: SceneFeatureCatalog, owner: DocumentLifecycleControl, purpose: Purpose = .cameras) {
         self.frame = frame
         self.catalog = catalog
         self.owner = owner
+        self.purpose = purpose
     }
 
     var running: Bool { control != nil }
+    var hasReport: Bool { result != nil || routeReport != nil }
+    var available: [SceneFeatureSummary] {
+        purpose == .routes ? catalog.features.filter { $0.role == "Route" } : catalog.features
+    }
     var chosen: SceneCameraCandidate? { result?.candidates.first { $0.name == choice } }
     var canApply: Bool {
         guard !stale, !running, let chosen else { return false }
         return chosen.camera != frame.pose?.camera
     }
 
-    static func restriction(_ item: SceneFeatureSummary) -> String? {
+    func restriction(_ item: SceneFeatureSummary) -> String? {
         if item.suppressed { return "Review the source link in 3D Scenes." }
         if !item.visible { return "Show this feature in Scene Layers." }
-        if item.role != "Marker" && item.role != "Area" { return "Only markers and areas have a single anchor." }
+        if purpose == .routes {
+            if item.role != "Route" { return "Choose a line feature." }
+            if item.mode != "ground" { return "Elevated routes need separate height information." }
+        } else if item.role != "Marker" && item.role != "Area" { return "Use Review Routes for line features." }
         if item.mode != "ground" { return "Set the feature elevation to Ground." }
         return nil
     }
 
     func require(_ item: SceneFeatureSummary, selected: Bool) {
-        guard !running, !stale, result == nil, catalog.features.contains(item) else { return }
+        guard !running, !stale, !hasReport, catalog.features.contains(item) else { return }
         if selected {
-            guard Self.restriction(item) == nil, required.count < 8 else { return }
+            guard restriction(item) == nil, required.count < 8 else { return }
             required.insert(item.featureId)
         } else { required.remove(item.featureId) }
         message = nil
@@ -56,6 +72,7 @@ final class TerrainCameraReview: Identifiable {
         focus = nil
         choice = ""
         result = nil
+        routeReport = nil
         message = nil
     }
 
@@ -77,7 +94,8 @@ final class TerrainCameraReview: Identifiable {
               model.document.engine.revision() == frame.revision, frame.revision == catalog.revision else {
             stale = true
             result = nil
-            message = "The frame, selection or source changed. Close this sheet and compare the current frame again."
+            routeReport = nil
+            message = "The frame, selection or source changed. Close this sheet and review the current frame again."
             stop()
             return false
         }
@@ -86,7 +104,7 @@ final class TerrainCameraReview: Identifiable {
 
     @discardableResult
     func compare(in model: LayoutWorkspaceModel) -> Task<Void, Never>? {
-        guard !running, result == nil, !required.isEmpty, validate(in: model) else { return nil }
+        guard !running, !hasReport, !required.isEmpty, validate(in: model) else { return nil }
         let operation: TerrainOperationControl
         do { operation = try TerrainOperationControl.forSceneMaterial() }
         catch { message = tableErrorMessage(error); return nil }
@@ -94,17 +112,33 @@ final class TerrainCameraReview: Identifiable {
         stopping = false
         message = nil
         let ids = features.map(\.featureId), revision = frame.revision
-        let engine = model.document.engine, id = frame.artId
+        let engine = model.document.engine, id = frame.artId, kind = purpose
         return Task { [weak self, weak model] in
-            let review = await Task.detached(priority: .userInitiated) {
-                try engine.compareTerrainFrame(artId: id, featureIds: ids, expectedRevision: revision, control: operation)
+            let review = await Task.detached(priority: .userInitiated) { () throws -> Report in
+                switch kind {
+                case .cameras:
+                    return .cameras(try engine.compareTerrainFrame(artId: id, featureIds: ids,
+                                                                  expectedRevision: revision, control: operation))
+                case .routes:
+                    return .routes(try engine.inspectTerrainRoutes(artId: id, featureIds: ids,
+                                                                  expectedRevision: revision, control: operation))
+                }
             }.result
             guard let self, let model, self.control === operation else { return }
             defer { self.control = nil; self.stopping = false }
             guard self.validate(in: model) else { return }
-            guard !self.stopping else { self.message = "Comparison stopped. Your selection is unchanged."; return }
+            guard !self.stopping else { self.message = "Review stopped. Your selection is unchanged."; return }
             switch review {
-            case .success(let report):
+            case .success(.routes(let report)):
+                guard report.artId == id, report.revision == revision,
+                      report.routes.count == ids.count, Set(report.routes.map(\.featureId)) == self.required,
+                      let first = report.routes.first else {
+                    self.message = "The route report no longer matches your selection. Run it again."
+                    return
+                }
+                self.routeReport = report
+                self.choice = (report.routes.first { $0.requiredGap } ?? first).featureId
+            case .success(.cameras(let report)):
                 guard report.artId == id, report.revision == revision, (1...4096).contains(report.width),
                       (1...4096).contains(report.height), report.candidates.count <= 3,
                       let first = report.candidates.first,
@@ -142,7 +176,7 @@ extension LayoutWorkspaceModel {
         return true
     }
 
-    func requireFeatures() {
+    func requireFeatures(_ purpose: TerrainFrameReview.Purpose = .cameras) {
         guard canRequireFeatures, let item = selectedTerrainItem, let frame = terrainInfo(item.id),
               let origin = gestureOrigin(), origin.revision == frame.revision else {
             refuse("Select a current, unlocked terrain frame and finish pending edits first.")
@@ -150,8 +184,8 @@ extension LayoutWorkspaceModel {
         }
         do {
             let catalog = try document.engine.sceneFeatures(sceneId: frame.sceneId)
-            guard catalog.revision == frame.revision else { refuse("Refresh this frame before comparing."); return }
-            terrainReview = TerrainCameraReview(frame: frame, catalog: catalog, owner: origin.history)
+            guard catalog.revision == frame.revision else { refuse("Refresh this frame before reviewing it."); return }
+            terrainReview = TerrainFrameReview(frame: frame, catalog: catalog, owner: origin.history, purpose: purpose)
             clearError()
         } catch { fail(error) }
     }

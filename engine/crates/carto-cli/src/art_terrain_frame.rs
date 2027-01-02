@@ -46,6 +46,17 @@ pub(crate) enum Action {
         #[arg(long)]
         expected_revision: u64,
     },
+    /// Inspect visible runs, gaps, and ground lengths of one to eight required route features.
+    Routes {
+        package: PathBuf,
+        #[arg(long)]
+        art_id: String,
+        /// One scene feature UUID per flag, from scene feature list.
+        #[arg(long = "feature-id", required = true)]
+        feature_ids: Vec<String>,
+        #[arg(long)]
+        expected_revision: u64,
+    },
     /// Apply a local camera or resume the supplied saved view with --inherit.
     Set {
         #[command(flatten)]
@@ -74,6 +85,23 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
             let comparison =
                 session.compare_terrain_frame(&art_id, &feature_ids, expected_revision, control)?;
             println!("{}", serde_json::to_string_pretty(&comparison)?);
+            return Ok(());
+        }
+        Action::Routes {
+            package,
+            art_id,
+            feature_ids,
+            expected_revision,
+        } => {
+            let session = open_cli_session(&package)?;
+            let control = carto_session::terrain::TerrainReadControl::new(256 << 20)?;
+            let report = session.inspect_terrain_routes(
+                &art_id,
+                &feature_ids,
+                expected_revision,
+                control,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
             return Ok(());
         }
         Action::Get { package, art_id } => open_cli_session(&package)?.terrain_frame(&art_id)?,
@@ -147,6 +175,8 @@ mod tests {
         args.extend(["--expected-revision", "7"]);
         assert!(Cli::try_parse_from(&args).is_err());
         args.extend(["--feature-id", "first", "--feature-id", "second"]);
+        Cli::try_parse_from(&args).unwrap();
+        args[3] = "routes";
         Cli::try_parse_from(&args).unwrap();
         args.push("--inherit");
         assert!(Cli::try_parse_from(&args).is_err());

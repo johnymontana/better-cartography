@@ -75,7 +75,7 @@ impl Session {
             key,
             &mut SourceBudget::default(),
         )?;
-        let (binding, _) = source.read(db, scene, height)?;
+        let (binding, _, _) = source.read(db, scene, height)?;
         Ok(binding)
     }
 
@@ -189,6 +189,7 @@ impl FeatureCapture {
         self,
         scene: &Scene,
         control: &carto_terrain::TerrainReadControl,
+        mut routes: Option<&mut crate::scene_surface::scene_routes::RouteMeasures>,
     ) -> Result<Vec<FeatureOverlay>, SessionError> {
         control.check_cancelled()?;
         let db = self.db.initialize()?;
@@ -196,7 +197,7 @@ impl FeatureCapture {
         let mut left = 65_536usize;
         for (binding, source) in self.sources {
             control.check_cancelled()?;
-            let (live, mut overlay) = source.read(&db, scene, binding.height)?;
+            let (live, mut overlay, row_id) = source.read(&db, scene, binding.height)?;
             if live.geometry_hash != binding.geometry_hash
                 || live.role != binding.role
                 || live.source_version != binding.source_version
@@ -212,6 +213,33 @@ impl FeatureCapture {
             }
             overlay.feature_id = binding.id;
             left=left.checked_sub(overlay.path.vertex_count()).ok_or_else(||problem("/features","range","A draft can show up to 65,536 selected source vertices. Hide some features."))?;
+            if let Some(routes) = routes.as_deref_mut()
+                && let Some(lengths) = routes.edges.get_mut(&binding.id)
+            {
+                if !crate::scene_surface::scene_routes::supported(&overlay) {
+                    return Err(problem(
+                        "/feature_ids",
+                        "unsupported",
+                        format!(
+                            "Route “{}” is hidden or lacks a visible ground stroke. Review its scene style.",
+                            binding.key
+                        ),
+                    ));
+                }
+                let grid = scene.surface.grid.crs.to_auth_string();
+                let link =
+                    source.route_source(row_id, &binding.geometry_hash, &grid, &overlay.path);
+                let result =
+                    carto_data::measurement::route_segments_m(&db, link, &routes.policy, control);
+                control.check_cancelled()?;
+                *lengths = result.map_err(|e| {
+                    problem(
+                        "/feature_ids",
+                        e.code,
+                        format!("Route “{}”. {}", binding.key, e.message),
+                    )
+                })?;
+            }
             overlays.push(overlay);
         }
         Ok(overlays)

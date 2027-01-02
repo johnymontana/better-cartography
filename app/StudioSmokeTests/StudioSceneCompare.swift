@@ -72,7 +72,7 @@ extension StudioSmokeTests {
         for _ in 0..<300 where layout.pageTerrain.ready != layout.terrainKey { try await sample.settle() }
         XCTAssertEqual(layout.pageTerrain.warnings, [])
 
-        @MainActor func open() async throws -> TerrainCameraReview {
+        @MainActor func open() async throws -> TerrainFrameReview {
             host.requireTerrainFeatures(nil)
             let review = try XCTUnwrap(layout.terrainReview, layout.errorMessage ?? "No frame was selected.")
             for _ in 0..<25 where sample.window.attachedSheet == nil { try await sample.settle() }
@@ -90,7 +90,7 @@ extension StudioSmokeTests {
             let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
             try png.write(to: sample.output.appending(path: "studio-\(name).png"), options: .withoutOverwriting)
         }
-        @MainActor func run(_ review: TerrainCameraReview) async throws -> SceneComparison {
+        @MainActor func run(_ review: TerrainFrameReview) async throws -> SceneComparison {
             let job = try XCTUnwrap(review.compare(in: layout), review.message ?? "Comparison could not start.")
             await job.value
             return try XCTUnwrap(review.result, review.message ?? "Comparison did not complete.")

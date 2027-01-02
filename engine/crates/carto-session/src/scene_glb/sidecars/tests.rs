@@ -49,6 +49,7 @@ fn model() -> (SceneSurface, Vec<u8>, GlbMetrics, GlbComponents) {
     let (e, n, d) = (s.easting_m, s.northing_m, s.resolution_m);
     let line = vec![[e - 3. * d, n - 1.5 * d], [e + 12. * d, n - 1.5 * d]];
     s.features.push(FeatureOverlay {
+        dash_pt: None,
         feature_id: Uuid::from_u128(7),
         path: SourcePath::LineString(line),
         height: SceneHeight::Ground,

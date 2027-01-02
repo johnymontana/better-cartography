@@ -193,7 +193,9 @@ pub mod build;
 pub mod handoff;
 mod preview;
 mod refinement;
+pub(crate) mod route;
 pub mod scene_compare;
+pub mod scene_routes;
 pub(crate) mod visibility;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 
@@ -203,6 +205,7 @@ enum SurfaceTask {
     },
     Preview,
     Compare,
+    Routes,
     Build {
         clip: Bbox,
         probe: bool,
@@ -450,6 +453,11 @@ impl Session {
                 "Compare terrain cameras",
                 true,
             ),
+            SurfaceTask::Routes => (
+                "art.terrain_frame.check_routes",
+                "Inspect terrain routes",
+                true,
+            ),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)
@@ -544,11 +552,18 @@ impl SceneSurfaceSnapshot {
         self.job.id()
     }
 
-    pub fn prepare(mut self) -> Result<PreparedSceneSurface, SessionError> {
+    pub fn prepare(self) -> Result<PreparedSceneSurface, SessionError> {
+        self.prepare_with_routes(None)
+    }
+
+    fn prepare_with_routes(
+        mut self,
+        routes: Option<&mut scene_routes::RouteMeasures>,
+    ) -> Result<PreparedSceneSurface, SessionError> {
         let control = &self.proof.control;
         self.job
             .start_unless_cancelled(&|| control.check_cancelled().is_err())?;
-        let (sources, result) = match self.read() {
+        let (sources, result) = match self.read(routes) {
             Ok(pair) => pair,
             Err(e) => return self.job.finish(Err(e), Vec::new(), None),
         };
@@ -560,7 +575,10 @@ impl SceneSurfaceSnapshot {
         })
     }
 
-    fn read(&mut self) -> Result<(PreparedTerrainSources, SceneSurface), SessionError> {
+    fn read(
+        &mut self,
+        routes: Option<&mut scene_routes::RouteMeasures>,
+    ) -> Result<(PreparedTerrainSources, SceneSurface), SessionError> {
         let proof = &self.proof;
         let control = &proof.control;
         proof.lease.check()?;
@@ -645,7 +663,7 @@ impl SceneSurfaceSnapshot {
         if let Some(features) = self.features.take() {
             self.job.progress("features", 0, None);
             result.feature_version = Some(features.version);
-            result.features = features.read(&proof.scene, control)?;
+            result.features = features.read(&proof.scene, control, routes)?;
         }
         provider.check_sources()?;
         sources.sources.check_source_revisions(control)?;

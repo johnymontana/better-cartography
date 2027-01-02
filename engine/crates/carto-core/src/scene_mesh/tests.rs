@@ -381,6 +381,7 @@ fn features_follow_the_selected_triangle_and_preserve_terrain_picking() {
     let mut image = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
     let before = image.pick(50, 50);
     let item = FeatureOverlay {
+        dash_pt: None,
         feature_id: uuid::Uuid::new_v4(),
         path: SourcePath::LineString(vec![[100., 201.], [102., 201.]]),
         height: Ground,
@@ -414,6 +415,7 @@ fn saved_crop_clips_absolute_markers_and_routes_but_keeps_interior_gaps_crossabl
         SourcePath::MultiLineString(vec![vec![west, east], vec![north, south]]),
     ] {
         let item = FeatureOverlay {
+            dash_pt: None,
             feature_id: uuid::Uuid::new_v4(),
             path,
             height: SceneHeight::Absolute { metres: 12. },
@@ -450,6 +452,7 @@ fn polygon_drape_preserves_an_interior_ring() {
         ]
     };
     let area = features::FeatureOverlay {
+        dash_pt: None,
         feature_id: uuid::Uuid::new_v4(),
         path: SourcePath::Polygon(vec![ring(1.5), ring(0.25)]),
         height: crate::scene_feature::SceneHeight::Ground,

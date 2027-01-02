@@ -27,6 +27,7 @@ pub struct SceneComparison {
     pub width: u32,
     pub height: u32,
     pub spacing_m: f64,
+    pub routes_omitted: bool,
     pub candidates: Vec<SceneCameraCandidate>,
 }
 
@@ -199,7 +200,7 @@ impl Session {
 
     /// Terrain depths describe the rectangular frame. Reject extra page or
     /// group clips rather than treating clipped samples as visible.
-    fn check_comparison_clip(
+    pub(super) fn check_comparison_clip(
         &self,
         art_id: &str,
         width: f64,
@@ -211,7 +212,7 @@ impl Session {
             problem(
                 "/art_id",
                 "clip",
-                "Compare a visible terrain frame fully inside the page with no group clip or mask.",
+                "Use a visible terrain frame fully inside the page with no group clip or mask.",
             )
         };
         let chain = self.project.art_chain(id).ok_or_else(issue)?;
@@ -257,7 +258,18 @@ impl Session {
 
 impl SceneComparisonSnapshot {
     pub fn prepare(self) -> Result<PreparedSceneComparison, SessionError> {
-        let surface = self.surface.prepare()?;
+        let mut surface = self.surface.prepare()?;
+        // This preview draws raster features only. A page route needs the
+        // complete stroke-footprint solve before it can be shown.
+        let features = &mut surface.result.features;
+        let before = features.len();
+        features.retain(|f| {
+            !matches!(
+                &f.path,
+                SourcePath::LineString(_) | SourcePath::MultiLineString(_)
+            )
+        });
+        let routes_omitted = features.len() != before;
         let [width, height] = self.size;
         let control = &surface.proof.control;
         let work = (|| {
@@ -316,6 +328,7 @@ impl SceneComparisonSnapshot {
             width,
             height,
             spacing_m: surface.result.resolution_m * f64::from(surface.result.stride),
+            routes_omitted,
             candidates,
         };
         Ok(PreparedSceneComparison {

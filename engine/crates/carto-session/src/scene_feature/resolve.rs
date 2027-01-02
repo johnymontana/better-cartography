@@ -188,12 +188,30 @@ impl Source {
         Ok((id, hash.to_owned()))
     }
 
+    pub(super) fn route_source<'a>(
+        &'a self,
+        row_id: i64,
+        geometry_hash: &'a str,
+        grid_crs: &'a str,
+        displayed: &'a SourcePath,
+    ) -> carto_data::measurement::RouteSource<'a> {
+        carto_data::measurement::RouteSource {
+            table: &self.table,
+            column: &self.geom,
+            crs: &self.crs,
+            row_id,
+            geometry_hash,
+            grid_crs,
+            displayed,
+        }
+    }
+
     pub(super) fn read(
         &self,
         db: &Database,
         scene: &Scene,
         height: SceneHeight,
-    ) -> Result<(SceneFeature, FeatureOverlay), SessionError> {
+    ) -> Result<(SceneFeature, FeatureOverlay, i64), SessionError> {
         height.validate().map_err(invalid)?;
         let (id, geometry_hash) = self.row(db)?;
         let where_id = self.filter(id);
@@ -257,6 +275,7 @@ impl Source {
                 "Set areas to Ground so they drape on the scene surface.",
             ));
         }
+        let mut dash_pt = None;
         let mut color = if self.style.rules.is_empty() {
             match role {
                 SceneRole::Area => Color::rgba(71, 152, 201, 190),
@@ -285,7 +304,10 @@ impl Source {
                 let (expr, property) = match (role, symbol) {
                     (SceneRole::Marker, SymbolLayer::Marker(m)) => (&m.fill, Property::MarkerFill),
                     (SceneRole::Area, SymbolLayer::Fill(f)) => (&f.color, Property::FillColor),
-                    (SceneRole::Route, SymbolLayer::Stroke(s)) => (&s.color, Property::StrokeColor),
+                    (SceneRole::Route, SymbolLayer::Stroke(s)) => {
+                        dash_pt.clone_from(&s.dash);
+                        (&s.color, Property::StrokeColor)
+                    }
                     _ => continue,
                 };
                 color = match expr {
@@ -331,6 +353,7 @@ impl Source {
             color,
         ))?;
         let source_version = format!("{:x}", Sha256::digest(signature));
+        let row_id = id;
         let id = uuid::Uuid::new_v4();
         let binding = SceneFeature {
             id,
@@ -349,11 +372,13 @@ impl Source {
         Ok((
             binding,
             FeatureOverlay {
+                dash_pt,
                 feature_id: id,
                 path,
                 height,
                 color,
             },
+            row_id,
         ))
     }
 }

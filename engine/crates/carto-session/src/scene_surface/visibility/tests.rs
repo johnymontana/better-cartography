@@ -254,6 +254,7 @@ fn area_samples_respect_polygon_holes_gaps_mask_size_and_stop() {
     p.camera.target_n_m = -2.;
     let square = |a: f64, b: f64| vec![[a, -a], [b, -a], [b, -b], [a, -b], [a, -a]];
     let feature = FeatureOverlay {
+        dash_pt: None,
         feature_id: uuid::Uuid::nil(),
         color: Color::BLACK,
         height: SceneHeight::Ground,

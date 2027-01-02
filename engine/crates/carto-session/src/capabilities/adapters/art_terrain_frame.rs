@@ -5,6 +5,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.terrain_frame.add", add),
     ("art.terrain_frame.get", get),
     ("art.terrain_frame.preview_cameras", compare),
+    ("art.terrain_frame.check_routes", routes),
     ("art.terrain_frame.set", set),
 ];
 
@@ -43,6 +44,25 @@ fn compare(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         format!(
             "Compared {} cameras without changing the frame",
             comparison.candidates.len()
+        ),
+    ))
+}
+
+fn routes(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use super::terrain::{existing, request_of};
+    let id = a.str("art_id")?;
+    let targets = a.get::<Vec<String>>("feature_ids")?;
+    let rev = a.u64("expected_revision")?;
+    let (job, report) = match s.inspect_terrain_routes_job(&id, &targets, rev, request_of(a))? {
+        crate::Started::Existing(record) => return existing(&record),
+        crate::Started::New(result) => result,
+    };
+    let gaps = report.routes.iter().filter(|r| r.required_gap).count();
+    Ok(Reply::value(
+        serde_json::json!({"job_id":job.as_str(), "report":result_json(&report)?}),
+        format!(
+            "Inspected {} routes. {gaps} with gaps to review.",
+            report.routes.len()
         ),
     ))
 }

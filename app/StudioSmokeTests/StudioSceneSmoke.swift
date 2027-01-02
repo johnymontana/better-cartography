@@ -342,6 +342,9 @@ extension StudioSmokeTests {
         if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneCompare").path) {
             try await checkSceneCompare(sample, scene: id, view: savedID, camera: camera)
         }
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneRoute").path) {
+            try await checkSceneRoute(sample, scene: id, view: savedID)
+        }
     }
 
     @MainActor

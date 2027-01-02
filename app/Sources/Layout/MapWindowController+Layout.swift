@@ -150,6 +150,11 @@ extension MapWindowController {
         layoutWorkspace?.model.requireFeatures()
     }
 
+    @IBAction func reviewTerrainRoutes(_ sender: Any?) {
+        guard isLayoutVisible else { return }
+        layoutWorkspace?.model.requireFeatures(.routes)
+    }
+
     var canAddLegend: Bool {
         guard canAddMapFrame, let model = layoutWorkspace?.model else { return false }
         return model.canAddFurniture && model.defaultFurnitureTarget != nil
