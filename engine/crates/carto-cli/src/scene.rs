@@ -14,6 +14,11 @@ pub(crate) enum SceneAction {
         #[command(subcommand)]
         action: crate::scene_feature::FeatureAction,
     },
+    /// Inspect and repair a changed feature without losing its original anchor.
+    Repair {
+        #[command(subcommand)]
+        action: crate::scene_repair::RepairAction,
+    },
     /// Review terrain dependencies, duplicate and safely remove scenes and views.
     Links {
         #[command(subcommand)]
@@ -201,6 +206,7 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             return Ok(());
         }
         SceneAction::Feature { action } => return crate::scene_feature::run(action, events),
+        SceneAction::Repair { action } => return crate::scene_repair::run(action, events),
         SceneAction::Links { action } => return crate::scene_links::run(action, events),
         SceneAction::View { action } => return crate::scene_view::run(action, events),
         SceneAction::GetAppearance { package, scene_id } => {

@@ -194,6 +194,11 @@ struct StudioScenes: View {
                                 .tag(scene.sceneId).help(scene.name)
                         }
                     }.listStyle(.sidebar).accessibilityLabel("3D Scenes")
+                    if let selected = model.selected {
+                        StudioFeatureRepair(model: model, scene: selected)
+                            .id(selected.sceneId)
+                            .padding(.bottom, 10)
+                    }
                 }.frame(width: 232)
                 Divider()
                 if let error = model.loadError {

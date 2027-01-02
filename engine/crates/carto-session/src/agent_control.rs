@@ -1033,6 +1033,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "terrain.scene.remove",
     "terrain.scene.set_surface",
     "terrain.scene_view.remove",
+    "terrain.scene_feature.set_link",
     "terrain.scene.rename",
     // Saved views are revision-gated commands. The session refuses agent lock changes.
     "terrain.scene_view.save",

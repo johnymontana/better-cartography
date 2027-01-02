@@ -67,6 +67,7 @@ pub mod raster_prepare;
 pub mod scene_appearance;
 pub mod scene_feature;
 pub mod scene_links;
+pub mod scene_repair;
 pub mod scene_surface;
 pub mod scene_view;
 pub mod terrain;

@@ -141,6 +141,7 @@ mod render;
 mod scene_appearance;
 mod scene_feature;
 mod scene_links;
+mod scene_repair;
 mod scene_view;
 mod service;
 #[cfg(test)]
@@ -173,6 +174,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     scene_feature::HANDLERS,
     terrain_scene::HANDLERS,
     scene_links::HANDLERS,
+    scene_repair::HANDLERS,
     scene_view::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
