@@ -68,6 +68,7 @@ public final class TurnContext: Sendable {
         var pageWorkflow: PageComposition.Workflow?
         var arrangement: PageArrangement?
         var workflowStep: WorkflowRunStep?
+        var reviewedWidth: ReviewedStrokeWidth?
         var issuedWorkflowAction = false
         var adviceOnly = false
         var names: NamePlacement?
@@ -414,9 +415,19 @@ public final class TurnContext: Sendable {
 
     var workflowStep: WorkflowRunStep? { state.withLock { $0.workflowStep } }
 
+    func requireWidthProposal(_ width: ReviewedStrokeWidth) {
+        state.withLock {
+            $0.reviewedWidth = width
+            $0.proposalRequired = true
+        }
+    }
+
+    var reviewedWidth: ReviewedStrokeWidth? { state.withLock { $0.reviewedWidth } }
+
     func reviewArguments(for operation: String, json: String) -> String {
-        guard operation == "agent.proposal.begin",
-              case .design(_, .some) = state.withLock({ $0.workflowStep }) else { return json }
+        guard operation == "agent.proposal.begin" else { return json }
+        if let reviewedWidth { return reviewedWidth.scopedArguments(json) }
+        guard case .design(_, .some) = workflowStep else { return json }
         return ProposalReplay.canonicalArguments(json)
     }
 
@@ -483,7 +494,12 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "style.advice_only", scope: row.id,
                 diagnostic: "The user asked for advice. Inspect the current map and explain the choices without staging or editing.")
         }
-        if state.withLock({ $0.paintOnly }), row.kind != "inspect",
+        if row.kind != "inspect", let width = reviewedWidth {
+            guard row.id == "agent.proposal.begin", width.permits(argumentsJSON, at: lastKnownRevision) else {
+                return .denied(reasonCode: "style.reviewed_width", scope: row.id,
+                    diagnostic: "Preview only the reviewed stroke width on its original layer at the reviewed revision.")
+            }
+        } else if state.withLock({ $0.paintOnly }), row.kind != "inspect",
            row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
@@ -699,8 +715,8 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.osm_goal", scope: row.id,
                 diagnostic: "Keep the original OpenStreetMap source, preset and budget in the proposal.")
         }
-        if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
-            guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
+        if row.kind != "inspect", workflowStep != nil || reviewedWidth != nil {
+            guard workflowStep?.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision) != false,
                   state.withLock({ state in
                       if state.issuedWorkflowAction { return false }
                       state.issuedWorkflowAction = true

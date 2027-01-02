@@ -48,6 +48,8 @@ struct AgentProtectionQuestion: Equatable {
     let layerIDs: [String]
 }
 
+typealias WidthPreparation = @MainActor () async throws -> ReviewedStrokeWidth
+
 @MainActor
 protocol AgentChatBackend: AnyObject, Sendable {
     var documentID: String { get }
@@ -58,6 +60,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var skillFocus: Set<SkillFocus> { get }
     var workflowHost: WorkflowHost? { get }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]?
+    func widthPreparation(for goal: String) -> WidthPreparation?
     func pageIsCurrent(_ id: String, revision: UInt64) -> Bool
     var checksProfileBeforeSend: Bool { get }
     func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws
@@ -89,6 +92,7 @@ extension AgentChatBackend {
     func pageIsCurrent(_ id: String, revision: UInt64) -> Bool { false }
     var workflowHost: WorkflowHost? { nil }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? { nil }
+    func widthPreparation(for goal: String) -> WidthPreparation? { nil }
     var checksProfileBeforeSend: Bool { false }
     func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws { }
     func blockConflictingReply(run: UUID) { }
@@ -257,6 +261,7 @@ final class AgentChatModel {
     @ObservationIgnored private var boundDocumentID: String
     @ObservationIgnored private var pendingProposalRequest = ""
     @ObservationIgnored private var pendingProposalTargets: [String]?
+    @ObservationIgnored private var reviewingWidth = false
     @ObservationIgnored private var proposalRequests: [UUID: (human: String, targets: [String]?)] = [:]
     @ObservationIgnored private var proposalRequestOrder: [UUID] = []
     @ObservationIgnored private var currentRunID: UUID?
@@ -314,7 +319,7 @@ final class AgentChatModel {
     var canStop: Bool { busy && !stopping }
     var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { targetWarning == nil && workflowStep == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
+    var canSteer: Bool { targetWarning == nil && workflowStep == nil && !reviewingWidth && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
@@ -490,6 +495,8 @@ final class AgentChatModel {
         // start, closing that workflow must reveal the same corrected brief.
         selectionBoundary?.invalidate()
         requestSubject = subject
+        let prepareWidth = draft == nil ? nil : backend.widthPreparation(for: goal)
+        reviewingWidth = prepareWidth != nil
         originalDraft = draft
         failedDraft = nil
         selectionBoundary = subject?.boundary()
@@ -553,6 +560,11 @@ final class AgentChatModel {
                     }
                     catch { prepared.stop(); throw error }
                 }
+                let width = try await prepareWidth?()
+                guard session == sessionID, bindingIsCurrent, !closed, !stopping else {
+                    prepared.stop()
+                    throw CancellationError()
+                }
                 conversationID = conversation; modelName = profile.name
                 if let request = WorkflowData.Request(goal), let host = backend.workflowHost {
                     let scope = backend.capabilityScope
@@ -583,7 +595,7 @@ final class AgentChatModel {
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
                                                  skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: replay ?? step,
-                                                 requestSelection: selectionBoundary)
+                                                 requestSelection: selectionBoundary, reviewedWidth: width)
                 }
             } catch {
                 guard session == sessionID else { return }
@@ -620,7 +632,12 @@ final class AgentChatModel {
 
     func steer() {
         guard canSteer, let runner else { return }
-        let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
+        let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard backend.widthPreparation(for: goal) == nil else {
+            unavailable = "Stop this request first, then send the width preview so its scope can be checked."
+            return
+        }
+        composer = ""
         pendingProposalRequest = goal; pendingProposalTargets = requestSubject?.targets
         originalDraft = goal
         append(.init(kind: .user, text: "Revise goal: \(goal)"))

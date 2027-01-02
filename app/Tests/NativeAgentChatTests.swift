@@ -262,6 +262,53 @@ struct NativeAgentChatTests {
         #expect(chat.workflow == nil)
     }
 
+    @Test func parkedNamePreviewKeepsTheCheckedExpressionAfterRecoloring() async throws {
+        let root = try directory()
+        let document = MapDocument()
+        defer { document.close() }
+        let layer = try lineFixture(document: document, root: root)
+        let engine = document.engine
+        #expect(try engine.setSimpleStyle(layerId: layer, style: .init(
+            fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 0.8)))
+        document.state.refresh(from: engine)
+        document.state.selectedLayerIDs = [layer]
+        let review = StrokeWidthReview(document: document, layerID: layer, layerName: "River",
+            style: try engine.styleRules(layerId: layer), rule: 0, pass: 0, width: .constant(0.8))
+        review.input = .init(scope: .name, width: "1.2", name: "River")
+        await review.check()
+        let sql = try #require(review.preview?.expression)
+        #expect(review.park())
+        #expect(try engine.setSimpleStyle(layerId: layer, style: .init(
+            fill: nil, stroke: .init(r: 10, g: 90, b: 140, a: 255), strokeWidth: 0.8)))
+        document.state.refresh(from: engine)
+        let revision = engine.revision()
+        let original = try engine.styleRules(layerId: layer)
+        let defaultsName = "WidthScope-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let args = #"{"operation_id":"width","title":"Width","rationale":"Named river","base_revision":\#(revision),"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"\#(layer)","width":1.2}}]}"#
+        let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: args)])
+        ], settings: settings)
+        #expect(document.installChatPresentationForTesting(chat))
+        chat.includesSelection = false
+        chat.composer = "Preview my parked width of 1.2 pt on the River layer."
+        chat.send()
+        let model = document.proposalModel
+        try await eventually(model: chat) { !chat.busy && model.canApply }
+        #expect(model.record?.steps.first?.operation == "layer.style.set_patch")
+        #expect(engine.revision() == revision)
+        await model.apply(review: try #require(model.review))
+        var expected = original
+        guard case var .stroke(line) = expected.rules[0].layers[0] else { Issue.record("Missing line"); return }
+        line.width = .sql(sql)
+        expected.rules[0].layers[0] = .stroke(stroke: line)
+        #expect(try engine.styleRules(layerId: layer) == expected)
+    }
+
     @Test func reprepareRunsTheTrustedGoalAgainAndReadsTheActualManualWidth() async throws {
         try await repeatWidth(sameProperty: true)
     }
@@ -932,6 +979,7 @@ private final class FixtureBackend: AgentChatBackend, MapBriefProviding {
     }
     var documentID: String { backend.documentID }
     var documentName: String { backend.documentName }
+    func widthPreparation(for goal: String) -> WidthPreparation? { backend.widthPreparation(for: goal) }
     var capabilityScope: AgentCapabilityScope { backend.capabilityScope }
     var incarnation: UUID? { backend.incarnation }
     func approvalDetails(approvalID: String) -> AgentApprovalDetails? {

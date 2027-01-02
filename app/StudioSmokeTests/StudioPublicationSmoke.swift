@@ -357,7 +357,7 @@ extension StudioSmokeTests {
         // Only accept a single step with the exact current target, engine
         // predicate and no changes to ink, labels, scale bounds or other rules.
         func matches() -> Bool {
-            guard proposal.canApply, let record = proposal.record, record.documentID == doc.engine.documentId(),
+            guard let record = proposal.record, record.documentID == doc.engine.documentId(),
                   record.allSteps.count == 1, let step = record.steps.first, step.layerID == ui.rivers,
                   step.before == current, var style = current.objectValue, var rules = style["rules"]?.arrayValue,
                   rules.count == 1, var rule = rules.first?.objectValue, var symbol = rule["symbol"]?.objectValue,
@@ -371,10 +371,13 @@ extension StudioSmokeTests {
             style["rules"] = .array(rules)
             return step.after == .object(style)
         }
-        if !denied, chat.stage == .completed, matches() { return true }
-        let outcome = denied ? "denied" : chat.stage != .completed ? "failed or interrupted" :
-            proposal.hasProposal ? "scope or style mismatch" : "no scoped preview"
-        print("Studio local outcome", outcome, chat.stage)
+        // An unavailable terrain comparison and an incorrect proposal can
+        // coexist. Check the actual step independently of preview readiness.
+        let scoped = matches()
+        print("Studio width review", refresh ? "refresh" : "initial", "scope and style match", scoped,
+              "can apply", proposal.canApply, "denied", denied, "stage", chat.stage)
+        if !denied, chat.stage == .completed, scoped, proposal.canApply { return true }
+        if let message = proposal.message { print("Studio comparison unavailable", message.prefix(240)) }
         if proposal.hasProposal { await proposal.discard() }
         XCTAssertEqual(try doc.engine.projectJson(), before)
         return false

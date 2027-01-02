@@ -1136,19 +1136,25 @@ impl ProposalPreviewInvocation {
     pub fn run(self) -> Result<CompletedProposalPreview, ProposalError> {
         let (before, after, alternative) = if let Some(maps) = self.maps {
             let (before, after) = *maps;
-            let before = before.prepare()?;
-            let after = after.prepare()?;
-            let (before, after) = {
-                let p = self
-                    .active
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (
-                    p.before.finish_map_preview(before)?,
-                    p.after.finish_map_preview(after)?,
-                )
+            // Both captures already share the frozen revision. Render one at
+            // a time so the first Final scene and terrain workspace are gone
+            // before the second is prepared. Only the PNG and its grant stay.
+            let render = |capture: MapExportCapture, shadow: fn(&ProposalSession) -> &Session| {
+                let prepared = capture.prepare()?;
+                let job = {
+                    let p = self
+                        .active
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    shadow(&p).finish_map_preview(prepared)?
+                };
+                job.render_preview()
             };
-            (before.render_preview()?, after.render_preview()?, None)
+            (
+                render(before, |p| &p.before)?,
+                render(after, |p| &p.after)?,
+                None,
+            )
         } else {
             let comparison = {
                 let p = self

@@ -516,6 +516,54 @@ fn stopped_staging_and_preview_workers_cannot_publish() {
 }
 
 #[test]
+fn terrain_comparison_does_not_hold_two_full_scenes_at_once() {
+    let _serial = proposal_test_guard();
+    let (_dir, mut s, id) = crate::terrain::test_support::terrain_session();
+    s.project.crs = carto_core::Crs::Epsg { code: 2056 };
+    s.project.view.extent = Bbox::new(2_600_000., 1_199_840., 2_600_160., 1_200_000.);
+    let mut request = spec(&s, &id);
+    request.steps = vec![ChangeStep {
+        operation: "layer.opacity.set".into(),
+        arguments: json!({"layer_id":id,"opacity":0.5}),
+    }];
+    s.begin_proposal(request.clone()).unwrap();
+    // Room for one Final scene, render workspace and both encoded results
+    // while the canvas is live. Do not consume the global ledger in this test.
+    let budget = carto_terrain::TerrainMemoryBudget::new(160 << 20, u64::MAX).unwrap();
+    let read = MapExportControl::from_terrain(budget.control());
+    let mut work = s
+        .capture_proposal_preview(
+            &request.operation_id,
+            ProposalPreviewOptions {
+                width: 64,
+                height: 48,
+                extent: None,
+            },
+        )
+        .unwrap();
+    let map = MapExportOptions {
+        size: crate::ExportSize::Pixels {
+            width: 64,
+            height: 48,
+            dpi: 72.,
+        },
+        ..crate::RasterExportOptions::default().into()
+    };
+    {
+        let p = work.active.lock().unwrap();
+        work.maps = Some(Box::new((
+            p.before.capture_map_preview(map, &read).unwrap(),
+            p.after.capture_map_preview(map, &read).unwrap(),
+        )));
+    }
+    work.read = read;
+    let preview = s.finish_proposal_preview(work.run().unwrap()).unwrap();
+    assert_ne!(preview.before_png, preview.after_png);
+    drop(preview);
+    assert_eq!(budget.used_bytes(), 0);
+}
+
+#[test]
 fn terrain_proposal_uses_final_ir_and_refuses_changed_linked_input() {
     let _serial = proposal_test_guard();
     use crate::terrain::*;

@@ -57,6 +57,12 @@ struct StrokeWidthEditorTests {
             generation: doc.state.sourceGeneration, style: original, rule: 0, pass: 0, input: .init(scope: .name, width: "1.2", name: "Burn"),
             matched: 1, total: 1, expression: "old")
         doc.state.parkedWidth = draft
+        let backend = NativeAgentChatBackend(document: doc)
+        #expect(backend.widthPreparation(for: "Preview a whole-layer width change on Brook") == nil)
+        #expect(backend.widthPreparation(for: "Propose a new width expression for a different layer") == nil)
+        let recheck = try #require(backend.widthPreparation(for: "Preview my parked stroke width"))
+        let mismatchSQL = try #require(backend.widthPreparation(for: "Preview the reviewed width expression CASE WHEN other THEN 5 END"))
+        await #expect(throws: EngineError.self) { try await mismatchSQL() }
         #expect(draft.width(in: original) == .constant(0.8))
         var style = original
         style.rules[0].layers += original.rules[0].layers
@@ -79,6 +85,7 @@ struct StrokeWidthEditorTests {
         // A changed source can replace both matches with two different
         // identities and leave the count and predicate identical.
         doc.state.sourcesChanged()
+        await #expect(throws: EngineError.self) { try await recheck() }
         #expect(draft.unavailable(in: doc.state) != nil)
         #expect(draft.resume(in: doc, current: original, name: "Brook") == nil)
         doc.state.parkedWidth = nil
