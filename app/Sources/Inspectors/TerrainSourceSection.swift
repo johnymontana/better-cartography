@@ -19,9 +19,13 @@ struct TerrainSourceConflicts: Codable, Equatable, Sendable {
         var locationKinds: [String]
     }
     struct Conflict: Codable, Equatable, Sendable {
+        struct Detail: Codable, Equatable, Sendable {
+            var layerIds: [String]?
+        }
         var code: String
         var blocking: Bool
         var reason: String
+        var detail: Detail?
     }
     var layerId: String
     var layerName: String
@@ -30,6 +34,12 @@ struct TerrainSourceConflicts: Codable, Equatable, Sendable {
     var conflicts: [Conflict]
     var blocking: Bool
     var retouch: String
+
+    /// Replace DEM keeps the layer ID. The engine matches these derivatives
+    /// against the current elevation source identities in their stored lineage.
+    var currentDerivedLayerIDs: Set<String> {
+        Set(conflicts.filter { $0.code == "derived_layers" }.flatMap { $0.detail?.layerIds ?? [] })
+    }
 }
 
 // MARK: Text

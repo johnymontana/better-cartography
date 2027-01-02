@@ -234,6 +234,7 @@ struct AgentMapPlanTests {
         #expect(guide.inputs[.trails] == nil && guide.inputs[.sites]?.id == ids[1])
         if westShore {
             #expect(!guide.complete && guide.inputs[.elevation] != nil && guide.inputs[.contours] != nil)
+            try await checkReplacedElevation(repo, document: document, guide: guide, chat: chat)
         }
         chat.newConversation()
         #expect(chat.hike == nil)
@@ -268,6 +269,47 @@ struct AgentMapPlanTests {
         let index = try document.engine.queryTable(layerId: lines, query: .init(offset: 0, limit: 1,
             sort: nil, filter: "is_index AND elevation_m = 2200"))
         #expect(index.total > 0 && guide.complete)
+    }
+
+    private func checkReplacedElevation(_ repo: URL, document: MapDocument,
+                                        guide: AgentHikingGuide, chat: AgentChatModel) async throws {
+        let engine = document.engine
+        let source = try #require(guide.inputs[.elevation]?.id)
+        let lines = try #require(guide.inputs[.contours]?.id)
+        let sites = try #require(guide.inputs[.sites])
+        // Change the test interpretation of the untagged TIFF, keeping the
+        // grid and layer ID identical. The old lines still record metre heights.
+        let replacement = TerrainSourceSpec(location: .linkedFile(path: repo.appending(path: "testdata/hiking/elevation.tif").path),
+            band: 1, assumeHorizontalCrs: nil, assumeVerticalUnit: .internationalFeet, attribution: "")
+        let report = try CatalogJSON.decode(TerrainSourceConflicts.self,
+            from: engine.terrainSourceConflictsForSpecs(layerId: source, sources: [replacement]))
+        #expect(report.currentDerivedLayerIDs.contains(lines))
+        let options = TerrainReplacementOptions(sources: [replacement], fromLayerId: nil, copyIntoMap: false,
+            accept: report.conflicts.filter(\.blocking).map(\.code))
+        let operation = try engine.beginTerrainSourceReplacement(layerId: source, options: options, control: TerrainOperationControl())
+        let prepared = try await Task.detached { try operation.prepare() }.value
+        let replaced = document.performEngineEdit("Replace DEM", onError: { Issue.record($0) }) { engine in
+            let layer = try engine.commitPreparedTerrainSource(prepared: prepared)
+            #expect(layer.id == source)
+            return true
+        }
+        try #require(replaced)
+        document.state.selectedLayerIDs = [source]
+        await guide.check(.elevation, document: document, chat: chat)
+        try #require(guide.inputs[.elevation]?.id == source)
+        #expect(guide.inputs[.sites] == sites && guide.inputs[.contours] == nil)
+        document.state.selectedLayerIDs = [lines]
+        #expect(try engine.terrainVectorLineage(layerId: lines)?.sourceLayerId == source)
+        await guide.check(.contours, document: document, chat: chat)
+        #expect(guide.inputs[.contours] == nil && guide.message?.contains("earlier DEM") == true)
+        let plan = try #require(ContourPlan("Add 20 m contours with each fifth line emphasized"))
+        #expect(throws: (any Error).self) { _ = try AgentContourReview.evidence(source, plan: plan, engine: engine) }
+        let hidden = document.performEngineEdit("Keep old contours hidden", onError: { Issue.record($0) }) { engine in
+            try engine.setLayerVisibility(id: lines, visible: false)
+            return true
+        }
+        try #require(hidden)
+        _ = try AgentContourReview.evidence(source, plan: plan, engine: engine)
     }
 
     @MainActor private final class VisitorPreparation {
