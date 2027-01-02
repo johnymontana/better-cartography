@@ -77,7 +77,7 @@ under their own numbers, 1 to 25; the third column maps them. Two have no number
 | OD 03 | #1506 | 3 | Do ladder sheets, photos on notes and GPX export ship in the first Reader release? | R 19, R 20 | R 16, R 17 |
 | OD 04 | #1507 | 4 | Which sample maps ship inside the Reader? | R 19 | — |
 | OD 05 | #1508 | 5 | What wording says the position dot is an aid, not a navigation instrument? | R 19 | R 14 |
-| OD 06 | #1509 | 6 | Are the .bcmap and .bcfield names confirmed, and is format 1.0 frozen? | R 05, R 19 | F 07, R 01 |
+| OD 06 | #1509 | 6 | [Decided 2027-01-01](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503). Names confirmed and format 1.0 frozen. | R 05, R 19 | F 07, R 01 |
 | OD 07 | #1510 | — (design decision PL-D9) | May DuckDB spatial share the engine's GDAL and PROJ on iOS? | F 05 | F 06, F 08 |
 | OD 08 | #1511 | — (signing and devices) | When can you supply signing and the test devices? | F 10, R 19, P 24 | R 13, R 14, R 16, R 18, P 03, P 08, P 19, P 21 |
 | OD 09 | #1512 | 7 | Are advisory onward sharing and an author's return hint acceptable? | R 19 | R 05, R 06, R 10, R 17 |
@@ -105,7 +105,8 @@ under their own numbers, 1 to 25; the third column maps them. Two have no number
 *Also affects*: the slice names the decision but says how it proceeds meanwhile, or the
 decision shapes it.
 
-Worth answering first, because they hold work that could otherwise start soon: OD 06 (#1509) holds R 05; OD 07 (#1510) holds F 05; OD 11 (#1514) holds P 06. OD 08 (#1511), signing and test devices, holds every device step, first the sync test P 03.
+OD 06 (#1509) is closed. OD 07 (#1510) holds F 05 and OD 11 (#1514) holds P 06.
+OD 08 (#1511), signing and test devices, holds every device step, first the sync test P 03.
 
 ## Slices
 
