@@ -1,7 +1,7 @@
 //! Terrain frame admission. These are app-owned reservations, not a measurement
 //! of Skia/driver RSS. Cached resources have a separate soft Skia allowance.
 use crate::RenderError;
-use carto_core::display_list::{DisplayList, Group, Item};
+use carto_core::display_list::{BlendMode, DisplayList, Group, Item};
 use skia_safe::{gpu::FlushInfo, wrapper::NativeTransmutableWrapper};
 use std::{
     ffi::c_void,
@@ -106,7 +106,14 @@ fn estimate(
     max_samples: usize,
 ) -> Result<(u64, bool, usize), RenderError> {
     fn walk(group: &Group, images: &mut u64, isolated: &mut u64) -> Result<(), RenderError> {
-        if crate::raster::needs_layer(group) {
+        // Knockouts and effects also draw through a layer, but there is one group
+        // per feature and each is released before the next. Summing them would
+        // refuse an ordinary map with a knockout symbol, so they are not charged.
+        let compositing = group.opacity < 1.
+            || group.blend != BlendMode::Normal
+            || group.clip.is_some()
+            || group.mask.is_some();
+        if compositing && crate::raster::needs_layer(group) {
             *isolated = plus(*isolated, 1)?;
         }
         // A mask (#882) is a second layer, and its items draw too.
@@ -272,6 +279,33 @@ mod tests {
         dl.root.knockout = false;
         dl.root.items.push(dl.root.items[0].clone());
         assert!(crate::raster::needs_layer(&dl.root));
+    }
+
+    /// A knockout symbol erases one group per feature, side by side. A road
+    /// layer of them must cost no more than the same map without the knockout.
+    #[test]
+    fn sibling_knockouts_and_effects_do_not_multiply_the_canvas_charge() {
+        use carto_core::display_list::Effect;
+        for owned_image in [false, true] {
+            let mut dl = if owned_image {
+                fixture()
+            } else {
+                DisplayList::default()
+            };
+            let before = estimate(&dl, 2640, 1708, false, 4).unwrap();
+            for index in 0..200 {
+                let mut erase = Group {
+                    knockout: true,
+                    ..Group::default()
+                };
+                if index % 2 == 0 {
+                    erase.effects.push(Effect::Blur { sigma: 1. });
+                }
+                assert!(crate::raster::needs_layer(&erase));
+                dl.root.push(Item::Group(erase));
+            }
+            assert_eq!(estimate(&dl, 2640, 1708, false, 4).unwrap(), before);
+        }
     }
 
     #[test]
