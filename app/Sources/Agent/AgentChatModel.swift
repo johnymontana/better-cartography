@@ -186,6 +186,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var rateReview: AgentRateReview?
     private(set) var classReview: AgentClassReview?
     private(set) var contourReview: AgentContourReview?
     private(set) var toolReview: GuidedMapTool?
@@ -323,6 +324,7 @@ final class AgentChatModel {
         spatialReview = nil
         refreshBinding()
         let session = sessionID
+        rateReview = nil
         joinReview = nil
         thematicReview = nil
         mapDescription = nil
@@ -532,7 +534,21 @@ final class AgentChatModel {
                     replay: .design(revision: request.revision, replay: request.replay))
     }
 
-    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
+    func advanceRateMap(_ progress: AgentRateReview, document: MapDocument, key: String? = nil) {
+        guard canResume, progress === rateReview, document.activeChat === self,
+              includesSelection, !retainedConstraints, fullCapabilityScope, backend.capabilityScope.isFull,
+              backend.incarnation == boundIncarnation, backend.documentID == boundDocumentID,
+              conversationID == progress.conversation, document.engine.revision() == progress.revision,
+              document.state.selectedLayerIDs == [progress.layer], !document.isLocked,
+              !document.state.isLocked(progress.layer), !document.state.isProtectedFromAssistant(progress.layer) else {
+            unavailable = "Check the selection, document revision and editing permissions before continuing with this map."
+            return
+        }
+        guard let goal = progress.next(key: key) else { return }
+        beginAction(goal: goal, recovery: nil, rate: progress)
+    }
+
+    private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true, rate: AgentRateReview? = nil,
                              proposalContext: ProposalRequestContext? = nil, step: WorkflowRunStep? = nil,
                              continuingVisitor: Bool = false, hikingGuide: AgentHikingGuide? = nil,
                              subject: StudioAskSubject? = nil, draft: String? = nil,
@@ -548,6 +564,7 @@ final class AgentChatModel {
             approvedExport = nil
         } else if !continuingVisitor {
             clearWorkflow()
+            rateReview = rate
             closeBrief()
         }
         // A design or export is a continuation. Even if the model cannot
@@ -597,6 +614,7 @@ final class AgentChatModel {
                     invalidate()
                     return
                 }
+                if let rate, rate.conversation != conversation { prepared.stop(); invalidate(); return }
                 if case .mapImage = step {
                     guard conversation == imageReview?.conversation else {
                         prepared.stop()
@@ -675,6 +693,9 @@ final class AgentChatModel {
                     if composer.isEmpty { composer = draft }
                     if !stopping && !(error is CancellationError) { failedDraft = draft }
                 }
+                rate?.stop(stopping || error is CancellationError
+                    ? "Stopped before inspection. Ask for a fresh review to continue."
+                    : "Could not start the inspection. Check the map and ask for a fresh review.")
                 if step != nil {
                     workflow?.block("Could not start this step. Check the current map and model.")
                     workflowStep = nil
@@ -710,6 +731,7 @@ final class AgentChatModel {
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
         visitor = nil
         hike = nil
+        rateReview = nil
         pendingProposalRequest = goal; pendingProposalTargets = requestSubject?.targets
         originalDraft = goal
         append(.init(kind: .user, text: "Revise goal: \(goal)"))
@@ -1563,6 +1585,7 @@ extension AgentChatModel {
     }
 
     private func clearWorkflow() {
+        rateReview = nil
         visitor = nil
         // A brief has no runner of its own. Retire the previous run's
         // actions even when the document and selection haven't changed.
@@ -1593,6 +1616,7 @@ extension AgentChatModel {
             imageReview?.settle(summary, run: runID, approved: approvedExport, step: step)
             return
         }
+        if stopping { rateReview?.stop("Inspection stopped. Check the saved map before asking for another review.") }
         if stopping, workflow?.phase == .exporting {
             for job in summary.jobs { workflow?.observeExport(job) }
             if workflow?.phase == .exporting {
@@ -1607,6 +1631,9 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedImport(summary: summary, run: runID) {
                 importReview = AgentImportReview(request)
+                if RateMapRequest.recognizes(summary.goal) {
+                    rateReview = AgentRateReview(importing: request, conversation: conversationID)
+                }
             }
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = ProjectionAdvice(summary: summary, run: runID) {
@@ -1621,6 +1648,17 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapExport(summary: summary, run: runID) {
                 imageReview = AgentImageReview(request, conversation: conversationID)
+            }
+            if let rateReview {
+                guard !transitioning, fullCapabilityScope, !retainedConstraints,
+                      rateReview.accepts(summary, run: runID, chat: self) else {
+                    joinReview = nil
+                    thematicReview = nil
+                    imageReview = nil
+                    rateReview.stop("Could not verify this step against the saved map. Check the selected layer and request a new review.")
+                    return
+                }
+                return
             }
             // Hiking uses the ordinary Catalog handoff. Its design proposal
             // already has a PDF guide and must not start a second PNG workflow.

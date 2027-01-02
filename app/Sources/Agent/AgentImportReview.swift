@@ -144,6 +144,7 @@ final class AgentImportReview {
                 return
             }
             layers = read
+            chat.rateReview?.imported(self, document: document)
             message = reuse ? "Verified existing terrain · revision \(revision)"
                 : "Imported \(read.count) layer(s) · revision \(revision)"
         }

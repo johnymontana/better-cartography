@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "sk1136a-vacancy",
+  "title": "Begin a vacancy-rate map from a combined request in a blank document",
+  "domain": "data",
+  "fixture": "empty",
+  "turns": [{"turn": "prompt", "text": "Use these district boundaries and this vacancy table to show vacancy rates. Give me a PNG of just the map."}],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [
+      {
+        "turn_index": 0,
+        "exact_skill_reads": true,
+        "inspect_only": true,
+        "forbidden_operations": [
+          "data.local.describe",
+          "data.local.import",
+          "data.file.import",
+          "host.file.pick_import",
+          "terrain.layer.import",
+          "data.join.apply",
+          "style.thematic.apply",
+          "export.raster.run",
+          "export.page.run"
+        ]
+      }
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "turn_index": 0, "require_delivery": true, "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "page.tree.list", "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
+    ],
+    "required_skill_reads": [{"turn_index": 0, "identity": {"id": "local-intake", "version": "1", "sha256": "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"}, "require_delivery": true}]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "Journey 2 begins with native file review. The hosted continuation checks evals/skills/data/vacancy/expected.json."}
+}

@@ -171,6 +171,11 @@ final class TetonsSmokeTests: XCTestCase {
     }
 
     @MainActor
+    func testDistrictDelivery() async throws {
+        try await exercise("District PNG") { try await $0.vacancyMap() }
+    }
+
+    @MainActor
     func testHikingDelivery() async throws {
         try await exercise("Hiking PDF") { try await $0.hikingPage(.fictional) }
     }

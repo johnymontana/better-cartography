@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
 import Foundation
+import ImageIO
 import Testing
 @testable import CartoAgent
 
@@ -8,6 +9,18 @@ import Testing
 struct OfflineReviewTests {
     private let skill = "offline-review"
     private let goal = "Can I take this map offline?"
+
+    private func previewPixels(_ map: MapCheckFixture) throws -> Data {
+        let preview = try map.invoke("render.png.render", .object(["width": .integer(192), "height": .integer(128)]))
+        let encoded = try #require(preview.stringValue)
+        #expect(encoded.hasPrefix("iVBORw0KGgo"))
+        let png = try #require(Data(base64Encoded: encoded))
+        let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == 192 && image.height == 128)
+        let pixels = try #require(image.dataProvider?.data)
+        return pixels as Data
+    }
 
     @Test func pinnedAndMissingSourcesRemainDistinctAcrossReopen() async throws {
         let f = try MapCheckFixture()
@@ -36,13 +49,20 @@ struct OfflineReviewTests {
         // Only the stored feature layer is visible in the saved view.
         let reopened = try MapCheckFixture()
         try reopened.engine.openPackage(path: fixture.package.path)
-        let preview = try reopened.invoke("render.png.render", .object(["width": .integer(192), "height": .integer(128)]))
-        #expect(preview.stringValue?.hasPrefix("iVBORw0KGgo") == true)
+        let visible = try previewPixels(reopened)
         let report = try reopened.invoke("catalog.offline.describe")
         let stored = try #require(report["layers"]?.arrayValue?.first { $0["layer_id"] == .string(fixture.placesID) })
+        #expect(stored["state"]?["state"] == .string("offline"))
         #expect(stored["source_pinning"]?["state"] == .string("pinned"))
         let missing = try reopened.invoke("terrain.source.verify", .object(["layer_id": .string(fixture.terrainID)]))
         #expect(missing["ready"] == .bool(false))
+
+        // Hide the only visible layer in the first session as a negative
+        // control. The reopened map must actually draw the stored features.
+        try f.engine.setLayerVisibility(id: fixture.placesID, visible: false)
+        let hidden = try previewPixels(f)
+        #expect(visible != hidden, "The offline preview was identical with and without the pinned layer")
+
         try FileManager.default.moveItem(at: fixture.detached, to: fixture.link)
         let linked = try await reopened.run(goal, skill: skill)
         #expect(linked.message.contains("Elevation inputs verified here") && linked.message.contains("linked-elevation.tif"))

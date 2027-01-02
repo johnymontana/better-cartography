@@ -14,6 +14,7 @@ public struct GuidedImport: Equatable, Identifiable, Sendable {
     public let kind: Kind
 
     static func intent(_ text: String) -> Kind? {
+        if RateMapRequest.matches(text) { return .local }
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let verb = words.first, ["import", "inspect", "choose", "load", "open", "map", "add", "prepare"].contains(verb),
               !words.contains("join"), !words.contains("download") else { return nil }

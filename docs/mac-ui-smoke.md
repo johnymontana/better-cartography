@@ -273,11 +273,13 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-The app runs the XCTest cases serially on one display. The script checks the exact count. Color, typography, layout,
-district classification, proportional circles, visitor and hiking PDFs and spatial operations have
-separate cases so a failed review does not prevent later checks. The test step
-allows two hours including Xcode compilation. Each test retains its 1,500-second
-limit.
+The app runs the XCTest cases serially on one display. The script checks the exact count. Color,
+typography, layout and spatial analysis use separate cases so a failed
+comparison cannot hide the results of the other workflows. District
+classification, proportional circles, the vacancy PNG, the visitor PDF
+and each hiking PDF have their own test and document. A stopped or failed
+case cannot count as a pass. The complete test step has two hours, including
+Xcode compilation. Each XCTest retains its 1,500-second limit.
 
 Reopening rebuilds both relief surfaces. Both the original and the new shaded
 relief must have reached Final quality. Each checked render and export has a

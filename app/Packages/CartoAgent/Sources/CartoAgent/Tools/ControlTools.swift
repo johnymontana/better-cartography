@@ -250,6 +250,8 @@ public struct SwitchPhaseTool: Tool, Sendable {
             domain = ranking.adviceTools(for: phase, request: request)
         } else if let task = turn.spatialAnalysis {
             domain = ranking.analysisTools(task, request: request)
+        } else if let inspections = turn.schemaReviewTools(ranking, after: skillState?.deliveredID) {
+            domain = inspections
         } else if turn.requiresProposal {
             domain = ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap)
         } else {
