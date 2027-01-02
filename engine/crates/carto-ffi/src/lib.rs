@@ -43,6 +43,8 @@ mod scene_transfer;
 mod scene_view;
 mod terrain;
 pub use scene_camera::*;
+mod scene_compare;
+pub use scene_compare::*;
 mod scene_preview;
 pub use scene_preview::*;
 mod scene_surface;

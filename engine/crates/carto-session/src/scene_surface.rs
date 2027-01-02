@@ -193,6 +193,8 @@ pub mod build;
 pub mod handoff;
 mod preview;
 mod refinement;
+pub mod scene_compare;
+pub(crate) mod visibility;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 
 enum SurfaceTask {
@@ -200,6 +202,7 @@ enum SurfaceTask {
         inline: bool,
     },
     Preview,
+    Compare,
     Build {
         clip: Bbox,
         probe: bool,
@@ -442,6 +445,11 @@ impl Session {
                 false,
             ),
             SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene", true),
+            SurfaceTask::Compare => (
+                "art.terrain_frame.preview_cameras",
+                "Compare terrain cameras",
+                true,
+            ),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)

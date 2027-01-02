@@ -145,6 +145,11 @@ extension MapWindowController {
         layoutWorkspace?.model.chooseTerrainFrame()
     }
 
+    @IBAction func requireTerrainFeatures(_ sender: Any?) {
+        guard isLayoutVisible else { return }
+        layoutWorkspace?.model.requireFeatures()
+    }
+
     var canAddLegend: Bool {
         guard canAddMapFrame, let model = layoutWorkspace?.model else { return false }
         return model.canAddFurniture && model.defaultFurnitureTarget != nil

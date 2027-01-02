@@ -97,6 +97,9 @@ struct TerrainContentsBar: View {
                 .help(hint)
                 .accessibilityLabel("Terrain contents, heading \(heading) degrees, angle \(pitch) degrees, width \(camera.widthM.formatted()) metres")
             }
+            Button("Require Features…", systemImage: "scope") { model.requireFeatures() }
+                .labelStyle(.iconOnly).help("Require features and compare cameras")
+                .disabled(!model.canRequireFeatures)
             Button("Reset") {
                 model.resetTerrainFrame(frame)
                 model.focusPageCanvas?()
@@ -138,6 +141,9 @@ struct LayoutTerrainFrameInspector: View {
                 Button("Relink…") { model.chooseTerrainFrame(replacing: frame) }
                     .disabled(item.locked || !model.canRelinkTerrain)
             }
+            Button("Require Features…", systemImage: "scope") { model.requireFeatures() }
+                .disabled(!model.canRequireFeatures)
+                .help("Compare cameras against required anchors before applying a local camera.")
             Text("The frame clips its terrain. Resize to change the visible height while keeping the camera width.")
                 .font(.callout).foregroundStyle(.secondary)
         }

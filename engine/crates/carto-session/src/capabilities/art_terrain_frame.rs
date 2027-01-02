@@ -94,6 +94,52 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "art.terrain_frame.preview_cameras",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Job,
+        summary: "Compare provisional cameras against required landmarks. Report visibility at each anchor separately from sampled area coverage. Apply a choice separately with art.terrain_frame.set at the reviewed revision.",
+        arguments: &[
+            ART,
+            arg(
+                "feature_ids",
+                ValueType::Array {
+                    of: &ValueType::String,
+                },
+                Unit::None,
+                "One to eight distinct scene feature UUIDs for visible ground points or polygons.",
+            ),
+            REV,
+        ],
+        result: ValueType::Object {
+            doc: "Job ID and comparison with frame ID, revision, raster size, sample pitch, cameras, projected anchors and separate counts of clear, occluded, borderline, unknown and outside samples. Images stay in the app. Replays return the original job record.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
+        cancellable: true,
+        undoable: false,
+        owner: "#1312",
+        tests: &[
+            "comparison_is_provisional_and_shares_the_agent_result",
+            "tetons_reference",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.compare_terrain_frame",
+                "Session.snapshot_scene_comparison",
+                "Session.finish_scene_comparison",
+            ],
+            ffi: &["Engine.compare_terrain_frame"],
+            cli: &["art terrain-frame compare"],
+            native: &[
+                "MapWindowController.requireTerrainFeatures",
+                "TerrainCameraReview.compare",
+                "TerrainCameraSheet",
+            ],
+        },
+    },
+    Capability {
         id: "art.terrain_frame.get",
         version: 1,
         domain: Domain::Art,
