@@ -2,6 +2,7 @@ use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{Session, SessionError, terrain_frame::TerrainFrameSpec};
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("page.terrain_proof.preview", proof),
     ("art.terrain_frame.add", add),
     ("art.terrain_frame.get", get),
     ("art.terrain_frame.preview_cameras", compare),
@@ -11,6 +12,28 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.terrain_frame.set_requirements", set_requirements),
     ("art.terrain_frame.set", set),
 ];
+
+fn proof(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use super::terrain::{existing, request_of};
+    let control = carto_terrain::TerrainReadControl::new(crate::terrain_proof::PROOF_MEMORY_BYTES)?;
+    let snapshot = match s.capture_terrain_proof(
+        &a.str("page_id")?,
+        a.u64("expected_revision")?,
+        a.get("dpi")?,
+        a.get("tile_side")?,
+        control,
+        request_of(a),
+    )? {
+        crate::Started::Existing(record) => return existing(&record),
+        crate::Started::New(snapshot) => snapshot,
+    };
+    let job = snapshot.job_id().clone();
+    let usage = s.finish_terrain_proof(snapshot.prepare()?)?.usage();
+    Ok(Reply::value(
+        serde_json::json!({"job_id":job.as_str(),"usage":result_json(&usage)?}),
+        "Inspected a terrain draft without publishing",
+    ))
+}
 
 fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let [x, y] = a.get::<[f64; 2]>("at_pt")?;

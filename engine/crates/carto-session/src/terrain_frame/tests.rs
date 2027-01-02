@@ -90,7 +90,24 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
     if row == "art.terrain_frame.add" {
         return insert_args(page, &spec, s.revision());
     }
+    // The shared poster also contains a live plan inset. Keep it intact
+    // and select a separate terrain sheet for the bounded proof actions.
+    let proof_page = row
+        .starts_with("page.terrain_proof.")
+        .then(|| self::page(s));
+    let page = proof_page.as_deref().unwrap_or(page);
     let frame = s.add_terrain_frame(page, spec, s.revision()).unwrap();
+    if proof_page.is_some() {
+        let mut context = s.host_context().unwrap().clone();
+        context.revision = s.revision();
+        context.active_page_id = Some(page.to_owned());
+        context.selected_art_ids = vec![frame.art_id.clone()];
+        context.selected_text_range = None;
+        s.set_host_context(context).unwrap();
+    }
+    if row == "page.terrain_proof.preview" {
+        return json!({"page_id":page,"expected_revision":s.revision(),"dpi":72,"tile_side":256});
+    }
     if matches!(
         row,
         "art.terrain_frame.check_labels" | "art.terrain_frame.set_label"
@@ -433,4 +450,44 @@ fn mixed_terrain_sheets_only_register_an_independent_plan_frame() {
     opts.frame_id = Some(plan);
     s.prepare_frame_raster(&opts).unwrap();
     assert_eq!(s.revision(), rev);
+}
+
+#[test]
+fn proof_reads_stay_in_bounds_and_stale_pages_cannot_publish() {
+    let (_dir, mut s, layer) = terrain_session();
+    let sheet = page(&mut s);
+    let spec = scene_frame(&mut s, &layer);
+    let frame = s
+        .add_terrain_frame(&sheet, spec.clone(), s.revision())
+        .unwrap();
+    let control =
+        carto_terrain::TerrainReadControl::new(crate::terrain_proof::PROOF_MEMORY_BYTES).unwrap();
+    let snapshot = s
+        .snapshot_terrain_proof(&sheet, s.revision(), 300, 256, control.clone())
+        .unwrap();
+    let proof = s.finish_terrain_proof(snapshot.prepare().unwrap()).unwrap();
+    let stats = proof.usage();
+    assert_eq!((stats.width, stats.height), (2500, 3333));
+    assert_eq!(stats.frames, 1);
+    assert!(stats.tiles > 1 && stats.disk_bytes > 0);
+    assert!(proof.read_png([1, 2, u32::MAX, 10], [4, 5]).is_err());
+    assert!(proof.read_png([0, 0, 4, 4], [5, 4]).is_err());
+    assert!(proof.read_png([0, 0, 2048, 2048], [2048, 2048]).is_err());
+    let receipt = proof.check_crop(&s, Some([504, 454, 128, 128])).unwrap();
+    assert_eq!(receipt["draft"], true);
+    assert_eq!(receipt["png_sha256"].as_str().unwrap().len(), 64);
+    s.set_terrain_frame(
+        &frame.art_id,
+        &spec.scene_id,
+        &spec.view_id,
+        Some(pose(45.).camera),
+        s.revision(),
+    )
+    .unwrap();
+    assert!(proof.verify(&s).is_err());
+    assert!(proof.check_crop(&s, None).is_err());
+    control.cancel();
+    assert!(proof.read_png([0, 0, 5, 5], [5, 5]).is_err());
+    drop(proof);
+    assert_eq!(control.used_bytes(), 0);
 }

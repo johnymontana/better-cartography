@@ -115,6 +115,124 @@ fn route_inspection_preserves_original_lengths_and_reports_clipped_required_gaps
 }
 
 #[test]
+fn route_inspection_uses_the_reviewed_frames_lettering_lattice() {
+    use crate::{
+        PageSpec, scene_compare::tests::add_target, scene_labels::TerrainLabelEdit,
+        terrain::test_support::import_spec, terrain_frame::TerrainFrameSpec,
+    };
+    use carto_core::{scene_mesh::SceneCamera, scene_view::ViewEdit};
+    use carto_data::raster::{crs_wkt, write_float32_geotiff};
+
+    // A one-row ridge 15 m in front of the trail hides its eastern section.
+    // The stride-two overview samples only even rows and misses it entirely.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ridge.tif");
+    let mut z = vec![77.5; 260 * 20];
+    z[9 * 260 + 22..9 * 260 + 26].fill(117.5);
+    write_float32_geotiff(
+        &path,
+        260,
+        20,
+        [2_599_900., 10., 0., 1_200_000., 0., -10.],
+        &crs_wkt("EPSG:2056").unwrap(),
+        &z,
+        -9999.,
+    )
+    .unwrap();
+    let mut s = Session::new("Route review");
+    let import = s
+        .snapshot_terrain_import(import_spec(&path), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let layer = s.commit_terrain_import(import, "Relief").unwrap();
+    let scene_id = s
+        .create_terrain_scene(&layer.id, "Guide", None, None, s.revision())
+        .unwrap()
+        .scene_id;
+    let feature_id = add_target(&mut s, &scene_id);
+    let ids = [add_route(&mut s, &scene_id)];
+    let pose = ScenePose {
+        camera: SceneCamera {
+            target_e_m: 2_600_080.,
+            target_n_m: 1_199_920.,
+            target_h_m: 77.5,
+            heading_deg: 0.,
+            depression_deg: 45.,
+            width_m: 300.,
+            pivot_m: 0.,
+            exaggeration: 1.,
+        },
+        crop: None,
+        show_colors: false,
+    };
+    let view_id = s
+        .edit_scene_view(
+            &scene_id,
+            ViewEdit::Save {
+                name: "Trail".into(),
+                pose,
+            },
+            s.revision(),
+        )
+        .unwrap()
+        .unwrap();
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: [600., 800.],
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let mut place = |y| {
+        s.add_terrain_frame(
+            &page,
+            TerrainFrameSpec {
+                x: 60.,
+                y,
+                width: 240.,
+                height: 160.,
+                scene_id: scene_id.clone(),
+                view_id: view_id.clone(),
+                copy_map_id: None,
+            },
+            s.revision(),
+        )
+        .unwrap()
+        .art_id
+    };
+    let lettered = place(90.);
+    let plain = place(300.);
+    s.set_terrain_label(
+        &lettered,
+        TerrainLabelEdit::Pin {
+            id: None,
+            feature_id,
+            text: "Lake".into(),
+            priority: 5,
+            baseline_pt: [145., 50.],
+            bend_pt: None,
+            leader: false,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let inspect = |id: &str| {
+        s.inspect_terrain_routes(id, &ids, s.revision(), control())
+            .unwrap()
+    };
+    let native = inspect(&lettered);
+    let draft = inspect(&plain);
+    assert_eq!((native.spacing_m, draft.spacing_m), (10., 20.));
+    assert!(native.routes[0].required_gap && native.routes[0].hidden_m > 0.);
+    assert!(!draft.routes[0].required_gap, "{draft:?}");
+}
+
+#[test]
 fn refused_routes_never_publish_stale_stopped_or_unsupported_runs() {
     let (_dir, mut s, frame, anchors) = fixture();
     let ids = [add_route(&mut s, &frame.scene_id)];

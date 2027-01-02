@@ -206,7 +206,6 @@ fn suggestion(feature: &SceneFeature, point: [f64; 2]) -> TerrainLabelReview {
 pub(crate) fn review_labels(
     grid: &SceneSurface,
     pose: ScenePose,
-    film: [u32; 2],
     size_pt: [f64; 2],
     context: &LabelContext,
     control: &TerrainReadControl,
@@ -241,7 +240,20 @@ pub(crate) fn review_labels(
         indexes.push(index);
         points.push(point);
     }
-    let samples = classify(grid, pose, film.map(f64::from), &points, control)?;
+    // Solve the same physical film for approval, page, preflight and proof.
+    // Rounding the two raster axes independently changes their aspect and
+    // therefore the projected Y, even at a fixed camera and height.
+    if grid.stride != 1 {
+        for i in indexes {
+            rows[i].problem = Some(
+                "Reduce the scene crop to at most 2,048 native samples per side before reviewing labels."
+                    .into(),
+            );
+        }
+        solve_labels(&mut rows, &context.obstacles, control)?;
+        return Ok(rows);
+    }
+    let samples = classify(grid, pose, size_pt, &points, control)?;
     for (index, sample) in indexes.into_iter().zip(samples) {
         let row = &mut rows[index];
         row.visibility = if context.clipped {
@@ -251,12 +263,8 @@ pub(crate) fn review_labels(
         };
         if !context.clipped
             && sample.status == Visibility::Clear
-            && let Some([x, y]) = sample.frame_px
+            && let Some(anchor) = sample.frame_px
         {
-            let anchor = [
-                x * size_pt[0] / f64::from(film[0]),
-                y * size_pt[1] / f64::from(film[1]),
-            ];
             row.anchor_pt = Some(anchor);
             row.problem = None;
             if let Some(saved) = context.labels.get(index) {

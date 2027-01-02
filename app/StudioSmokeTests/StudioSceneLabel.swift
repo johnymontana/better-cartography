@@ -221,7 +221,7 @@ extension StudioSmokeTests {
         undo.undo()
         XCTAssertFalse(layout.pageItems.contains { $0.kind == .text })
         XCTAssertEqual(try engine.artTerrainFrameGet(artId: sibling).pose, siblingPose)
-        let control = try TerrainOperationControl.forSceneMaterial(), finalRevision = engine.revision()
+        let control = try TerrainOperationControl.forTerrainProof(), finalRevision = engine.revision()
         let other = try await Task.detached {
             try engine.reviewTerrainLabels(artId: sibling, expectedRevision: finalRevision, control: control)
         }.value

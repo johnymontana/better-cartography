@@ -25064,6 +25064,80 @@
       }
     },
     {
+      "id": "page.terrain_proof.preview",
+      "version": 1,
+      "domain": "page",
+      "kind": "job",
+      "summary": "Prepare a local draft proof and report usage at the requested print resolution. No files are published. The native viewer can inspect individual pixels.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Sheet UUID."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "dpi",
+          "type": "integer",
+          "unit": "dpi",
+          "required": true,
+          "doc": "Proof resolution, 72 to 450 pixels per inch."
+        },
+        {
+          "name": "tile_side",
+          "type": "integer",
+          "unit": "pixels",
+          "required": true,
+          "doc": "Tile side in pixels. Choose 256, 512 or 1024."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID and private draft proof usage, dimensions, tile count, revision and warnings. Idempotent retries return the job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1316",
+      "tests": [
+        "proof_reads_stay_in_bounds_and_stale_pages_cannot_publish",
+        "terrain_plate_full_size_boundary_crops"
+      ],
+      "bindings": {
+        "session": [
+          "Session.snapshot_terrain_proof",
+          "Session.finish_terrain_proof"
+        ],
+        "ffi": [
+          "Engine.prepare_terrain_proof",
+          "Engine.read_terrain_proof",
+          "TerrainPageProof.usage"
+        ],
+        "cli": [
+          "page terrain-proof"
+        ],
+        "native": [
+          "StudioTerrainProof.prepare",
+          "StudioTerrainProof.read"
+        ]
+      }
+    },
+    {
       "id": "page.tree.add",
       "version": 1,
       "domain": "page",

@@ -106,7 +106,7 @@ impl Frame<'_> {
         if over || low {
             let message = if over {
                 format!(
-                    "At {required_ppi:.0} ppi this frame exceeds the single terrain grid budget. Reduce its size or use a different page."
+                    "At {required_ppi:.0} ppi this frame exceeds the single-image budget for Final. Use the tiled proof to check detail at print size. The proof remains a draft."
                 )
             } else {
                 format!(
@@ -223,16 +223,8 @@ impl Frame<'_> {
         if !labels.iter().any(|l| !l.suppressed) {
             return Ok(());
         }
-        let rows = capture_label_context(&s.project, self.node.id).and_then(|ctx| {
-            review_labels(
-                self.grid,
-                self.pose,
-                self.film,
-                self.size,
-                &ctx,
-                self.control,
-            )
-        });
+        let rows = capture_label_context(&s.project, self.node.id)
+            .and_then(|ctx| review_labels(self.grid, self.pose, self.size, &ctx, self.control));
         let rows = match rows {
             Ok(rows) => rows,
             Err(e) => {

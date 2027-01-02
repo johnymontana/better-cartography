@@ -2,6 +2,8 @@
 //! A camera lives in projected grid metres. No viewport pixels are persisted.
 pub mod features;
 mod light;
+mod plate;
+pub use plate::PreparedPlate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -141,8 +143,12 @@ impl SurfaceGrid<'_> {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if !(2..=MAX_GRID_SIDE).contains(&self.width)
-            || !(2..=MAX_GRID_SIDE).contains(&self.height)
+        self.validate_grid(MAX_GRID_SIDE)
+    }
+
+    fn validate_grid(&self, limit: u32) -> Result<(), String> {
+        if !(2..=limit).contains(&self.width)
+            || !(2..=limit).contains(&self.height)
             || self.elevations_m.len() != (self.width * self.height) as usize
             || self.rgba.len() != 4 * self.elevations_m.len()
             || !self.west_m.is_finite()
@@ -151,7 +157,9 @@ impl SurfaceGrid<'_> {
             || self.step_m <= 0.
             || self.elevations_m.iter().flatten().any(|z| !z.is_finite())
         {
-            return Err("Use a registered grid of 2–257 samples per side with finite metre heights or gaps.".into());
+            return Err(format!(
+                "Use a registered grid of 2–{limit} samples per side with finite metre heights or gaps."
+            ));
         }
         Ok(())
     }
@@ -303,6 +311,21 @@ pub struct ResolvedSurface {
 }
 
 impl ResolvedSurface {
+    /// Caller validates the window against the output budget before allocating.
+    fn blank(projection: Projection, [x, y, width, height]: [u32; 4]) -> Self {
+        let count = (width * height) as usize;
+        Self {
+            projection,
+            origin: [x, y],
+            width,
+            height,
+            depth: vec![f64::INFINITY; count],
+            ids: vec![u32::MAX; count],
+            triangles: 0,
+            rgba: vec![0; count * 4],
+        }
+    }
+
     pub fn dimensions(&self) -> [u32; 2] {
         [self.width, self.height]
     }
@@ -537,42 +560,8 @@ pub fn resolve_scene_tile(
     validate_view(width, height)?;
     let projection = Projection::new(camera, full_w, full_h)?;
     let colors = grid.colors(&cancelled)?;
-    let first_e = grid.west_m - camera.target_e_m;
-    let first_n = grid.north_m - camera.target_n_m;
-    let mut vertices = Vec::with_capacity(grid.elevations_m.len());
-    for row in 0..grid.height {
-        if cancelled() {
-            return Err("Scene preview cancelled.".into());
-        }
-        for col in 0..grid.width {
-            let z = grid.elevations_m[(row * grid.width + col) as usize];
-            // Placeholders for holes are never indexed by a triangle.
-            let vertex = match z {
-                Some(z) => projection.project(
-                    first_e + f64::from(col) * grid.step_m,
-                    first_n - f64::from(row) * grid.step_m,
-                    f64::from(z),
-                )?,
-                None => Vertex {
-                    x: 0.,
-                    y: 0.,
-                    depth: 0.,
-                },
-            };
-            vertices.push(vertex);
-        }
-    }
-    let count = (width * height) as usize;
-    let mut result = ResolvedSurface {
-        projection,
-        origin: [x0, y0],
-        width,
-        height,
-        depth: vec![f64::INFINITY; count],
-        ids: vec![u32::MAX; count],
-        triangles: 0,
-        rgba: vec![0; count * 4],
-    };
+    let vertices = project_vertices(grid, projection, &cancelled)?;
+    let mut result = ResolvedSurface::blank(projection, tile);
     let mut budget = Work {
         remaining: MAX_CANDIDATES,
         cancelled: &cancelled,
@@ -598,6 +587,38 @@ pub fn resolve_scene_tile(
         return Err("No unbroken terrain cells in this crop. Choose a wider extent.".into());
     }
     Ok(result)
+}
+
+fn project_vertices(
+    grid: SurfaceGrid<'_>,
+    projection: Projection,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<Vertex>, String> {
+    let first_e = grid.west_m - projection.camera.target_e_m;
+    let first_n = grid.north_m - projection.camera.target_n_m;
+    let mut vertices = Vec::with_capacity(grid.elevations_m.len());
+    for row in 0..grid.height {
+        if cancelled() {
+            return Err("Scene projection cancelled.".into());
+        }
+        for col in 0..grid.width {
+            let z = grid.elevations_m[(row * grid.width + col) as usize];
+            // Finite depths identify valid samples. A gap cannot form a face.
+            vertices.push(match z {
+                Some(z) => projection.project(
+                    first_e + f64::from(col) * grid.step_m,
+                    first_n - f64::from(row) * grid.step_m,
+                    f64::from(z),
+                )?,
+                None => Vertex {
+                    x: 0.,
+                    y: 0.,
+                    depth: f64::INFINITY,
+                },
+            });
+        }
+    }
+    Ok(vertices)
 }
 
 #[cfg(test)]

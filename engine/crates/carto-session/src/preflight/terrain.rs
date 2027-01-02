@@ -177,7 +177,9 @@ pub(super) fn inspect(
         }
     });
     for (scene_id, frames) in scenes {
-        let control = TerrainReadControl::new(256 * 1024 * 1024)?;
+        // Native heights and appearance are checked on the same lattice
+        // as proof. The grant is per distinct scene, never per page.
+        let control = TerrainReadControl::new(crate::terrain_proof::PROOF_MEMORY_BYTES)?;
         dependencies::with_surface(s, scene_id, dependencies, &control, |surface| {
             let digest = surface.map(grid_digest).transpose()?;
             let scene = s.project.scene(scene_id);

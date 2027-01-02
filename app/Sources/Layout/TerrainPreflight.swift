@@ -89,7 +89,7 @@ struct TerrainPreflightSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label("Draft only", systemImage: "doc.badge.clock").font(.headline)
-            Text("You can save the project. Terrain frames use screen previews and block Final and PDF/X output.")
+            Text("You can save the project and inspect terrain at 300 ppi in Proof Room. Terrain frames still block Final and PDF/X output.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

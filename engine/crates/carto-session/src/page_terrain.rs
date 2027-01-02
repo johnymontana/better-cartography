@@ -2,7 +2,7 @@
 //! A gesture owns a temporary image only. It never mutates the document.
 use crate::{
     Session, SessionError,
-    scene_surface::{PreviewPose, SceneSurface, SceneSurfaceSnapshot},
+    scene_surface::{LIMIT, PreviewPose, SceneSurface, SceneSurfaceSnapshot},
 };
 use carto_core::{
     ArtId, ArtKind, ArtNode, PageId, SceneId,
@@ -73,12 +73,12 @@ impl Scope {
 }
 
 #[derive(Clone)]
-struct Frame {
-    scene: SceneId,
-    pose: ScenePose,
-    size: [u32; 2],
-    size_pt: [f64; 2],
-    lettering: Option<Arc<crate::scene_labels::LabelContext>>,
+pub(crate) struct Frame {
+    pub(crate) scene: SceneId,
+    pub(crate) pose: ScenePose,
+    pub(crate) size: [u32; 2],
+    pub(crate) size_pt: [f64; 2],
+    pub(crate) lettering: Option<Arc<crate::scene_labels::LabelContext>>,
 }
 
 // Keep the destination aspect, including portrait compositions. A long
@@ -95,46 +95,118 @@ struct Surface {
     _reservation: TerrainMemoryReservation,
 }
 
+/// Place route paths and shaped lettering once for the specified film.
+pub(crate) struct FrameOverlays {
+    pub(crate) items: Vec<carto_core::display_list::Item>,
+    pub(crate) bytes: u64,
+    pub(crate) warnings: Vec<String>,
+}
+
+pub(crate) fn frame_overlays(
+    grid: &SceneSurface,
+    routes: &[carto_core::scene_mesh::features::FeatureOverlay],
+    frame: &Frame,
+    control: &TerrainReadControl,
+) -> Result<FrameOverlays, SessionError> {
+    let (mut overlays, mut bytes) = routes::overlay(grid, routes, frame, control)?;
+    let mut warnings = Vec::new();
+    if let Some(context) = &frame.lettering
+        && context.has_labels()
+    {
+        let rows =
+            crate::scene_labels::review_labels(grid, frame.pose, frame.size_pt, context, control)?;
+        warnings = labels::draw(&rows, &context.obstacles, &mut overlays);
+        // Reserve the IR, compiled copy, small leader paths and UTF-8 text.
+        bytes += rows
+            .iter()
+            .filter(|r| r.id.is_some())
+            .map(|r| 8192 + 2 * r.text.len() as u64)
+            .sum::<u64>();
+    }
+    Ok(FrameOverlays {
+        items: overlays,
+        bytes,
+        warnings,
+    })
+}
+
 impl Surface {
+    // After settling native lettering, retain only the bounded interactive
+    // lattice. Keep the same north-west phase for every registered plane.
+    fn reduce_for_drag(&mut self, control: &TerrainReadControl) -> Result<(), SessionError> {
+        let grid = &mut self.grid;
+        let stride = grid.width.max(grid.height).div_ceil(LIMIT);
+        if stride <= 1 {
+            return Ok(());
+        }
+        let size = [grid.width, grid.height].map(|n| n.div_ceil(stride));
+        let grant = SceneSurface::cache_grant(size, grid.features.iter().chain(&self.routes))?;
+        let step = stride as usize;
+        let count = (size[0] * size[1]) as usize;
+        let mut heights = Vec::with_capacity(count);
+        for row in grid.heights_m.chunks(grid.width as usize).step_by(step) {
+            control.check_cancelled()?;
+            heights.extend(row.iter().step_by(step).copied());
+        }
+        let reduce = |bytes: &mut Vec<u8>, channels: usize| {
+            let mut draft = Vec::with_capacity(count * channels);
+            for row in bytes.chunks(grid.width as usize * channels).step_by(step) {
+                for pixel in row.chunks(channels).step_by(step) {
+                    draft.extend_from_slice(pixel);
+                }
+            }
+            *bytes = draft;
+        };
+        reduce(&mut grid.rgba, 4);
+        if let Some(t) = &mut grid.textures {
+            reduce(&mut t.land_albedo_rgba, 4);
+            reduce(&mut t.albedo_rgba, 4);
+            reduce(&mut t.shaded_rgba, 4);
+            reduce(&mut t.water_mask, 1);
+        }
+        grid.valid_count = heights.iter().flatten().count() as u32;
+        grid.heights_m = heights;
+        [grid.width, grid.height] = size;
+        grid.stride *= stride;
+        self._reservation = grant;
+        control.check_cancelled()?;
+        Ok(())
+    }
+
     fn draw(
         &self,
         frame: &Frame,
         control: &TerrainReadControl,
     ) -> Result<(TerrainArtwork, Vec<String>), SessionError> {
         let [width, height] = frame.size;
-        let solved = self
-            .grid
-            .preview_at(PreviewPose::View(frame.pose), width, height, control)?;
-        let (mut overlays, mut bytes) = routes::overlay(&self.grid, &self.routes, frame, control)?;
-        let mut warnings = Vec::new();
-        if let Some(context) = &frame.lettering
-            && context.has_labels()
-        {
-            let rows = crate::scene_labels::review_labels(
-                &self.grid,
-                frame.pose,
-                frame.size,
-                frame.size_pt,
-                context,
-                control,
-            )?;
-            warnings = labels::draw(&rows, &context.obstacles, &mut overlays);
-            // Reserve the IR, compiled copy, small leader paths and UTF-8 text.
-            bytes += rows
-                .iter()
-                .filter(|r| r.id.is_some())
-                .map(|r| 8192 + 2 * r.text.len() as u64)
-                .sum::<u64>();
-        }
-        let size = solved.image.rgba().len() as u64 + bytes;
+        let FrameOverlays {
+            items: overlays,
+            bytes,
+            warnings,
+        } = frame_overlays(&self.grid, &self.routes, frame, control)?;
+        let size = u64::from(width) * u64::from(height) * 4 + bytes;
         let lease = carto_terrain::process_terrain_budget()?
             .control()
             .reserve_bytes(size)?;
-        let rgba = ImagePixels::with_terrain_owner(
-            solved.image.rgba().to_vec(),
-            Arc::new(lease),
-            TerrainQuality::Preview,
-        );
+        let pixels = if self.grid.width.max(self.grid.height) > LIMIT {
+            // The interactive renderer only accepts 257 samples per side.
+            // Use one bounded proof tile with the draft's 5-pixel markers.
+            let (plate, _hold) = self
+                .grid
+                .prepare_page_mesh(frame, 144., frame.size, control)?;
+            let resolved =
+                plate.resolve([0, 0, width, height], || control.check_cancelled().is_err());
+            control.check_cancelled()?;
+            resolved.map_err(SessionError::Other)?.rgba
+        } else {
+            self.grid
+                .preview_at(PreviewPose::View(frame.pose), width, height, control)?
+                .image
+                .rgba()
+                .to_vec()
+        };
+        let rgba =
+            ImagePixels::with_terrain_owner(pixels, Arc::new(lease), TerrainQuality::Preview);
         Ok((
             TerrainArtwork {
                 overlays: overlays.into(),
@@ -195,9 +267,14 @@ impl PageTerrainBuild {
         if !self.ready.frames.values().any(|f| f.scene == id) {
             return Err(stale());
         }
+        let lettering = self
+            .ready
+            .frames
+            .values()
+            .any(|f| f.scene == id && f.lettering.is_some());
         s.snapshot_page_surface(
             &id.to_string(),
-            None,
+            lettering,
             self.ready.scope.revision,
             self.control.clone(),
         )
@@ -234,25 +311,38 @@ impl PageTerrainBuild {
                 ));
             }
         }
-        let surface = Arc::new(Surface {
+        let mut surface = Surface {
             routes,
             grid,
             _reservation: reservation,
-        });
-        for (&id, frame) in self.ready.frames.iter().filter(|(_, f)| f.scene == scene) {
-            match surface.draw(frame, &self.control) {
-                Ok((image, warnings)) => {
-                    self.warnings.extend(warnings);
-                    self.ready.committed.insert(id, image);
-                }
-                Err(err) => {
-                    self.control.check_cancelled()?;
-                    self.warnings
-                        .push(format!("Terrain Frame {id} could not be drawn. {err}"));
+        };
+        // A pin cannot change the resolution of any other unlettered
+        // placement. Render those from the same draft used for dragging.
+        let mut render = |surface: &Surface, lettering: bool| -> Result<(), SessionError> {
+            for (&id, frame) in self
+                .ready
+                .frames
+                .iter()
+                .filter(|(_, f)| f.scene == scene && f.lettering.is_some() == lettering)
+            {
+                match surface.draw(frame, &self.control) {
+                    Ok((image, warnings)) => {
+                        self.warnings.extend(warnings);
+                        self.ready.committed.insert(id, image);
+                    }
+                    Err(err) => {
+                        self.control.check_cancelled()?;
+                        self.warnings
+                            .push(format!("Terrain Frame {id} could not be drawn. {err}"));
+                    }
                 }
             }
-        }
-        self.ready.scenes.insert(scene, surface);
+            Ok(())
+        };
+        render(&surface, true)?;
+        surface.reduce_for_drag(&self.control)?;
+        render(&surface, false)?;
+        self.ready.scenes.insert(scene, Arc::new(surface));
         Ok(())
     }
     fn check(&self, s: &Session) -> Result<(), SessionError> {
@@ -431,6 +521,10 @@ impl Session {
         let mut frame = ready.frames.get(&art).ok_or_else(stale)?.clone();
         frame.pose.camera = camera;
         let surface = ready.scenes.get(&frame.scene).ok_or_else(stale)?.clone();
+        if surface.grid.stride != 1 {
+            // The drag draft cannot establish a native endpoint.
+            frame.lettering = None;
+        }
         let scope = ready.scope;
         let gesture = Arc::new(());
         cache.gesture = gesture.clone();
