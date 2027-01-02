@@ -27,7 +27,8 @@ for every milestone. They override anything below that conflicts:
 ## Beta 0.5: tester feedback
 
 Beta 0.5 ([milestone 15](https://github.com/johnymontana/better-cartography/milestone/15),
-epic #733, `docs/beta-0.5.md`) is the signed, notarized build for invited testers. Since
+epic #733, `docs/beta-0.5.md`) began as the signed build for invited testers, which 0.6.0-beta.1
+(`docs/releasing.md`) replaces. Since
 2026-10-16 its milestone **groups user feedback**; it is not an execution gate. Tester and
 dogfooding findings arrive on triage issue #731 and the owner triages them. A finding to fix
 now becomes an issue in the active milestone; the rest stay in Beta 0.5 as the record of
@@ -58,7 +59,7 @@ local CI train passes.
 | Stream | Landed | Remaining |
 |---|---|---|
 | [M5.2 skills, milestone 19](https://github.com/johnymontana/better-cartography/milestone/19) ([index #1091](https://github.com/johnymontana/better-cartography/issues/1091), [status](docs/m5.2-status.md)) | The 43 original slices, the twelve skills #1487 to #1498 and the code of the three journeys | The twelve skills #1474 to #1485 are not started. Human reviews keep #1107, #1109, #1112, #1135 to #1137 and six of the skill issues open. |
-| [3D scenes, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21) ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229), [status](docs/3d-status.md)) | The stack #1443 to #1460, #1465, #1486 and #1605 to #1611 | SVG, PDF and PDF/X-4 export (P08 #1318, P09 #1319, P10 #1320), then physical relief, survey, photogrammetry, web, recovery and qualification |
+| [3D scenes, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21) ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229), [status](docs/3d-status.md)) | The stack #1443 to #1460, #1465, #1486 and #1605 to #1611 | The running-app check of #1281, the rest of #1343, SVG, PDF and PDF/X-4 export (P08 #1318, P09 #1319, P10 #1320), then physical relief, survey, photogrammetry, web, recovery and qualification |
 | [Studio UI, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) ([index #1218](https://github.com/johnymontana/better-cartography/issues/1218)) | All 64 tasks | The owner's acceptance, #1218 |
 | [iOS apps, milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) ([index #1500](https://github.com/johnymontana/better-cartography/issues/1500), [status](docs/ios-status.md)) | The foundation slices so far, format 1.0 and the publish profiles | Everything a person can use: the Reader and iPad apps show empty screens |
 | Catalog v2, milestone 16 | Complete | None |

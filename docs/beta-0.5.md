@@ -1,7 +1,7 @@
 # Beta 0.5 — controlled tester build
 
 > **Superseded as a build, 2027-01-02.** The signed tester build this document planned was not
-> published under this number. The first signed release is
+> published under this number. The first signed release will be
 > [0.6.0-beta.1](releases/0.6.0-beta.1.md); [releasing.md](releasing.md) says how it is made.
 > Milestone 15 still groups tester feedback.
 >

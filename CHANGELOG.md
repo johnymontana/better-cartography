@@ -341,6 +341,7 @@ give the scope and the known limitations. The entries below are the changes sinc
 - `carto package check <package> --json` reports the required reader, missing files and incomplete saves. New saves stamp the project and database, and preserve unfamiliar top-level project fields. Unstamped packages from older versions still open. (#1569)
 
 ### Build and release
+- The Mac app can now be signed with a Developer ID and notarized. DuckDB and its spatial extension are compiled into the distributed app, and the Release workflow builds, signs, notarizes and drafts a release (#71, #72, #73).
 - Limit simultaneous Mac CI admissions, retire redundant runs on merge and select reviewed pull requests for ordered local testing. (#732)
 
 ## [0.5.0-m4] - 2026-10-26

@@ -1,7 +1,7 @@
 # Beta 0.5 — controlled tester build
 
 > **Not published.** This build was prepared and never released as a signed download. The first
-> signed release is [0.6.0-beta.1](0.6.0-beta.1.md). The notes below are kept as a record.
+> signed release will be [0.6.0-beta.1](0.6.0-beta.1.md). The notes below are kept as a record.
 
 Release preparation for five to ten invited testers on Apple silicon, macOS 27 or later.
 The target is October 29, 2026; the current release configuration is **0.5.0-beta.1**,

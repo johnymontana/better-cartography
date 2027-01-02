@@ -68,7 +68,7 @@ fix what preflight finds.
 | --- | --- |
 | ![Two title treatments of the same page side by side in the Proof Room](docs/images/studio/compare-titles.jpg) | ![Document colors beside a generic CMYK soft proof, with ink separations](docs/images/studio/print-proof.jpg) |
 
-Export maps as PNG, JPEG, GeoTIFF or SVG, pages as PDF, PDF/X-4, PNG or SVG, and layers as
+Export maps as PNG, JPEG, GeoTIFF or SVG, pages as PDF, PDF/X-4, PNG, SVG or GeoTIFF, and layers as
 GeoPackage, GeoJSON or CSV.
 
 ### Ask the on-device assistant

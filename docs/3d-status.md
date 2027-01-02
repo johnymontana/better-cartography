@@ -327,7 +327,6 @@ recommends starting them now.
 | What | Issue | What the person supplies | What it gates |
 |---|---|---|---|
 | Selection record | #1267 A01 | A decision register on the issue (scene, GLB and print against the simplest aligned DEM kit; selected slice, exclusions, accountable owner, budget, schedule), or a statement there that the selection of 2026-12-31 replaces the discovery | Closing #1267. Every S, E, G and P issue formally descends from it. |
-| #89 decision | #89, for #1329 W01 | Whether W01 may implement the minimal static bundle contract itself, whether #89 is done first, or whether the web wave is deferred | W01 to W06, and through Q04 the recovery and qualification waves |
 | Worker install (long lead) | #1323 D07 | One local photogrammetry worker chosen and installed; API, version, container setup and the redistribution and licence review (#403) documented; capacity measured on named hosts; the capability matrix or a defer decision published | Real-worker acceptance of D08 to D11, D12, and Q04 through #1327 |
 | Licensed flight (long lead) | #1328 D12 | A licensed real flight of 320 nadir and 160 oblique photographs with withheld survey checks; it and a deliberately broken variant run on named machines; sensitive evidence kept private | #1348 |
 | Authors and press proof (long lead) | #1321 P11 | 8 to 12 working authors recruited, two independent blind reviewers, a physical press proof, timed paired revisions on named machines | #1348 |
