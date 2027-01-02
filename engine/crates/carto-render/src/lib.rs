@@ -24,6 +24,7 @@ pub mod raster;
 pub mod raster_layer;
 mod raster_loader;
 pub mod scene;
+pub mod scene_mesh;
 pub mod separations;
 pub mod svg;
 pub mod svg_symbol;

@@ -22,6 +22,17 @@ pub(crate) enum SceneAction {
         #[arg(long)]
         expected_revision: u64,
     },
+    /// Write a 960 × 640 draft PNG to standard output. No changes to the package.
+    Preview {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        /// Look down at 25° instead of overhead.
+        #[arg(long)]
+        tilted: bool,
+    },
     /// Add a named scene to this package using an existing terrain layer.
     Create {
         package: PathBuf,
@@ -75,6 +86,38 @@ fn parse_window(text: &str) -> Result<carto_session::scene_surface::SceneWindow,
 
 pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
     let session = match action {
+        SceneAction::Preview {
+            package,
+            scene_id,
+            expected_revision,
+            tilted,
+        } => {
+            use carto_session::scene_surface::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose};
+            let session = open_cli_session(&package)?;
+            let pose = if tilted {
+                PreviewPose::Tilted
+            } else {
+                PreviewPose::Overhead
+            };
+            let frame = session.preview_terrain_scene(&scene_id, pose, expected_revision)?;
+            eprintln!(
+                "Draft preview · {} · {} triangles",
+                frame.image.backend(),
+                frame.image.triangles()
+            );
+            if let Some(message) = frame.image.warning() {
+                eprintln!("{message}");
+            }
+            let mut encoder =
+                png::Encoder::new(std::io::stdout().lock(), PREVIEW_WIDTH, PREVIEW_HEIGHT);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+            let mut writer = encoder.write_header()?;
+            writer.write_image_data(frame.image.rgba())?;
+            writer.finish()?;
+            return Ok(());
+        }
         SceneAction::Surface {
             package,
             scene_id,

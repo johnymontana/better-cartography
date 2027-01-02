@@ -600,6 +600,15 @@ fn named_scene_reopens_offline_and_rejected_edits_preserve_the_package() {
     assert_eq!(surface["scene_id"], id);
     assert_eq!(surface["resolution_m"], 20_000.);
     assert!(surface["valid_count"].as_u64().unwrap() > 0);
+    let mut preview_args = surface_args.to_vec();
+    preview_args.push("--tilted");
+    let preview = scene("preview", &preview_args);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert!(preview.stdout.starts_with(b"\x89PNG\r\n\x1a\n"));
     let mut invalid_surface = surface_args.to_vec();
     invalid_surface.extend(["--window", "0,0,258,1"]);
     assert!(!scene("surface", &invalid_surface).status.success());

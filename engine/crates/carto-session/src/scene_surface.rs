@@ -164,6 +164,14 @@ fn datum(scene: &Scene) -> Result<Option<String>, SessionError> {
     }
 }
 
+mod preview;
+pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
+
+enum SurfaceTask {
+    Inspect { inline: bool },
+    Preview,
+}
+
 struct Proof {
     owner: AgentDocumentControl,
     agent: Option<AgentRunControl>,
@@ -206,7 +214,7 @@ impl Session {
             expected_revision,
             control,
             JobRequest::default(),
-            false,
+            SurfaceTask::Inspect { inline: false },
         )?
         .into_new()
     }
@@ -237,7 +245,7 @@ impl Session {
             expected_revision,
             control,
             request,
-            true,
+            SurfaceTask::Inspect { inline: true },
         )? {
             Started::Existing(record) => Ok(Started::Existing(record)),
             Started::New(snapshot) => {
@@ -257,7 +265,7 @@ impl Session {
         expected_revision: u64,
         control: TerrainReadControl,
         request: JobRequest,
-        inline: bool,
+        task: SurfaceTask,
     ) -> Result<Started<SceneSurfaceSnapshot>, SessionError> {
         self.check_revision(Some(expected_revision))?;
         control.check_cancelled()?;
@@ -290,8 +298,16 @@ impl Session {
         self.terrain_assets.require(&document.managed_files)?;
         let lease = self.terrain_read_guard()?.register(&control)?;
         let cancel = control.clone();
-        let mut spec = JobSpec::import("terrain.scene.get_surface", request)
-            .labelled("Inspect scene coverage")
+        let (operation, label, inline) = match task {
+            SurfaceTask::Inspect { inline } => (
+                "terrain.scene.get_surface",
+                "Inspect scene coverage",
+                inline,
+            ),
+            SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene", true),
+        };
+        let mut spec = JobSpec::import(operation, request)
+            .labelled(label)
             .for_layer(layer)
             .on_cancel(move || cancel.cancel());
         spec.kind = JobKind::Terrain;
